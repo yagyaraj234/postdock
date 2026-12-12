@@ -1,0 +1,93 @@
+# Postline
+
+A single-owner social planner using Node.js, Next.js, Drizzle and Neon Postgres. The dashboard and MCP share the same accounts, publishing queue and Instagram rules. No Zernio key is needed.
+
+## Run locally
+
+With a configured environment and migrated database, use `npm start` after a build, or `npm run dev` while developing. Open [Postline](http://localhost:3467) and sign in with `OWNER_EMAIL` and `OWNER_PASSWORD`. There is no public registration.
+
+For a fresh checkout, use Node 22.13+ and run `npm ci`. Copy `.env.example` to `.env` with owner-only permissions. Set the pooled Neon URL in `DATABASE_URL` and the direct URL in `DIRECT_URL`. Use a separate random value from `openssl rand -hex 32` for each of `OWNER_PASSWORD`, `SESSION_SECRET`, `MCP_TOKEN`, `ACCOUNT_KEY` and `INSTAGRAM_VERIFY_TOKEN`. Run `npm run db:migrate`, then `npm run build` and `npm start`.
+
+Restart after editing the environment. Changing the owner password or session secret invalidates signed sessions. Keep a secure backup of `ACCOUNT_KEY`. Replacing it makes previously stored account tokens unreadable. Reconnect every profile if the key is lost.
+
+## Deploy on a Node host
+
+Use one always-on Linux web service with Node 22.13+ and HTTPS. The scheduler runs inside the web process. Disable scale-to-zero and avoid running a second copy against the same database, including on your laptop.
+
+1. Install and build with `npm ci --include=dev && npm run build`. The build needs no database or social credentials.
+2. Configure the secrets above in the host’s environment. Set `APP_URL` to the public HTTPS origin without a trailing slash. When moving existing data, preserve `ACCOUNT_KEY` and the other existing secrets.
+3. Run `npm run db:migrate` once against the destination database before starting the release. This step needs the dev dependencies and `DIRECT_URL`.
+4. Start with `npm start`. It reads the host’s `PORT` and defaults to 3467. Use `/` as the HTTP health check.
+5. Sign in and save a LinkedIn text draft. Refresh and open **Drafts** to verify persistence without sending a post. Update provider callbacks and the Instagram webhook below when changing domains.
+
+The public page contains illustrative examples. Only the signed-in workspace reads your accounts, posts and rules.
+
+## Connect accounts
+
+Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. In-flight requests can still complete. Revoke access at the provider if needed.
+
+For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. You can also import a provider access token in Accounts. OAuth expiry appears when provided. Renew expiring or revoked tokens by reconnecting.
+
+| Channel | Callback path | Setup and current scope |
+| --- | --- | --- |
+| [Instagram](https://www.postman.com/meta/instagram/collection/6yqw8pt/instagram-api) | `/api/connect/instagram` | Instagram Login for professional accounts. Request `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments` and `instagram_business_manage_messages`. One image or video Reel per post. |
+| [LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) | `/api/connect/linkedin` | Enable [OpenID Connect](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2) and Share on LinkedIn. Use `openid profile w_member_social`. Public personal text posts. |
+| [Telegram](https://core.telegram.org/bots/api) | None | Add the bot to the chat or channel with posting rights. Enter its bot token and numeric chat ID or public @channel. Text, photo or video. |
+| [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) | `/api/connect/threads` | Request `threads_basic` and `threads_content_publish`. Text, image or video. |
+
+Provider app roles and approvals can limit which profiles authorize. The app has no per-platform account cap. Each delivery targets one profile. Use a publicly fetchable HTTPS media URL that stays valid until publishing completes. Files are fetched by the provider.
+
+## Instagram automation
+
+Configure the Instagram app's comments webhook at `{APP_URL}/api/instagram` with the value of `INSTAGRAM_VERIFY_TOKEN`. Set `INSTAGRAM_APP_SECRET` before connecting profiles so the app subscribes each one to comments. Reconnect profiles added before webhook setup.
+
+Under **Automations → New rule**, choose a profile. Select a recent post or Reel or enter its numeric media ID. Leave that field empty for all media. Enter a case-insensitive substring or `*` for all comments. Supply a public reply, a private message or both. Changing the profile or media in the editor unchecks **Enable for new comments**. Review the new target before enabling.
+
+Only incoming top-level comment events trigger replies. Existing comments are not fetched. A matching media-specific rule takes priority, then the newest matching rule in that scope. Own comments and nested replies are ignored. Public and private deliveries have separate receipts. Pausing a rule affects future events.
+
+## Scheduling and hosting
+
+Run one persistent Node process. Use `npm start -- -H 127.0.0.1` locally behind an HTTPS reverse proxy for remote access. Forward the original host. Keep request logs free of authorization headers, OAuth codes and webhook query strings. Serve the app and MCP only to trusted clients. Instagram needs a publicly reachable HTTPS webhook.
+
+The browser displays local time. Postgres stores instants. The server wakes at the next deadline and resumes overdue work on startup. A sleeping computer or stopped process delays delivery. Avoid hosts that freeze between requests. A failed or interrupted send might already have reached the platform. Check there before creating another post.
+
+## MCP
+
+Use Streamable HTTP at `{APP_URL}/mcp`. Set the client's bearer token to the value of `MCP_TOKEN`. This token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients. Browser sessions cannot authenticate MCP.
+
+For Codex, supply `POSTLINE_MCP_TOKEN` in the client environment and use this configuration.
+
+```toml
+[mcp_servers.postline]
+url = "http://localhost:3467/mcp"
+bearer_token_env_var = "POSTLINE_MCP_TOKEN"
+```
+
+Verify with `list_accounts`. To test without sending, call `save_post` with the following input and confirm the returned ID in `list_posts`.
+
+```json
+{"channel":"linkedin","kind":"text","action":"draft","body":"Private test draft"}
+```
+
+For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Reuse the post's `id` to replace a draft or scheduled post.
+
+## Verification
+
+Run `npm run typecheck`, `npm test` and `npm run build`. After schema edits run `npm run db:generate` and review the SQL before migrating.
+
+The delivery test uses fake provider responses and **clears the posts, rules and accounts tables in its test database**. Use a disposable local database named `postline_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
+
+### End-to-end tests
+
+Both database suites clear all accounts, posts and rules in the disposable local `postline_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postline process is using the current build.
+
+With Chrome installed and port 3487 free, run the following from the project root. Set `TEST_DATABASE_URL` to a local Postgres URL for `postline_test` without query parameters before running these commands.
+
+```sh
+: "${TEST_DATABASE_URL:?Set the disposable local test database URL}"
+npm ci --include=dev
+DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate
+npm run typecheck && npm test && npm run build && npm run test:e2e
+```
+
+The end-to-end suite starts its own production server, signs in with a temporary owner, exercises the UI in headless Chrome and calls the MCP endpoint with the SDK. It stops and restarts that server to test delivery recovery. Provider responses and OAuth consent are simulated. No real account credentials or live publications are needed.

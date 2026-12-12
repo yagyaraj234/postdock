@@ -39,7 +39,7 @@ For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Reg
 | [Telegram](https://core.telegram.org/bots/api) | None | Add the bot to the chat or channel with posting rights. Enter its bot token and numeric chat ID or public @channel. Text, photo or video. |
 | [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) | `/api/connect/threads` | Request `threads_basic` and `threads_content_publish`. Text, image or video. |
 
-Provider app roles and approvals can limit which profiles authorize. The app has no per-platform account cap. Each delivery targets one profile. Use a publicly fetchable HTTPS media URL that stays valid until publishing completes. Files are fetched by the provider.
+Provider app roles and approvals can limit which profiles authorize. The app has no per-platform account cap. Each delivery targets one profile. Use a publicly fetchable HTTPS media URL that stays valid until publishing completes. Files are fetched by the provider. Switching formats keeps the edited media URL while the composer is open. Saving as text clears it.
 
 ## Instagram automation
 

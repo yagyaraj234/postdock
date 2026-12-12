@@ -3,8 +3,8 @@ import { cookies } from "next/headers";
 import { randomBytes } from "node:crypto";
 import { signedIn } from "../../../../lib/auth";
 import { equal } from "../../../../lib/security";
-import { connect } from "../../../../lib/accounts";
-import { api } from "../../../../lib/providers";
+import { connect, RenewalRequired } from "../../../../lib/accounts";
+import { api, linkedinTokenUrl } from "../../../../lib/providers";
 
 const flows = {
   instagram: [
@@ -19,7 +19,7 @@ const flows = {
   ],
   linkedin: [
     "https://www.linkedin.com/oauth/v2/authorization",
-    "https://www.linkedin.com/oauth/v2/accessToken",
+    linkedinTokenUrl,
     "openid profile w_member_social",
   ],
 };
@@ -90,7 +90,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
     }
     await connect({ channel, token: data.access_token }, data.expires_in, data.refresh_token);
     return finish("success");
-  } catch {
-    return finish("failed");
+  } catch (error) {
+    return finish(error instanceof RenewalRequired ? "renewal" : "failed");
   }
 }

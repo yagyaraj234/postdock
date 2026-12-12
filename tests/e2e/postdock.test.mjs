@@ -623,8 +623,17 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
   assert.ok(accounts.every((a) => a.connected && Date.parse(a.expiresAt) > Date.now()));
   const sql = postgres(target.href);
   try {
-    const [before] = await sql`select refresh_token from accounts where channel='linkedin'`;
+    const credentials = async () =>
+      (await sql`select token, refresh_token from accounts where channel='linkedin'`)[0];
+    const before = await credentials();
     assert.ok(before.refresh_token && before.refresh_token !== "fixture-refresh");
+    await click(page, "Add account");
+    await page.getByRole("dialog").getByText("LinkedIn", { exact: true }).click();
+    await field(page, "token").fill(secret());
+    await click(page.getByRole("dialog"), "Connect");
+    await page.getByText(/LinkedIn renewal is active/).waitFor();
+    const retained = await credentials();
+    assert.ok(retained.token === before.token && retained.refresh_token === before.refresh_token);
     await stop();
     await start();
     await eventually(
@@ -639,18 +648,28 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
         .sort(),
       ["ig_refresh_token", "linkedin", "th_refresh_token"],
     );
-    const [after] = await sql`select refresh_token from accounts where channel='linkedin'`;
+    const after = await credentials();
     assert.ok(
       after.refresh_token &&
         after.refresh_token !== "fixture-rotated" &&
         after.refresh_token !== before.refresh_token,
     );
+    // The fixture accepts only the new grant's refresh token, never the rotated one.
+    const url = base + "/api/connect/linkedin";
+    const redirect = await page.request.get(url, { maxRedirects: 0 });
+    const state = new URL(redirect.headers().location).searchParams.get("state");
+    await page.goto(url + "?code=approved&state=" + state);
+    await page.getByText("Account connected.").waitFor();
+    await stop();
+    await start();
+    await eventually(() => deliveries().filter((d) => d.refresh === "linkedin").length === 2);
     await call("disconnect_account", { id: accounts.find((a) => a.channel === "linkedin").id });
-    const [removed] = await sql`select refresh_token from accounts where channel='linkedin'`;
+    const removed = await credentials();
+    assert.equal(removed.token, null);
     assert.equal(removed.refresh_token, null);
     await stop();
     await start();
-    assert.equal(deliveries().length, 3);
+    assert.equal(deliveries().length, 4);
   } finally {
     await sql.end();
   }

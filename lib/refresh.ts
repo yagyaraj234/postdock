@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { api } from "./providers";
+import { api, linkedinTokenUrl } from "./providers";
 import { accounts } from "./schema";
 import { credentialIdentity, open, seal } from "./security";
 
@@ -19,7 +19,7 @@ async function renew(account: typeof accounts.$inferSelect) {
   if (channel === "linkedin") {
     const { LINKEDIN_APP_ID: client_id, LINKEDIN_APP_SECRET: client_secret } = process.env;
     if (!refreshToken || !client_id || !client_secret) return;
-    response = await api("https://www.linkedin.com/oauth/v2/accessToken", undefined, {
+    response = await api(linkedinTokenUrl, undefined, {
       method: "POST",
       body: new URLSearchParams({
         grant_type: "refresh_token",

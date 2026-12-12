@@ -295,7 +295,9 @@ export function Dashboard(props: Props) {
           ? "Account connected."
           : flow === "setup"
             ? "Set the app ID and secret in your server environment, then restart Postdock."
-            : "Connection failed. Check permissions and try again.",
+            : flow === "renewal"
+              ? "LinkedIn did not grant renewal. Your account is unchanged. Disconnect first to remove renewal."
+              : "Connection failed. Check permissions and try again.",
       );
       history.replaceState(null, "", pageUrl("Accounts"));
     }

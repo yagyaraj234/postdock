@@ -44,7 +44,7 @@ const faq = [
     "Only new top-level Instagram comments that match an enabled rule. You can limit a rule to a single post or Reel.",
   ],
   [
-    "Can I use Postline with an AI assistant?",
+    "Can I use Postdock with an AI assistant?",
     "Yes. Sign in and open MCP server to connect a trusted assistant. Its access token lets it manage accounts, publish posts and edit reply rules.",
   ],
 ];

@@ -9,9 +9,7 @@ export function Brand() {
         <rect width="40" height="40" rx="12" fill="currentColor" />
         <path fill="white" d="M6 18 34 7 23 34l-5-11 10-10-12 8z" />
       </svg>
-      <span>
-        Post<span>line</span>
-      </span>
+      <span>Postdock</span>
     </div>
   );
 }
@@ -33,8 +31,8 @@ export function setTheme(mode: string) {
   if (mode === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = mode;
   try {
-    if (mode === "system") localStorage.removeItem("postline-theme");
-    else localStorage.setItem("postline-theme", mode);
+    if (mode === "system") localStorage.removeItem("postdock-theme");
+    else localStorage.setItem("postdock-theme", mode);
   } catch {
     // Private browsing can block storage.
   }

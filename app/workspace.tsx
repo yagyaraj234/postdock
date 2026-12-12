@@ -266,7 +266,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
         flow === "success"
           ? "Account connected."
           : flow === "setup"
-            ? "Set the app ID and secret in your server environment, then restart Postline."
+            ? "Set the app ID and secret in your server environment, then restart Postdock."
             : "Connection failed. Check permissions and try again.",
       );
       history.replaceState(null, "", pageUrl("Accounts"));
@@ -300,7 +300,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
       window.removeEventListener("focus", refresh);
     };
   }, [posts, next, router]);
-  if (!date) return <Skeleton className="m-4 h-12" aria-label="Opening Postline" />;
+  if (!date) return <Skeleton className="m-4 h-12" aria-label="Opening Postdock" />;
   const start = add(date, -((date.getDay() + 6) % 7));
   const week = Array.from({ length: 7 }, (_, i) => add(start, i));
   const active = accounts.filter((a) => accountStatus(a) === "Connected");
@@ -821,10 +821,10 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                 unpublished.”
               </p>
               <h2>Codex configuration</h2>
-              <p>Supply the same secret as POSTLINE_MCP_TOKEN in the client environment.</p>
-              <pre>{`[mcp_servers.postline]
+              <p>Supply the same secret as POSTDOCK_MCP_TOKEN in the client environment.</p>
+              <pre>{`[mcp_servers.postdock]
 url = ${JSON.stringify(url)}
-bearer_token_env_var = "POSTLINE_MCP_TOKEN"`}</pre>
+bearer_token_env_var = "POSTDOCK_MCP_TOKEN"`}</pre>
             </section>
           )}
         </main>
@@ -943,7 +943,7 @@ bearer_token_env_var = "POSTLINE_MCP_TOKEN"`}</pre>
                         <Input required name="chatId" />
                       </label>
                     )}
-                    <p>Postline checks the profile and encrypts the token before saving it.</p>
+                    <p>Postdock checks the profile and encrypts the token before saving it.</p>
                   </div>
                 )}
                 {modal === "rule" && (

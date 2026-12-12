@@ -10,7 +10,7 @@ test(
   async (t) => {
     const url = new URL(target!);
     assert.ok(
-      ["localhost", "127.0.0.1"].includes(url.hostname) && url.pathname === "/postline_test",
+      ["localhost", "127.0.0.1"].includes(url.hostname) && url.pathname === "/postdock_test",
     );
     process.env.DATABASE_URL = target;
     process.env.ACCOUNT_KEY = "1".repeat(64);

@@ -30,7 +30,7 @@ async function failDelivery(condition: SQL, error: string) {
   // Alerts bypass the publishing queue so a bot outage cannot generate recursive failures.
   for (const post of failed) {
     const text = [
-      "Postline delivery failed · " + post.channel + " · " + post.kind,
+      "Postdock delivery failed · " + post.channel + " · " + post.kind,
       "Account " + post.accountId,
       "Post " + post.id + " · Attempts " + (post.retryCount + 1),
       error,
@@ -125,7 +125,7 @@ async function run() {
       }
     }
   } catch {
-    console.error("Postline queue unavailable. Retrying in 30 seconds.");
+    console.error("Postdock queue unavailable. Retrying in 30 seconds.");
     delay = 30000;
   } finally {
     running = false;

@@ -1,4 +1,4 @@
-# Postline
+# Postdock
 
 Use the caveman skill at full intensity during research and repository exploration. Use plain, complete sentences for security warnings and irreversible actions. Keep commits, tags and PRs free of AI attribution and co-author trailers.
 

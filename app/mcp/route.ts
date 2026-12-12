@@ -27,7 +27,7 @@ export async function POST(req: Request) {
     !equal(req.headers.get("authorization") || "", "Bearer " + token)
   )
     return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
-  const server = new McpServer({ name: "postline", version: "1.0.0" });
+  const server = new McpServer({ name: "postdock", version: "1.0.0" });
   function tool<T extends z.ZodRawShape>(
     name: string,
     description: string,

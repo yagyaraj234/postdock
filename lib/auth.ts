@@ -2,7 +2,8 @@ import { cookies } from "next/headers";
 import { createHmac } from "node:crypto";
 import { equal } from "./security";
 
-const name = "postline";
+const name = "postdock";
+const legacyName = "postline";
 const life = 7 * 86400;
 function sign(exp: string) {
   const { OWNER_EMAIL, OWNER_PASSWORD, SESSION_SECRET } = process.env;
@@ -19,7 +20,8 @@ function sign(exp: string) {
     .digest("hex");
 }
 export async function signedIn() {
-  const [exp, mac] = ((await cookies()).get(name)?.value ?? "").split(".");
+  const jar = await cookies();
+  const [exp, mac] = (jar.get(name)?.value ?? jar.get(legacyName)?.value ?? "").split(".");
   return Number(exp) > Date.now() && !!mac && equal(mac, sign(exp));
 }
 let attempts = 0,
@@ -39,7 +41,9 @@ export async function login(email: string, password: string) {
   )
     return "Check your email and password.";
   attempts = 0;
-  (await cookies()).set(name, exp + "." + mac, {
+  const jar = await cookies();
+  if (jar.has(legacyName)) jar.delete(legacyName);
+  jar.set(name, exp + "." + mac, {
     sameSite: "lax",
     secure: process.env.APP_URL?.startsWith("https://"),
     httpOnly: true,
@@ -48,5 +52,7 @@ export async function login(email: string, password: string) {
   });
 }
 export async function logout() {
-  (await cookies()).delete(name);
+  const jar = await cookies();
+  jar.delete(name);
+  jar.delete(legacyName);
 }

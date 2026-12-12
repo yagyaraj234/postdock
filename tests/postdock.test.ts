@@ -10,7 +10,7 @@ test("sealed tokens are bound to the account", () => {
 });
 
 test("MCP requires a bearer secret and rejects foreign origins", async () => {
-  process.env.DATABASE_URL = "postgres://localhost/postline_test";
+  process.env.DATABASE_URL = "postgres://localhost/postdock_test";
   process.env.MCP_TOKEN = "b".repeat(64);
   process.env.APP_URL = "http://localhost:3467";
   const { POST } = await import("../app/mcp/route");

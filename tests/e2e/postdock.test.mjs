@@ -16,13 +16,13 @@ const target = new URL(process.env.TEST_DATABASE_URL || "about:blank");
 assert.ok(
   ["postgres:", "postgresql:"].includes(target.protocol) &&
     ["127.0.0.1", "localhost"].includes(target.hostname) &&
-    target.pathname === "/postline_test" &&
+    target.pathname === "/postdock_test" &&
     !target.search &&
     !target.hash,
-  "Use a disposable local postline_test database without URL parameters",
+  "Use a disposable local postdock_test database without URL parameters",
 );
 
-const dir = mkdtempSync(join(tmpdir(), "postline-"));
+const dir = mkdtempSync(join(tmpdir(), "postdock-"));
 const secret = () => randomBytes(32).toString("hex");
 const base = "http://127.0.0.1:3487";
 const environment = {
@@ -209,6 +209,9 @@ async function login(page) {
 }
 test("landing sections, FAQ, theme, failed and successful login, MCP URL and logout", async (t) => {
   const page = await open(t);
+  assert.equal(await page.title(), "Postdock • Social planner");
+  await page.locator("header").getByText("Postdock", { exact: true }).waitFor();
+  assert.equal(client.getServerVersion().name, "postdock");
   for (const link of await page.locator("nav a").all()) {
     await link.click();
     assert.equal(new URL(page.url()).hash, await link.getAttribute("href"));
@@ -232,6 +235,7 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
   await page.keyboard.press("Escape");
   await login(page);
   await click(page, "MCP server");
+  await page.getByText(/mcp_servers.postdock/).waitFor();
   await click(page, "Copy URL");
   await button(page, "Copied").waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + "/mcp");
@@ -245,6 +249,25 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
     (await page.request.get(base + "/api/connect/instagram", { maxRedirects: 0 })).status(),
     401,
   );
+});
+
+test("existing sessions and appearance survive the rename until logout", async (t) => {
+  const page = await open(t);
+  await login(page);
+  const context = page.context();
+  const session = (await context.cookies()).find((c) => c.name === "postdock");
+  assert.ok(session);
+  await context.clearCookies();
+  await context.addCookies([{ ...session, name: "postline" }]);
+  await page.evaluate(() => localStorage.setItem("postline-theme", "dark"));
+  await page.reload();
+  await page.getByRole("heading", { name: "Planner" }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem("postdock-theme")), "dark");
+  await click(page, "Personal menu");
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await button(page, "Open workspace").waitFor();
+  await page.reload();
+  await button(page, "Open workspace").waitFor();
 });
 
 test("workspace navigation, command palette, filters and sorting keep the active view", async (t) => {

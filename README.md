@@ -1,10 +1,10 @@
-# Postline
+# Postdock
 
 A single-owner social planner using Node.js, Next.js, Drizzle and Neon Postgres. The dashboard and MCP share the same accounts, publishing queue and Instagram rules. No Zernio key is needed.
 
 ## Run locally
 
-With a configured environment and migrated database, use `npm start` after a build, or `npm run dev` while developing. Open [Postline](http://localhost:3467) and sign in with `OWNER_EMAIL` and `OWNER_PASSWORD`. There is no public registration.
+With a configured environment and migrated database, use `npm start` after a build, or `npm run dev` while developing. Open [Postdock](http://localhost:3467) and sign in with `OWNER_EMAIL` and `OWNER_PASSWORD`. There is no public registration.
 
 For a fresh checkout, use Node 22.13+ and run `npm ci`. Copy `.env.example` to `.env` with owner-only permissions. Set the pooled Neon URL in `DATABASE_URL` and the direct URL in `DIRECT_URL`. Use a separate random value from `openssl rand -hex 32` for each of `OWNER_PASSWORD`, `SESSION_SECRET`, `MCP_TOKEN`, `ACCOUNT_KEY` and `INSTAGRAM_VERIFY_TOKEN`. Run `npm run db:migrate`, then `npm run build` and `npm start`.
 
@@ -61,20 +61,20 @@ A final send with an ambiguous response, missing receipt or interrupted delivery
 
 1. Create a bot with [BotFather](https://t.me/BotFather). Open a private chat with the bot and send it `/start`.
 2. Set `TELEGRAM_ALERT_BOT_TOKEN` in the server environment. Use the positive numeric ID of your own private chat for `TELEGRAM_ALERT_CHAT_ID`. The [Bot API](https://core.telegram.org/bots/api#getupdates) returns this as `message.chat.id` on your private update. Keep the bot token out of browser history, screenshots and logs.
-3. Restart the Node process. Leave both variables empty to disable alerts. Postline never picks a publishing chat automatically.
+3. Restart the Node process. Leave both variables empty to disable alerts. Postdock never picks a publishing chat automatically.
 
-Postline makes one alert attempt when a post or automated reply enters Failed, including interrupted deliveries and exhausted retries. The alert includes the channel, kind, account and post IDs, attempt count and a short reason. Post bodies, media URLs and credentials stay out of alerts. If Telegram is down, the failed row stays in the planner and the server logs the post ID.
+Postdock makes one alert attempt when a post or automated reply enters Failed, including interrupted deliveries and exhausted retries. The alert includes the channel, kind, account and post IDs, attempt count and a short reason. Post bodies, media URLs and credentials stay out of alerts. If Telegram is down, the failed row stays in the planner and the server logs the post ID.
 
 ## MCP
 
 Use Streamable HTTP at `{APP_URL}/mcp`. Set the client's bearer token to the value of `MCP_TOKEN`. This token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients. Browser sessions cannot authenticate MCP.
 
-For Codex, supply `POSTLINE_MCP_TOKEN` in the client environment and use this configuration.
+For Codex, supply `POSTDOCK_MCP_TOKEN` in the client environment and use this configuration.
 
 ```toml
-[mcp_servers.postline]
+[mcp_servers.postdock]
 url = "http://localhost:3467/mcp"
-bearer_token_env_var = "POSTLINE_MCP_TOKEN"
+bearer_token_env_var = "POSTDOCK_MCP_TOKEN"
 ```
 
 Verify with `list_accounts`. To test without sending, call `save_post` with the following input and confirm the returned ID in `list_posts`.
@@ -89,13 +89,13 @@ For scheduling, use a connected `accountId`, `action: "schedule"`, a future `sch
 
 Run `npm run typecheck`, `npm test` and `npm run build`. After schema edits run `npm run db:generate` and review the SQL before migrating.
 
-The delivery test uses fake provider responses and **clears the posts, rules and accounts tables in its test database**. Use a disposable local database named `postline_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
+The delivery test uses fake provider responses and **clears the posts, rules and accounts tables in its test database**. Use a disposable local database named `postdock_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
 
 ### End-to-end tests
 
-Both database suites clear all accounts, posts and rules in the disposable local `postline_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postline process is using the current build.
+Both database suites clear all accounts, posts and rules in the disposable local `postdock_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
 
-With Chrome installed and port 3487 free, run the following from the project root. Set `TEST_DATABASE_URL` to a local Postgres URL for `postline_test` without query parameters before running these commands.
+With Chrome installed and port 3487 free, run the following from the project root. Set `TEST_DATABASE_URL` to a local Postgres URL for `postdock_test` without query parameters before running these commands.
 
 ```sh
 : "${TEST_DATABASE_URL:?Set the disposable local test database URL}"

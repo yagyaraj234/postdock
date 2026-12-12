@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { eq, sql } from "drizzle-orm";
@@ -58,4 +59,44 @@ export async function checkQueue(t: TestContext, accountId: string) {
     await deliver(id);
   }
   assert.equal(sends, 2);
+
+  const accepted = await enqueue();
+  respond = async () => {
+    t.mock.method(
+      db,
+      "update",
+      () => {
+        throw Error("Write unavailable");
+      },
+      { times: 1 },
+    );
+    return Response.json({ result: { message_id: 56 } });
+  };
+  await deliver(accepted);
+  assert.equal((await read(accepted)).status, "published");
+  assert.equal((await read(accepted)).remoteId, "56");
+  assert.equal(sends, 3);
+  assert.equal(alerts.length, 2);
+
+  const interrupted = await enqueue();
+  await db.update(posts).set({ status: "sending" }).where(eq(posts.id, interrupted));
+  await recover();
+  assert.equal((await read(interrupted)).status, "sending");
+  await db.execute(
+    sql`update posts set updated_at = now() - interval '899 seconds' where id = ${interrupted}`,
+  );
+  t.mock.method(
+    db,
+    "select",
+    () => {
+      throw Error("Database unavailable");
+    },
+    { times: 1 },
+  );
+  await assert.rejects(recover(), /Database unavailable/);
+  for (let i = 0; i < 100 && alerts.length < 3; i++) await wait(50);
+  assert.equal((await read(interrupted)).status, "failed");
+  await recover();
+  assert.equal(alerts.filter((text) => text.includes(interrupted)).length, 1);
+  assert.equal(sends, 3);
 }

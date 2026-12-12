@@ -423,10 +423,14 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
         go("Automations");
     } else {
       const draft = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "draft";
-      const scheduledAt =
-        !draft && mode === "schedule" && value("time")
-          ? new Date(value("time")!).toISOString()
-          : undefined;
+      const time = !draft && mode === "schedule" && value("time");
+      let scheduledAt;
+      if (time) {
+        const original = editing?.scheduledAt;
+        // The local input hides seconds and cannot distinguish repeated DST hours.
+        const instant = original && time === localDate(original) ? original : new Date(time);
+        scheduledAt = instant.toISOString();
+      }
       if (
         await mutate("post", {
           id: editing?.id,

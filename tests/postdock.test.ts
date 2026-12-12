@@ -1,13 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { appOrigin } from "../lib/origin";
-import { seal, open } from "../lib/security";
+import { credentialIdentity, seal, open } from "../lib/security";
 
 test("sealed tokens are bound to the account", () => {
   process.env.ACCOUNT_KEY = "e".repeat(64);
-  const encrypted = seal("secret", "instagram:1");
-  assert.equal(open(encrypted, "instagram:1"), "secret");
-  assert.throws(() => open(encrypted, "instagram:2"));
+  const access = seal("secret", "linkedin:1");
+  const refresh = seal("renew", "refresh:linkedin:1");
+  const identity = credentialIdentity("linkedin", "1");
+  assert.equal(open(access, identity.access), "secret");
+  assert.equal(open(refresh, identity.refresh), "renew");
+  assert.throws(() => open(access, credentialIdentity("linkedin", "2").access));
+  assert.throws(() => open(access, credentialIdentity("instagram", "1").access));
+  assert.throws(() => open(refresh, identity.access));
+  assert.throws(() => open(access, identity.refresh));
 });
 
 test("MCP requires a bearer secret and rejects foreign origins", async () => {

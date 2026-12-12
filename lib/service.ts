@@ -3,7 +3,7 @@ import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { posts, rules } from "./schema";
 import { channels, postLimit, statuses } from "./channels";
-import { activeAccount } from "./accounts";
+import { requireAccount } from "./accounts";
 import { InputError } from "./security";
 import { wake } from "./queue";
 
@@ -27,7 +27,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
     postInput.parse(input);
   const draft = action === "draft";
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
-  if (accountId) await activeAccount(accountId, channel);
+  if (accountId) await requireAccount(accountId, channel);
   if ((kind === "text" && mediaUrl) || (kind !== "text" && !mediaUrl && !draft))
     throw new InputError("Provide an HTTPS media URL for images and videos only.");
   if (channel === "instagram" && kind === "text" && !draft)
@@ -143,7 +143,7 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
   if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
   if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
     throw new InputError("Set up Instagram webhooks before enabling this rule.");
-  await activeAccount(accountId, "instagram");
+  await requireAccount(accountId, "instagram");
   const data = {
     accountId,
     keyword,

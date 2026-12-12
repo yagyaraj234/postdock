@@ -48,8 +48,11 @@ test(
     );
     const a = profiles[5];
     assert.equal((await connect({ channel: "instagram", token: "replacement-105" })).id, a.id);
-    assert.equal((await listAccounts()).length, 6);
-    assert.equal("token" in a, false);
+    const listed = await listAccounts();
+    assert.equal(listed.length, 6);
+    const publicFields = ["channel", "connected", "expiresAt", "externalId", "id", "name"];
+    for (const profile of [...profiles, ...listed])
+      assert.deepEqual(Object.keys(profile).sort(), publicFields);
     const image = {
       accountId: a.id,
       channel: "instagram",
@@ -59,6 +62,26 @@ test(
       scheduledAt: new Date(Date.now() + 60000).toISOString(),
       mediaUrl: "https://example.org/photo.jpg",
     } as const;
+    process.env.ACCOUNT_KEY = "2".repeat(64);
+    try {
+      const draft = await savePost({
+        accountId: a.id,
+        channel: "instagram",
+        action: "draft",
+        body: "test",
+        kind: "image",
+      });
+      assert.equal(draft.status, "draft");
+      const paused = await saveRule({
+        accountId: profiles[1].id,
+        keyword: "paused",
+        reply: "test",
+        enabled: false,
+      });
+      assert.equal(paused.enabled, false);
+    } finally {
+      process.env.ACCOUNT_KEY = "1".repeat(64);
+    }
     await assert.rejects(savePost({ ...image, channel: "threads" }));
     await assert.rejects(savePost({ ...image, scheduledAt: "2020-01-01T00:00:00Z" }));
     const post = await savePost(image);
@@ -150,7 +173,7 @@ test(
     assert.ok(calls.some((c) => c.url.endsWith("/91/threads_publish")));
     assert.ok(calls.some((c) => c.url.endsWith("/ugcPosts")));
     await savePost(image);
-    await disconnect(a.id);
+    assert.deepEqual(Object.keys(await disconnect(a.id)).sort(), publicFields);
     assert.equal((await listPosts({ status: "scheduled" })).length, 0);
     assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
     await assert.rejects(savePost(image));

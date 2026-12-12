@@ -99,4 +99,26 @@ export async function checkQueue(t: TestContext, accountId: string) {
   await recover();
   assert.equal(alerts.filter((text) => text.includes(interrupted)).length, 1);
   assert.equal(sends, 3);
+
+  const locked = await enqueue();
+  const key = process.env.ACCOUNT_KEY!;
+  try {
+    process.env.ACCOUNT_KEY = "f".repeat(64);
+    await deliver(locked);
+  } finally {
+    process.env.ACCOUNT_KEY = key;
+  }
+  assert.equal(sends, 3);
+  const failed = await read(locked);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error!, /ACCOUNT_KEY or reconnect/);
+  assert.ok(alerts.some((text) => text.includes(locked) && text.includes(failed.error!)));
+
+  const ambiguous = await enqueue();
+  respond = async () => {
+    throw Error("Lost final response");
+  };
+  await deliver(ambiguous);
+  assert.equal(sends, 4);
+  assert.match((await read(ambiguous)).error!, /Delivery uncertain/);
 }

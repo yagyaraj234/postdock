@@ -69,9 +69,20 @@ export async function deliver(id: string) {
     eq(posts.status, "sending"),
     eq(posts.updatedAt, post.updatedAt),
   )!;
+  let account;
+  try {
+    account = await activeAccount(post.accountId!, post.channel);
+  } catch (error) {
+    await failDelivery(
+      claim,
+      error instanceof InputError
+        ? error.message
+        : "Could not load account credentials. Check the database and ACCOUNT_KEY or reconnect.",
+    );
+    return;
+  }
   let remoteId: string;
   try {
-    const account = await activeAccount(post.accountId!, post.channel);
     remoteId = await publish(post, account.externalId, account.token);
   } catch (error) {
     if (error instanceof RetryableError && post.retryCount < backoff.length) {

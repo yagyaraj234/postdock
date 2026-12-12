@@ -1010,6 +1010,10 @@ test("new deliveries require UUIDs and identical retries return one delivery", a
     /request ID/,
   );
   assert.equal((await call("list_posts")).length, 2);
+  const draft = await call("save_post", { ...input, action: "draft" });
+  const edit = { ...input, id: draft.id, revision: draft.revision };
+  await assert.rejects(call("save_post", { ...edit, requestId }), /requestId/);
+  assert.deepEqual(await call("list_posts", { status: "draft" }), [draft]);
   assert.equal(deliveries().length, 1);
 });
 

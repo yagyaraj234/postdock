@@ -174,10 +174,10 @@ async function chooseAction(page, name) {
 }
 let browser;
 after(async () => browser?.close());
-async function open(t) {
+async function open(t, timezoneId = "Asia/Kolkata") {
   browser ??= await chromium.launch({ channel: "chrome" });
   const page = await browser.newPage({
-    timezoneId: "Asia/Kolkata",
+    timezoneId,
     reducedMotion: "reduce",
     permissions: ["clipboard-read", "clipboard-write"],
   });
@@ -587,6 +587,28 @@ async function status(id, state) {
     (await call("list_posts", { status: state })).find((p) => p.id === id),
   );
 }
+test("caption edits preserve the exact instant in the second occurrence of a local hour", async (t) => {
+  const account = await telegram("-322");
+  const scheduledAt = "2035-11-04T06:30:59.987Z";
+  const post = await call("save_post", {
+    channel: "telegram",
+    kind: "text",
+    accountId: account.id,
+    body: "Second 1:30",
+    action: "schedule",
+    requestId: randomUUID(),
+    scheduledAt,
+  });
+  const page = await open(t, "America/New_York");
+  await login(page);
+  await chooseAction(page, "Edit post");
+  assert.equal(await field(page, "time").inputValue(), "2035-11-04T01:30");
+  await field(page, "body").fill("Caption only");
+  await click(page, "Schedule post");
+  await row(page, "Caption only").waitFor();
+  assert.equal((await status(post.id, "scheduled")).scheduledAt, scheduledAt);
+});
+
 test("server restart publishes an overdue post once; cancelled jobs and retries stay quiet", async () => {
   const account = await telegram("-321");
   const deadline = new Date(Date.now() + 2000);

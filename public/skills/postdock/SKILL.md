@@ -13,14 +13,14 @@ Call `list_accounts` to match the platform and profile. Use the connected accoun
 
 - Use `save_post` with `channel`, `kind`, `body` and `action`. Keep drafts private with `action: "draft"` until the user authorizes delivery.
 - For each authorized destination, supply its `accountId`. Use `action: "schedule"` with a future ISO `scheduledAt` including an explicit UTC offset. Resolve ambiguous times first. For immediate delivery use `action: "publish"` and omit `scheduledAt`.
-- Create one post per destination with a fresh UUID in `requestId`. Both new delivery actions require it. If a response is lost, retry the exact same creation with that UUID. A conflict requires checking `list_posts` before proceeding. To replace a draft or scheduled post, pass its `id` and all desired fields. Use `cancel_post` with `id` to discard a draft or cancel a scheduled post.
+- Create one post per destination with a fresh UUID in `requestId`. Both new delivery actions require it. If a response is lost, retry the exact same creation with that UUID. A conflict requires checking `list_posts` before proceeding. To replace a draft or scheduled post, pass its `id` and `revision` from `list_posts` and all desired fields. On conflict, review the latest version with the user before editing again. Use `cancel_post` with `id` to discard a draft or cancel a scheduled post.
 - LinkedIn accepts text only. Instagram requires an image or video for delivery. Threads and Telegram accept text, image or video. For media, supply a single public HTTPS `mediaUrl` that stays accessible through delivery.
 - Check `list_posts` for the saved ID, destination, content, time and status. Advance `offset` by 100 for more results. Report publication only with `status: "published"` and a provider receipt in `remoteId`. Check the platform before retrying uncertain delivery.
 
 ## Instagram automations
 
 1. For a specific post or Reel, call `list_instagram_media` with `accountId` and match the permalink. If absent, obtain the numeric media ID before saving. Omit `mediaId` only for an explicitly requested profile-wide rule.
-2. Check `list_rules` before creating or replacing a rule. Use `save_rule` with `accountId`, `keyword` and the intended `mediaId` as a string. Supply a public `reply`, a private `dm` or both. Include the existing `id` when editing. Keep `enabled` false until the user authorizes activation.
+2. Check `list_rules` before creating or replacing a rule. Use `save_rule` with `accountId`, `keyword` and the intended `mediaId` as a string. Supply a public `reply`, a private `dm` or both. Include the existing `id` and `revision` from `list_rules` when editing. Review conflicts with the user before saving again. Keep `enabled` false until the user authorizes activation.
 3. Verify account, media scope, keyword, messages and enabled state with `list_rules`. Only new top-level comments qualify. Keywords match case-insensitive substrings, and `*` matches all. A matching media-specific rule takes priority over a profile-wide rule.
 
 Only delete a rule with `delete_rule` or disconnect a profile with `disconnect_account` when explicitly requested. Both take `id`. Disconnecting cancels pending deliveries and pauses that profile's rules. In-flight deliveries can still complete.

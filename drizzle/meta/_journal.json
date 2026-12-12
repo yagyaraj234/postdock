@@ -36,6 +36,13 @@
       "when": 1797100590414,
       "tag": "0004_original_request",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797100605920,
+      "tag": "0005_editor_revisions",
+      "breakpoints": true
     }
   ]
 }

@@ -75,7 +75,7 @@ import type { Account, Post, Rule } from "../lib/schema";
 const tabs = ["Upcoming", "Drafts", "Published", "Failed", "Cancelled"] as const;
 type Tab = (typeof tabs)[number];
 
-type Props = { accounts: Account[]; posts: Post[]; rules: Rule[]; email: string; base: string };
+type Props = { accounts?: Account[]; posts?: Post[]; rules?: Rule[]; email: string; base: string };
 const dateLabel = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 function localDate(d: Date) {
   return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -236,7 +236,11 @@ function RuleTarget({
   );
 }
 
-export function Dashboard({ accounts, posts, rules, email, base }: Props) {
+export function Dashboard(props: Props) {
+  const { accounts = [], posts = [], rules, email, base } = props;
+  const missing = [!props.accounts && "accounts", !props.posts && "posts", !rules && "rules"].filter(Boolean);
+  const canPost = !!props.accounts && !!props.posts;
+  const canAutomate = !!props.accounts && !!rules;
   const router = useRouter();
   const [page, setPage] = useState<Page>("Planner");
   const [tab, setTab] = useState<Tab>("Upcoming");
@@ -377,6 +381,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
     setEnabled(r?.enabled ?? false);
     show("rule");
   }
+  const disabled = !props.accounts || (modal === "post" && !canPost) || (modal === "rule" && !canAutomate);
   async function mutate(action: string, data: unknown) {
     setBusy(true);
     setError("");
@@ -405,7 +410,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const value = (key: string) => String(form.get(key) || "").trim() || undefined;
-    if (busy) return;
+    if (busy || disabled) return;
     if (modal === "account") {
       if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
         go("Accounts");
@@ -473,29 +478,35 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
       : removal?.action === "delete"
         ? "Delete rule"
         : "Disconnect";
+  const retry = missing.length > 0 && (
+    <div role="alert" className="flex items-center gap-3 border-b p-4">
+      Could not load {missing.join(", ")}.
+      <Button type="button" variant="outline" onClick={() => router.refresh()}>Retry</Button>
+    </div>
+  );
   return (
     <SidebarProvider>
       <Toaster position="bottom-center" />
       <Navigation
         page={page}
         email={email}
-        active={active}
+        active={props.accounts && active}
         selectedChannel={page === "Planner" ? filter : ""}
         go={go}
         blocked={!!modal || !!removal || busy || picking}
         count={
           page === "Planner"
-            ? rows.length
+            ? props.posts && rows.length
             : page === "Automations"
-              ? rules.length
+              ? rules?.length
               : page === "Accounts"
-                ? accounts.length
+                ? props.accounts?.length
                 : undefined
         }
         actions={{
-          Planner: { label: "New post", run: () => compose() },
-          Accounts: { label: "Add account", run: () => addAccount("instagram") },
-          Automations: { label: "New rule", run: () => automate() },
+          Planner: { label: "New post", disabled: !canPost, run: () => compose() },
+          Accounts: { label: "Add account", disabled: !props.accounts, run: () => addAccount("instagram") },
+          Automations: { label: "New rule", disabled: !canAutomate, run: () => automate() },
         }}
         selectChannel={(c) => {
           if (!active.some((a) => a.channel === c)) return addAccount(c);
@@ -504,6 +515,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
         }}
       >
         <main className="min-w-0">
+          {retry}
           {notice && (
             <p className="border-b p-4" role="status">
               {notice}
@@ -514,7 +526,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
               {error}
             </p>
           )}
-          {page === "Planner" && (
+          {page === "Planner" && props.posts && (
             <Tabs
               value={tab}
               onValueChange={(t) => {
@@ -736,7 +748,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                         </EmptyDescription>
                       </EmptyHeader>
                       {(tab === "Upcoming" || tab === "Drafts") && (
-                        <Button onClick={() => compose()}>
+                        <Button disabled={!canPost} onClick={() => compose()}>
                           <Plus />
                           Create post
                         </Button>
@@ -778,7 +790,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                         {["draft", "scheduled"].includes(p.status) && (
                           <RowActions
                             kind="post"
-                            edit={p.commentId ? undefined : () => compose(p)}
+                            edit={!canPost || p.commentId ? undefined : () => compose(p)}
                             remove={() => setRemoval({ action: "cancel", id: p.id, name: p.body })}
                           />
                         )}
@@ -789,11 +801,11 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
               </TabsContent>
             </Tabs>
           )}
-          {page === "Accounts" && (
+          {page === "Accounts" && props.accounts && (
             <Accounts accounts={accounts} connect={addAccount} remove={setRemoval} />
           )}
-          {page === "Automations" && (
-            <Automations accounts={accounts} rules={rules} edit={automate} remove={setRemoval} />
+          {page === "Automations" && rules && (
+            <Automations accounts={accounts} rules={rules} edit={canAutomate ? automate : undefined} remove={setRemoval} />
           )}
           {page === "MCP server" && <AgentSetup base={base} />}
         </main>
@@ -822,7 +834,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
             <AlertDialogCancel>Go back</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={busy}
+              disabled={busy || (removal?.action === "cancel" ? !props.posts : removal?.action === "delete" ? !rules : !props.accounts)}
               onClick={() => {
                 if (removal) void mutate(removal.action, { id: removal.id });
               }}
@@ -872,6 +884,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
               </SheetDescription>
             </SheetHeader>
             <form onSubmit={submit}>
+              {disabled && retry}
               <FieldGroup>
                 {modal !== "rule" && (
                   <div className="platforms">
@@ -1058,11 +1071,11 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
               )}
               <footer>
                 {modal === "post" && (
-                  <Button disabled={busy} variant="outline" type="submit" value="draft">
+                  <Button disabled={busy || disabled} variant="outline" type="submit" value="draft">
                     Save draft
                   </Button>
                 )}
-                <Button type="submit" disabled={busy || (modal === "post" && !connected.length)}>
+                <Button type="submit" disabled={busy || disabled || (modal === "post" && !connected.length)}>
                   {busy && <Spinner />}
                   {busy
                     ? "Saving…"

@@ -53,6 +53,7 @@ export const posts = pgTable(
     remoteId: text("remote_id"),
     commentId: text("comment_id"),
     requestId: text("request_id").unique(),
+    requestHash: text("request_hash"),
     error: text(),
   },
   (t) => [index("due_posts").on(t.status, t.scheduledAt)],

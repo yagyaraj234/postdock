@@ -101,7 +101,7 @@ Verify with `list_accounts`. To test without sending, call `save_post` with the 
 {"channel":"linkedin","kind":"text","action":"draft","body":"Private test draft"}
 ```
 
-For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Reuse the post's `id` to replace a draft or scheduled post.
+For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Both new delivery actions require a fresh `requestId`. A draft can omit it. On a lost response, retry with the same UUID, action, destination, content and scheduled instant. UUIDs are case-insensitive. This returns the original row in its current state, even after editing. A conflicting request or a key predating request fingerprints is rejected. Check `list_posts` before doing anything else. Reuse the post's `id` to replace a draft or scheduled post.
 
 ## Verification
 

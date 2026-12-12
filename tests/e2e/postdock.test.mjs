@@ -1016,7 +1016,23 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   assert.equal(rule.enabled, false);
   assert.equal(rule.mediaId, "20277");
   await chooseAction(page, "Edit rule");
-  await field(page, "mediaId").fill("8899");
+  const edit = {
+    id: rule.id,
+    revision: rule.revision,
+    accountId: two.id,
+    keyword: "link",
+    reply: "Changed",
+    enabled: true,
+  };
+  await assert.rejects(call("save_rule", { ...edit, media_id: "8899" }), /media_id/);
+  await assert.rejects(call("save_rule", { ...edit, mediaId: " " }), /mediaId/);
+  await field(page, "mediaId").fill("   ");
+  await enabled.click();
+  await click(page, "Save rule");
+  await page.getByText(/Enter a numeric media ID/).waitFor();
+  assert.deepEqual(await call("list_rules"), [rule]);
+  await field(page, "mediaId").fill(" 8899 ");
+  await page.getByText("Only media 8899", { exact: true }).waitFor();
   await enabled.click();
   await click(page, "Save rule");
   await row(page, "8899").waitFor();
@@ -1029,6 +1045,9 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   assert.equal(await enabled.isChecked(), false);
   await click(page, "Save rule");
   await row(page, "All posts and Reels").waitFor();
+  const [all] = await call("list_rules");
+  assert.equal(all.mediaId, null);
+  assert.equal(all.enabled, false);
   await chooseAction(page, "Delete rule");
   await click(page.getByRole("alertdialog"), "Delete rule");
   await page.getByText("No reply rules yet").waitFor();
@@ -1381,7 +1400,14 @@ test("missing OAuth and webhook configuration allows paused rules but blocks act
       enabled: false,
     });
     await assert.rejects(
-      call("save_rule", { ...paused, reply: undefined, mediaId: undefined, enabled: true }),
+      call("save_rule", {
+        id: paused.id,
+        revision: paused.revision,
+        accountId: a.id,
+        keyword: "*",
+        dm: "Hello",
+        enabled: true,
+      }),
       /Set up Instagram webhooks/,
     );
     assert.equal((await webhook(event(a, { id: "777" }))).status, 403);

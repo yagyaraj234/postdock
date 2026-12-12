@@ -134,7 +134,7 @@ export async function cancelPost(id: string) {
   if (!post) throw new InputError("Only drafts or queued posts can be cancelled.");
   return post;
 }
-export const ruleInput = z.object({
+export const ruleInput = z.strictObject({
   revision,
   id: z.uuid().optional(),
   accountId: z.uuid(),

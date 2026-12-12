@@ -146,6 +146,12 @@ function AccountPicker({
   );
 }
 
+function ruleMediaId(raw: string) {
+  if (raw === "") return undefined;
+  const id = raw.trim();
+  return /^\d{1,50}$/.test(id) ? id : null;
+}
+
 function RuleTarget({
   profiles,
   rule,
@@ -156,7 +162,8 @@ function RuleTarget({
   onTargetChange: () => void;
 }) {
   const [id, setId] = useState(rule?.accountId ?? (profiles.length === 1 ? profiles[0].id : ""));
-  const [mediaId, setMediaId] = useState(rule?.mediaId ?? "");
+  const [rawMediaId, setMediaId] = useState(rule?.mediaId ?? "");
+  const mediaId = ruleMediaId(rawMediaId);
   const [result, setResult] = useState<Awaited<ReturnType<typeof media>>>();
   const [loading, setLoading] = useState(false);
   const chosen = useRef(id);
@@ -192,13 +199,21 @@ function RuleTarget({
         <Input
           name="mediaId"
           placeholder="All posts and Reels"
-          value={mediaId}
+          value={rawMediaId}
+          aria-invalid={mediaId === null}
+          aria-describedby="media-scope"
           onChange={(e) => selectMedia(e.target.value)}
         />
       </label>
-      <small>
-        {mediaId ? "Only media " + mediaId : "Applies to all posts and Reels on this account."}
-      </small>
+      {mediaId === null ? (
+        <p id="media-scope" role="alert">
+          Enter a numeric media ID or clear the field for all posts and Reels.
+        </p>
+      ) : (
+        <small id="media-scope">
+          {mediaId ? "Only media " + mediaId : "Applies to all posts and Reels on this account."}
+        </small>
+      )}
       {id && !result?.items && (
         <Button type="button" variant="link" disabled={loading} onClick={load}>
           {loading ? "Loading…" : "Browse recent posts and Reels"}
@@ -208,11 +223,11 @@ function RuleTarget({
       {result?.items &&
         (result.items.length ? (
           <Select
-            value={mediaId ? "media:" + mediaId : "all"}
+            value={mediaId === null ? "" : mediaId ? "media:" + mediaId : "all"}
             onValueChange={(value) => selectMedia(value === "all" ? "" : value.slice(6))}
           >
             <SelectTrigger aria-label="Recent Instagram media">
-              <SelectValue />
+              <SelectValue placeholder="Choose media" />
             </SelectTrigger>
             <SelectContent position="popper" align="start">
               <SelectGroup>
@@ -416,13 +431,15 @@ export function Dashboard(props: Props) {
         go("Accounts");
     } else if (modal === "rule") {
       if (!value("accountId")) return setError("Choose a connected Instagram account.");
+      const mediaId = ruleMediaId(String(form.get("mediaId")));
+      if (mediaId === null) return;
       if (
         await mutate("rule", {
           id: rule?.id,
           revision: rule?.revision,
           accountId: value("accountId"),
           keyword: value("keyword"),
-          mediaId: value("mediaId"),
+          mediaId,
           dm: value("dm"),
           reply: value("reply"),
           enabled,

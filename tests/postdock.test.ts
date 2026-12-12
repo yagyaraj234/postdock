@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { appOrigin } from "../lib/origin";
 import { seal, open } from "../lib/security";
 
 test("sealed tokens are bound to the account", () => {
@@ -48,4 +49,21 @@ test("only safe provider failures can be retried", async (t) => {
     api("https://example.org", undefined, post),
     (err: unknown) => !(err instanceof RetryableError),
   );
+});
+
+test("MCP setup accepts canonical HTTPS and local origins only", () => {
+  const local = ["http://localhost:3467", "http://127.0.0.1", "http://[::1]"];
+  for (const base of ["https://app.example", ...local]) {
+    assert.equal(appOrigin(base)?.origin, base);
+    assert.equal(appOrigin(base + "/")?.origin, base);
+  }
+  for (const base of [
+    "bad input",
+    "http://app.example",
+    "https://app.example/path",
+    "https://user@app.example",
+    "https://app.example?x",
+  ]) {
+    assert.equal(appOrigin(base), null);
+  }
 });

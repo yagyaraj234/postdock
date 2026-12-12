@@ -762,6 +762,39 @@ async function connect(channel, { token = secret(), chatId, externalId = chatId 
 const bot = () => "123:" + secret();
 const telegram = (chatId, token = bot()) => connect("telegram", { chatId, token });
 
+test("the composer retains a changed destination when account reads recover", async (t) => {
+  const first = await telegram("-810");
+  const second = await telegram("-811");
+  const draft = await call("save_post", {
+    channel: "telegram", accountId: first.id, kind: "text", body: "Move me", action: "draft",
+  });
+  const page = await open(t);
+  await login(page);
+  await tab(page, "Drafts");
+  await chooseAction(page, "Edit post");
+  await pick(page, "Account", second.name + " · " + second.externalId);
+  const dialog = page.getByRole("dialog");
+  const sql = postgres(target.href);
+  try {
+    await sql`alter table accounts rename column name to unavailable`;
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await button(dialog, "Retry").waitFor();
+      assert.ok(await button(dialog, "Save draft").isDisabled());
+    } finally {
+      await sql`alter table accounts rename column unavailable to name`;
+    }
+  } finally {
+    await sql.end();
+  }
+  await click(dialog, "Retry");
+  await button(dialog, "Retry").waitFor({ state: "hidden" });
+  assert.equal(await field(page, "accountId").inputValue(), second.id);
+  await click(dialog, "Save draft");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await status(draft.id, "draft")).accountId, second.id);
+});
+
 test("two Telegram chats share one bot; schedule in local time, reschedule, disconnect and reconnect", async (t) => {
   const page = await open(t);
   const token = bot();

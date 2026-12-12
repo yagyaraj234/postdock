@@ -69,7 +69,7 @@ import {
   type Removal,
 } from "./collections";
 import { change, media } from "./actions";
-import { channels, type Channel, names, limits } from "../lib/channels";
+import { channels, type Channel, names, postLimit } from "../lib/channels";
 import type { Account, Post, Rule } from "../lib/schema";
 
 const tabs = ["Upcoming", "Drafts", "Published", "Failed", "Cancelled"] as const;
@@ -254,7 +254,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
   const [editing, setEditing] = useState<Post>();
   const [enabled, setEnabled] = useState(false);
   const [rule, setRule] = useState<Rule>();
-  const [kind, setKind] = useState("text");
+  const [kind, setKind] = useState<Post["kind"]>("text");
   const [body, setBody] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
   const [mode, setMode] = useState("schedule");
@@ -464,7 +464,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
   const initialTime =
     editing?.scheduledAt ??
     (selected && selected > new Date() ? selected : new Date(Date.now() + 3600000));
-  const max = channel === "telegram" && kind !== "text" ? 1024 : limits[channel];
+  const max = postLimit(channel, kind);
   const preferredAccount = editing?.accountId ?? filter;
   const showWeek = tab === "Upcoming" && calendar;
   const confirmLabel =

@@ -1055,6 +1055,21 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
   assert.equal((await call("list_posts", { status: "cancelled" })).length, 1);
 });
 
+test("Telegram draft limits depend on format even before attaching media", async () => {
+  for (const kind of ["image", "video", "text"]) {
+    const limit = kind === "text" ? 4096 : 1024;
+    const urls = kind === "text" ? [undefined] : [undefined, "https://example.test/file"];
+    for (const mediaUrl of urls) {
+      const draft = { channel: "telegram", action: "draft", kind, mediaUrl };
+      for (const size of [limit - 1, limit]) {
+        const saved = await call("save_post", { ...draft, body: "x".repeat(size) });
+        assert.equal(saved.body.length, size);
+      }
+      await assert.rejects(call("save_post", { ...draft, body: "x".repeat(limit + 1) }), /save_post/);
+    }
+  }
+});
+
 test("an expired browser session cannot mutate posts or expose private drafts", async (t) => {
   const page = await open(t);
   await login(page);

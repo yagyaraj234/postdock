@@ -2,7 +2,7 @@ import { z } from "zod";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { posts, rules } from "./schema";
-import { channels, limits, statuses } from "./channels";
+import { channels, postLimit, statuses } from "./channels";
 import { activeAccount } from "./accounts";
 import { InputError } from "./security";
 import { wake } from "./queue";
@@ -34,7 +34,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
     throw new InputError("Instagram needs an image or video.");
   if (channel === "linkedin" && kind !== "text")
     throw new InputError("LinkedIn supports text posts here.");
-  const limit = channel === "telegram" && mediaUrl ? 1024 : limits[channel];
+  const limit = postLimit(channel, kind);
   if (body.length > limit) throw new InputError("Shorten this post to " + limit + " characters.");
   if (action !== "schedule" && scheduledAt)
     throw new InputError("Only scheduled posts take a date.");

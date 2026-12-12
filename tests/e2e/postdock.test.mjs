@@ -23,6 +23,7 @@ const environment = {
   PATH: process.env.PATH,
   NODE_ENV: "production",
   NEXT_TELEMETRY_DISABLED: "1",
+  NEXT_MANUAL_SIG_HANDLE: "true",
   DATABASE_URL: target.href,
   DIRECT_URL: target.href,
   APP_URL: base,
@@ -64,8 +65,9 @@ async function start(overrides = {}) {
       "-p",
       new URL(base).port,
     ],
-    { env: { ...environment, ...overrides }, stdio: ["ignore", "pipe", "ignore"] },
+    { env: { ...environment, ...overrides }, stdio: ["ignore", "pipe", "pipe"] },
   );
+  server.stderr.resume();
   let ready = false;
   server.stdout.on("data", (chunk) => {
     if (chunk.toString().includes("Ready")) ready = true;
@@ -767,6 +769,96 @@ async function status(id, state) {
     (await call("list_posts", { status: state })).find((p) => p.id === id),
   );
 }
+test("readiness times out safely when the queue is unavailable, liveness stays cheap", async () => {
+  const sql = postgres(target.href);
+  const ready = () => fetch(base + "/api/ready", { signal: AbortSignal.timeout(5000) });
+  let leaked = false;
+  const inspect = (chunk) => {
+    if ([target.href, environment.MCP_TOKEN, environment.ACCOUNT_KEY].some((v) => chunk.includes(v)))
+      leaked = true;
+  };
+  server.stdout.on("data", inspect);
+  server.stderr.on("data", inspect);
+  try {
+    assert.equal((await ready()).status, 204);
+    await sql.begin(async (tx) => {
+      await tx`lock table posts in access exclusive mode`;
+      const response = await ready();
+      assert.equal(response.status, 503);
+      assert.equal(await response.text(), "");
+      assert.equal((await fetch(base + "/api/live")).status, 204);
+    });
+    assert.equal((await ready()).status, 204);
+    assert.equal(leaked, false);
+  } finally {
+    server.stdout.off("data", inspect);
+    server.stderr.off("data", inspect);
+    await sql.end();
+  }
+});
+
+test("SIGTERM stops claims and drains the active provider call before exit", async () => {
+  const account = await telegram("-608");
+  const input = { channel: "telegram", kind: "text", accountId: account.id };
+  const post = await call("save_post", {
+    ...input,
+    body: "Drain",
+    action: "publish",
+    requestId: randomUUID(),
+  });
+  await eventually(() => deliveries().some((d) => d.text === "Drain"));
+  const due = Date.now() + 1500;
+  const queued = await call("save_post", {
+    ...input,
+    body: "After drain",
+    action: "schedule",
+    requestId: randomUUID(),
+    scheduledAt: new Date(due).toISOString(),
+  });
+  const release = environment.RECEIPTS + ".release";
+  try {
+    const exit = once(server, "exit");
+    server.kill("SIGTERM");
+    await eventually(async () => (await fetch(base + "/api/ready")).status === 503);
+    await wait(due - Date.now() + 250);
+    assert.equal(deliveries().length, 1);
+    writeFileSync(release, "");
+    assert.equal((await exit)[0], 0);
+  } finally {
+    await stop();
+    rmSync(release, { force: true });
+    await start();
+  }
+  assert.equal((await status(post.id, "published")).remoteId, "55");
+  await status(queued.id, "published");
+  assert.deepEqual(deliveries().map((d) => d.text), ["Drain", "After drain"]);
+});
+
+test("SIGKILL during a send leaves a claim for recovery without another send", async () => {
+  const account = await telegram("-609");
+  const post = await call("save_post", {
+    channel: "telegram",
+    kind: "text",
+    accountId: account.id,
+    body: "Interrupted send",
+    action: "publish",
+    requestId: randomUUID(),
+  });
+  await eventually(() => deliveries().some((d) => d.text === "Interrupted send"));
+  await stop();
+  const sql = postgres(target.href);
+  try {
+    const claim = await sql`update posts set updated_at = now() - interval '16 minutes'
+      where id = ${post.id} and status = 'sending' returning id`;
+    assert.equal(claim.length, 1);
+  } finally {
+    await sql.end();
+    await start();
+  }
+  assert.match((await status(post.id, "failed")).error, /interrupted/i);
+  assert.equal(deliveries().length, 1);
+});
+
 test("caption edits preserve the exact instant in the second occurrence of a local hour", async (t) => {
   const account = await telegram("-322");
   const scheduledAt = "2035-11-04T06:30:59.987Z";

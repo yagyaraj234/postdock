@@ -313,6 +313,51 @@ test("agent setup copies client settings without secrets and offers a manual fal
   assert.deepEqual(await call("list_rules"), []);
 });
 
+test("planner and MCP tabs keep AA contrast and visible keyboard focus", async (t) => {
+  const page = await open(t);
+  await login(page);
+  for (const name of ["Post status", "AI agent"]) {
+    if (name === "AI agent") await click(page, "MCP server");
+    const tabs = page.getByRole("tablist", { name }).getByRole("tab");
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const colorScheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme });
+        await tabs.first().press("ArrowRight");
+        const selected = tabs.nth(1).and(page.locator(':focus-visible[aria-selected="true"]'));
+        await selected.waitFor();
+        assert.equal(await selected.evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
+        const ratios = await tabs.evaluateAll(async (elements) => {
+          await Promise.all(elements.flatMap((el) => el.getAnimations().map((a) => a.finished)));
+          const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+          const paint = (color) => {
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+          };
+          const luminance = () => {
+            const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (byte) => {
+              const c = byte / 255;
+              return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          return elements.map((el) => {
+            const layers = [];
+            for (let node = el; node; node = node.parentElement)
+              layers.unshift(getComputedStyle(node).backgroundColor);
+            layers.forEach(paint);
+            const bg = luminance();
+            paint(getComputedStyle(el).color);
+            const fg = luminance();
+            return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+          });
+        });
+        assert.ok(ratios.every((ratio) => ratio >= 4.5), `${name} ${width} ${colorScheme}: ${ratios}`);
+      }
+    }
+  }
+});
+
 test("existing sessions and appearance survive the rename until logout", async (t) => {
   const page = await open(t);
   await login(page);

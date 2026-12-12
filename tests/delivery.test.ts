@@ -180,10 +180,43 @@ test(
     assert.ok(calls.some((c) => c.url.endsWith("/91/threads_publish")));
     assert.ok(calls.some((c) => c.url.endsWith("/ugcPosts")));
     await savePost({ ...image, requestId: randomUUID() });
-    assert.deepEqual(Object.keys(await disconnect(a.id)).sort(), publicFields);
+    const [removed, concurrentPost, concurrentRule, event] = await Promise.allSettled([
+      disconnect(a.id),
+      savePost({ ...image, requestId: randomUUID() }),
+      saveRule({ accountId: a.id, keyword: "*", reply: "Concurrent", enabled: true }),
+      hook("test", "20", "42", "36"),
+    ]);
+    if (removed.status === "rejected") throw removed.reason;
+    assert.deepEqual(Object.keys(removed.value).sort(), publicFields);
+    for (const result of [concurrentPost, concurrentRule])
+      if (result.status === "rejected") assert.match(result.reason.message, /active account/);
+    assert.ok(event.status === "fulfilled" && event.value.ok);
+    assert.ok((await listRules()).filter((r) => r.accountId === a.id).every((r) => !r.enabled));
+    assert.ok((await listPosts({ accountId: a.id })).every((p) => p.status !== "sending"));
     assert.equal((await listPosts({ status: "scheduled" })).length, 0);
     assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
     await assert.rejects(savePost({ ...image, requestId: randomUUID() }), /active account/);
+    const original = globalThis.fetch;
+    const reconnect = () => connect({ channel: "telegram" as const, token: "123:token", chatId: "-123" });
+    for (const beforeResponse of [true, false]) {
+      let sends = 0;
+      const delayed = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+        if (!url.endsWith("/sendMessage")) return original(url, options);
+        sends++;
+        await disconnect(telegram.id);
+        if (beforeResponse) await reconnect();
+        return Response.json({}, { status: 429 });
+      });
+      const pending = await savePost({ ...msg, requestId: randomUUID() });
+      await deliver(pending.id);
+      if (!beforeResponse) await reconnect();
+      const cancelled = (await listPosts()).find((row) => row.id === pending.id)!;
+      assert.equal(cancelled.status, "cancelled");
+      assert.equal(cancelled.retryAt, null);
+      await deliver(pending.id);
+      assert.equal(sends, 1);
+      delayed.mock.restore();
+    }
     const { checkQueue } = await import("./queue");
     await checkQueue(t, telegram.id, profiles[0].id);
   },

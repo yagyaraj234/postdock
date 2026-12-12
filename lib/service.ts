@@ -78,25 +78,27 @@ export async function savePost(input: z.infer<typeof postInput>) {
   if (existing) return existing;
   if (action === "schedule" && (!scheduledAt || time.getTime() <= Date.now()))
     throw new InputError("Choose a future time with a timezone.");
-  if (accountId) await requireAccount(accountId, channel);
-  const [post] = id
-    ? await db
-        .update(posts)
-        .set({ ...data, revision: revision! + 1 })
-        .where(
-          and(
-            eq(posts.id, id),
-            eq(posts.revision, revision!),
-            inArray(posts.status, ["draft", "scheduled"]),
-            inArray(posts.kind, ["image", "video", "text"]),
-          ),
-        )
-        .returning()
-    : await db
-        .insert(posts)
-        .values({ ...data, requestId, requestHash })
-        .onConflictDoNothing()
-        .returning();
+  const [post] = await db.transaction(async (tx) => {
+    if (accountId) await requireAccount(accountId, channel, tx);
+    return id
+      ? tx
+          .update(posts)
+          .set({ ...data, revision: revision! + 1 })
+          .where(
+            and(
+              eq(posts.id, id),
+              eq(posts.revision, revision!),
+              inArray(posts.status, ["draft", "scheduled"]),
+              inArray(posts.kind, ["image", "video", "text"]),
+            ),
+          )
+          .returning()
+      : tx
+          .insert(posts)
+          .values({ ...data, requestId, requestHash })
+          .onConflictDoNothing()
+          .returning();
+  });
   if (!post) {
     const existing = await existingRequest();
     if (existing) return existing;
@@ -150,7 +152,6 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
   if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
   if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
     throw new InputError("Set up Instagram webhooks before enabling this rule.");
-  await requireAccount(accountId, "instagram", db, Boolean(id && !enabled));
   const data = {
     accountId,
     keyword,
@@ -159,13 +160,16 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
     dm: dm ?? null,
     enabled,
   };
-  const [rule] = id
-    ? await db
-        .update(rules)
-        .set({ ...data, revision: revision! + 1 })
-        .where(and(eq(rules.id, id), eq(rules.revision, revision!)))
-        .returning()
-    : await db.insert(rules).values(data).returning();
+  const [rule] = await db.transaction(async (tx) => {
+    await requireAccount(accountId, "instagram", tx, Boolean(id && !enabled));
+    return id
+      ? tx
+          .update(rules)
+          .set({ ...data, revision: revision! + 1 })
+          .where(and(eq(rules.id, id), eq(rules.revision, revision!)))
+          .returning()
+      : tx.insert(rules).values(data).returning();
+  });
   if (!rule) throw new InputError("Rule changed or no longer exists. Refresh the list.");
   return rule;
 }

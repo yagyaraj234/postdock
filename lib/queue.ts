@@ -68,7 +68,7 @@ export async function deliver(id: string) {
   const claim = and(
     eq(posts.id, id),
     eq(posts.status, "sending"),
-    eq(posts.updatedAt, post.updatedAt),
+    eq(posts.revision, post.revision),
   )!;
   let account;
   try {
@@ -82,6 +82,9 @@ export async function deliver(id: string) {
     );
     return;
   }
+  // Disconnect may have cancelled the claim while we loaded a reconnected account.
+  const [current] = await db.select({ id: posts.id }).from(posts).where(claim);
+  if (!current) return;
   let remoteId: string;
   try {
     remoteId = await publish(post, account.externalId, account.token);

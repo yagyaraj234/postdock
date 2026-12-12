@@ -351,7 +351,13 @@ test("workspace navigation, command palette, filters and sorting keep the active
   await tab(page, "Drafts");
   await row(page, "Second sample").waitFor();
   assert.match(await page.locator("main article").first().innerText(), /Second sample/);
-  await pick(page, "Sort posts", "Oldest first");
+  await page.getByRole("combobox", { name: "Sort posts" }).press("Enter");
+  await page.locator('[role="option"]:focus').waitFor();
+  await page.keyboard.press("Home");
+  const oldest = page.getByRole("option", { name: "Oldest first" }).and(page.locator(":focus-visible"));
+  await oldest.waitFor();
+  assert.equal(await oldest.evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
+  await page.keyboard.press("Enter");
   assert.match(await page.locator("main article").first().innerText(), /First sample/);
   const search = page.getByLabel("Search posts");
   await search.fill("second");

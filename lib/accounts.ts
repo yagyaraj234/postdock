@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { accounts, accountFields, rules, posts } from "./schema";
 import { db } from "./db";
@@ -25,7 +25,7 @@ function accountCondition(id: string, channel: Channel, allowInactive = false) {
 export async function requireAccount(
   id: string,
   channel: Channel,
-  tx: Pick<typeof db, "select"> = db,
+  tx: Pick<typeof db, "select">,
   allowInactive = false,
 ) {
   const [account] = await tx
@@ -133,7 +133,7 @@ export async function disconnect(id: string) {
     await tx
       .update(posts)
       .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
-      .where(and(eq(posts.accountId, id), eq(posts.status, "scheduled")));
+      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "sending"])));
     return account;
   });
 }

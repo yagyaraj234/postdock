@@ -34,7 +34,7 @@ If a dashboard read fails, a banner names the unavailable data. Other sections r
 
 ## Connect accounts
 
-Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. In-flight requests can still complete. Revoke access at the provider if needed.
+Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
 
 The dashboard and MCP return only account IDs, channel, display name, connection status and expiry. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
 

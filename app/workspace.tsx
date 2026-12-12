@@ -1013,7 +1013,7 @@ export function Dashboard(props: Props) {
                 )}
                 {modal === "post" && (
                   <>
-                    {connected.length ? (
+                    {connected.length || !props.accounts ? (
                       <AccountPicker
                         key={channel}
                         profiles={connected}

@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { equal } from "./security";
 import { appOrigin } from "./origin";
 
@@ -25,32 +25,51 @@ export async function signedIn() {
   const [exp, mac] = (jar.get(name)?.value ?? jar.get(legacyName)?.value ?? "").split(".");
   return Number(exp) > Date.now() && !!mac && equal(mac, sign(exp));
 }
-let attempts = 0,
-  reset = 0;
+const callerCookie = "postdock_attempt";
+const failures = new Map<string, number>();
+let total = 0, reset = 0;
 export async function login(email: string, password: string) {
-  if (Date.now() > reset) {
-    attempts = 0;
-    reset = Date.now() + 60000;
+  const jar = await cookies();
+  const now = Date.now();
+  if (now >= reset) {
+    failures.clear();
+    total = 0;
+    reset = now + 60_000;
   }
-  if (++attempts > 15) return "Too many attempts. Try again in a minute.";
-  const exp = String(Date.now() + life * 1000);
+  let caller = jar.get(callerCookie)?.value;
+  const count = caller ? failures.get(caller) ?? 0 : 0;
+  // The account limit also bounds the map when a caller discards cookies.
+  if (count >= 15 || total >= 60) {
+    const seconds = Math.ceil((reset - now) / 1000);
+    return `Too many attempts. Try again in ${seconds} second${seconds === 1 ? "" : "s"}.`;
+  }
+  const options = {
+    sameSite: "lax",
+    secure: appOrigin(process.env.APP_URL ?? "")?.protocol !== "http:",
+    httpOnly: true,
+    path: "/",
+  } as const;
+  const exp = String(now + life * 1000);
   const mac = sign(exp);
   if (
     !mac ||
     !equal(password, process.env.OWNER_PASSWORD) ||
     !equal(email.trim().toLowerCase(), process.env.OWNER_EMAIL?.toLowerCase())
-  )
+  ) {
+    if (!caller || !count) {
+      caller = randomUUID();
+      jar.set(callerCookie, caller, { ...options, maxAge: 60 });
+    }
+    failures.set(caller, count + 1);
+    total++;
     return "Check your email and password.";
-  attempts = 0;
-  const jar = await cookies();
+  }
+  if (caller) {
+    failures.delete(caller);
+    jar.delete(callerCookie);
+  }
   if (jar.has(legacyName)) jar.delete(legacyName);
-  jar.set(name, exp + "." + mac, {
-    sameSite: "lax",
-    secure: appOrigin(process.env.APP_URL ?? "")?.protocol !== "http:",
-    httpOnly: true,
-    maxAge: life,
-    path: "/",
-  });
+  jar.set(name, exp + "." + mac, { ...options, maxAge: life });
 }
 export async function logout() {
   const jar = await cookies();

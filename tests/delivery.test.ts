@@ -184,5 +184,7 @@ test(
     assert.equal((await listPosts({ status: "scheduled" })).length, 0);
     assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
     await assert.rejects(savePost({ ...image, requestId: randomUUID() }), /active account/);
+    const { checkQueue } = await import("./queue");
+    await checkQueue(t, telegram.id);
   },
 );

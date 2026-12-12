@@ -32,13 +32,31 @@ const event = z.object({
     }),
   ),
 });
+const maxBytes = 1024 * 1024;
 export async function POST(req: Request) {
   const secret = process.env.INSTAGRAM_APP_SECRET;
-  if (!secret) return new Response(null, { status: 403 });
-  const bytes = Buffer.from(await req.arrayBuffer());
-  const mac = createHmac("sha256", secret).update(bytes).digest("hex");
-  if (!equal(req.headers.get("x-hub-signature-256") || "", "sha256=" + mac))
+  const signature = req.headers.get("x-hub-signature-256") ?? "";
+  if (!secret || !/^sha256=[a-f0-9]{64}$/.test(signature))
     return new Response(null, { status: 403 });
+  if (Number(req.headers.get("content-length")) > maxBytes)
+    return new Response(null, { status: 413 });
+  if (!req.body) return new Response(null, { status: 400 });
+  const reader = req.body.getReader();
+  const buffer = new Uint8Array(maxBytes);
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (size + value.byteLength > maxBytes) {
+      await reader.cancel();
+      return new Response(null, { status: 413 });
+    }
+    buffer.set(value, size);
+    size += value.byteLength;
+  }
+  const bytes = buffer.subarray(0, size);
+  const mac = createHmac("sha256", secret).update(bytes).digest("hex");
+  if (!equal(signature, "sha256=" + mac)) return new Response(null, { status: 403 });
   const parsed = event.safeParse(await new Response(bytes).json().catch(() => null));
   if (!parsed.success) return new Response(null, { status: 400 });
   for (const entry of parsed.data.entry) {

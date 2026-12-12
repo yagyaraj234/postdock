@@ -954,6 +954,9 @@ test("overlapping Instagram rules target one profile, prefer specific media and 
     { id: "90", from: { id: a.externalId } },
     { id: "91", media: { id: "999" } },
   );
+  assert.equal((await webhook(body, "{}")).status, 403);
+  assert.equal((await webhook(body.padEnd(1024 * 1024 + 1))).status, 413);
+  assert.deepEqual(await call("list_posts"), []);
   const responses = await Promise.all([webhook(body), webhook(body)]);
   assert.ok(responses.every((r) => r.status === 200));
   await eventually(async () => (await call("list_posts", { status: "published" })).length === 3);

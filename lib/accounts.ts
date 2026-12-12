@@ -46,6 +46,7 @@ export async function activeAccount(id: string, channel: Channel) {
     token: open(account.token, credentialIdentity(channel, account.externalId).access),
   };
 }
+export class RenewalRequired extends InputError {}
 export const connection = z.object({
   channel: z.enum(channels),
   token: z.string().trim().min(8).max(8192).regex(/^\S+$/),
@@ -103,8 +104,18 @@ export async function connect(
   const [row] = await db
     .insert(accounts)
     .values({ ...data, externalId, channel })
-    .onConflictDoUpdate({ target: [accounts.channel, accounts.externalId], set: data })
+    .onConflictDoUpdate({
+      target: [accounts.channel, accounts.externalId],
+      set: data,
+      // A matching LinkedIn profile does not prove two tokens share an OAuth grant.
+      setWhere:
+        channel === "linkedin" && !data.refreshToken ? isNull(accounts.refreshToken) : undefined,
+    })
     .returning(accountFields);
+  if (!row)
+    throw new RenewalRequired(
+      "LinkedIn renewal is active. Reconnect with LinkedIn or disconnect first to remove renewal.",
+    );
   return row;
 }
 export async function disconnect(id: string) {

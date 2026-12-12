@@ -543,8 +543,13 @@ test("two Telegram chats share one bot; schedule in local time, reschedule, disc
   await pick(page, "Filter by account", account.name + " · " + account.externalId);
   await click(page, "New post");
   assert.equal(await field(page, "accountId").inputValue(), account.id);
+  await page.setViewportSize({ width: 320, height: 720 });
   await pick(page, "Account", other.name + " · " + other.externalId);
   assert.equal(await field(page, "accountId").inputValue(), other.id);
+  const selected = page.locator('#account-picker [data-slot="select-value"]');
+  assert.ok(await selected.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await selected.getByText("· " + other.externalId, { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 720 });
   await pick(page, "Account", account.name + " · " + account.externalId);
   await field(page, "body").fill("Local schedule");
   await field(page, "time").fill("2035-10-01T11:00");

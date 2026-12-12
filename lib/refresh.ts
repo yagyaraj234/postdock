@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "./db";
 import { api } from "./providers";
 import { accounts } from "./schema";
-import { open, seal } from "./security";
+import { credentialIdentity, open, seal } from "./security";
 
 const refreshed = z.object({
   access_token: z.string().min(8).max(8192).regex(/^\S+$/),
@@ -14,7 +14,7 @@ const refreshed = z.object({
 async function renew(account: typeof accounts.$inferSelect) {
   const { channel, externalId, token, refreshToken, expiresAt } = account;
   if (!token || channel === "telegram") return;
-  const identity = channel + ":" + externalId;
+  const identity = credentialIdentity(channel, externalId);
   let response;
   if (channel === "linkedin") {
     const { LINKEDIN_APP_ID: client_id, LINKEDIN_APP_SECRET: client_secret } = process.env;
@@ -25,7 +25,7 @@ async function renew(account: typeof accounts.$inferSelect) {
         grant_type: "refresh_token",
         client_id,
         client_secret,
-        refresh_token: open(refreshToken, "refresh:" + identity),
+        refresh_token: open(refreshToken, identity.refresh),
       }),
     });
   } else {
@@ -37,7 +37,7 @@ async function renew(account: typeof accounts.$inferSelect) {
     );
     url.search = new URLSearchParams({
       grant_type: ig ? "ig_refresh_token" : "th_refresh_token",
-      access_token: open(token, identity),
+      access_token: open(token, identity.access),
     }).toString();
     response = await api(url.href);
   }
@@ -46,10 +46,10 @@ async function renew(account: typeof accounts.$inferSelect) {
   await db
     .update(accounts)
     .set({
-      token: seal(data.access_token, identity),
+      token: seal(data.access_token, identity.access),
       refreshToken:
         channel === "linkedin" && data.refresh_token
-          ? seal(data.refresh_token, "refresh:" + identity)
+          ? seal(data.refresh_token, identity.refresh)
           : refreshToken,
       expiresAt: new Date(Date.now() + data.expires_in * 1000),
     })

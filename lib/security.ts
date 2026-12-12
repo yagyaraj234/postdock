@@ -5,6 +5,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import type { Channel } from "./channels";
 
 export class InputError extends Error {}
 export function equal(a: string, b: string | undefined) {
@@ -16,6 +17,10 @@ function key() {
   if (!secret || !/^[a-f0-9]{64}$/i.test(secret))
     throw new InputError("Set ACCOUNT_KEY to a 32-byte hex key.");
   return Buffer.from(secret, "hex");
+}
+export function credentialIdentity(channel: Channel, externalId: string) {
+  const access = channel + ":" + externalId;
+  return { access, refresh: "refresh:" + access };
 }
 export function seal(token: string, identity: string) {
   const iv = randomBytes(12);

@@ -1,3 +1,5 @@
+import { sql } from "drizzle-orm";
+import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import {
   pgTable,
   text,
@@ -23,9 +25,15 @@ export const accounts = pgTable(
   },
   (t) => [unique().on(t.channel, t.externalId)],
 );
-export type Account = Omit<typeof accounts.$inferSelect, "token" | "refreshToken"> & {
-  connected: boolean;
+export const accountFields = {
+  id: accounts.id,
+  channel: accounts.channel,
+  externalId: accounts.externalId,
+  name: accounts.name,
+  expiresAt: accounts.expiresAt,
+  connected: sql<boolean>`${accounts.token} is not null`,
 };
+export type Account = SelectResultFields<typeof accountFields>;
 const time = (name: string) => timestamp(name, { withTimezone: true });
 export const posts = pgTable(
   "posts",

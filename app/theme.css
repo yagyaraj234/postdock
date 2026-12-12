@@ -1,0 +1,90 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant data-open (&[data-state="open"]);
+@custom-variant data-closed (&[data-state="closed"]);
+@custom-variant data-checked (&[data-state="checked"]);
+@custom-variant data-unchecked (&[data-state="unchecked"]);
+@custom-variant data-active (&[data-state="active"]);
+@custom-variant data-horizontal (&[data-orientation="horizontal"]);
+@custom-variant data-vertical (&[data-orientation="vertical"]);
+@custom-variant dark {
+  &:where([data-theme=dark], [data-theme=dark] *) { @slot; }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme]), :root:not([data-theme]) *) { @slot; }
+  }
+}
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+  --color-popover: var(--paper);
+  --color-popover-foreground: var(--ink);
+  --color-card: var(--paper);
+  --color-card-foreground: var(--ink);
+  --color-primary: var(--brand);
+  --color-primary-foreground: white;
+  --color-muted: var(--wash);
+  --color-muted-foreground: var(--subtle);
+  --color-accent: var(--wash);
+  --color-accent-foreground: var(--ink);
+  --color-secondary: var(--wash);
+  --color-secondary-foreground: var(--ink);
+  --color-input: var(--line);
+  --color-border: var(--line);
+  --color-ring: var(--brand);
+  --color-destructive: light-dark(#b52b28,#ff9088);
+  --color-sidebar: var(--canvas);
+  --color-sidebar-foreground: var(--ink);
+  --color-sidebar-accent: var(--wash);
+  --color-sidebar-accent-foreground: var(--ink);
+  --color-sidebar-border: var(--line);
+  --color-sidebar-ring: var(--brand);
+  --color-sidebar-primary: var(--brand);
+  --color-sidebar-primary-foreground: white;
+  --radius-md: 4px;
+  --radius-lg: 5px;
+  --radius-xl: 6px;
+}
+@layer base {
+  :root {
+    color-scheme: light;
+    --canvas: light-dark(#faf9f7,#161615);
+    --paper: light-dark(#fff,#20201f);
+    --wash: light-dark(#eeedea,#30302e);
+    --ink: light-dark(#1d1c1a,#f6f5f2);
+    --subtle: light-dark(#686762,#aaa9a5);
+    --line: light-dark(#e2e1dd,#393937);
+    --brand: light-dark(#d73412,#d53815);
+    --highlight: light-dark(#bd2d0e,#ff936d);
+  }
+  :root[data-theme=dark] { color-scheme: dark }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) { color-scheme: dark }
+  }
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground text-sm antialiased; }
+  button:enabled, [role=menuitem], summary { cursor:pointer }
+  small { @apply text-xs text-muted-foreground; }
+  [role=alert] { @apply text-destructive text-sm wrap-anywhere; }
+  :focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important }
+  }
+}
+[data-variant=link] {color:var(--highlight)}
+.brand {display:flex;align-items:center;gap:9px;font-size:18px;font-weight:630;letter-spacing:-.045em}
+.brand svg {width:25px;height:25px;color:var(--brand);flex:none}
+.icon {display:inline-grid;place-items:center;flex:none;width:20px;height:20px}
+.icon svg {width:100%;height:100%}
+.instagram {color:light-dark(#dc2266,#ff75a5)}
+.telegram {color:light-dark(#088ec8,#68d1ff)}
+.linkedin {background:#0a66c2;color:white;border-radius:4px}
+.theme .lucide-sun {display:none}
+[data-theme=dark] .theme .lucide-sun {display:block}
+[data-theme=dark] .theme .lucide-moon {display:none}
+@media (prefers-color-scheme:dark) {
+  :root:not([data-theme]) .theme .lucide-sun {display:block}
+  :root:not([data-theme]) .theme .lucide-moon {display:none}
+}

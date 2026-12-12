@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 export default {
+  turbopack: { rules: { "*.css": { loaders: ["@tailwindcss/turbopack"] } } },
   devIndicators: false,
   poweredByHeader: false,
   async headers() {

@@ -4,6 +4,7 @@ import { useActionState, useState, useRef } from "react";
 import { ArrowRight, CalendarDays, Check, MessagesSquare } from "lucide-react";
 import { names } from "../lib/channels";
 import { signIn } from "./actions";
+import { PolicyLinks } from "./policy-links";
 import { Brand, Icon, ThemeToggle } from "./art";
 
 import { Button } from "@/components/ui/button";
@@ -220,8 +221,9 @@ export function Login() {
           </Accordion>
         </section>
       </main>
-      <footer className="flex items-center justify-between border-t py-6">
+      <footer className="flex flex-wrap items-center justify-between gap-4 border-t py-6">
         <Brand />
+        <PolicyLinks />
         <Button variant="outline" onClick={signIn}>
           Sign in <ArrowRight />
         </Button>
@@ -240,6 +242,7 @@ export function Login() {
             <DialogDescription>Sign in with your workspace owner account.</DialogDescription>
           </DialogHeader>
           <SignInForm />
+          <PolicyLinks />
         </DialogContent>
       </Dialog>
     </div>

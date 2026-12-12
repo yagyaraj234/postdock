@@ -1,10 +1,27 @@
 "use client";
 
-import { useActionState, useRef } from "react";
-import { ArrowRight, CalendarDays, Check, Plus, X } from "lucide-react";
-import { channels, names } from "../lib/channels";
+import { useActionState, useState, useRef } from "react";
+import { ArrowRight, CalendarDays, Check, MessagesSquare } from "lucide-react";
+import { names } from "../lib/channels";
 import { signIn } from "./actions";
 import { Brand, Icon, ThemeToggle } from "./art";
+
+import { Button } from "@/components/ui/button";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 
 const schedule = [
   ["instagram", "A first look at the new collection", "Reel", "9:00 AM"],
@@ -32,191 +49,199 @@ const faq = [
   ],
 ];
 
-export function Login() {
+function SignInForm() {
   const [error, action, busy] = useActionState(signIn, "");
-  const dialog = useRef<HTMLDialogElement>(null);
-  function open() {
-    dialog.current?.showModal();
-    dialog.current?.querySelector("input")?.focus();
-  }
-
   return (
-    <div className="landing">
-      <header>
+    <form action={action}>
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="email">Email</FieldLabel>
+          <Input
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="username"
+            placeholder="you@example.com"
+            required
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="password">Password</FieldLabel>
+          <Input
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+          />
+        </Field>
+        {error && <p role="alert">{error}</p>}
+        <Button disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"} <ArrowRight />
+        </Button>
+      </FieldGroup>
+    </form>
+  );
+}
+export function Login() {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const signIn = (event: React.MouseEvent<HTMLButtonElement>) => {
+    opener.current = event.currentTarget;
+    setOpen(true);
+  };
+  return (
+    <div className="mx-auto max-w-6xl px-5 sm:px-10">
+      <header className="flex h-17 items-center justify-between border-b">
         <Brand />
-        <nav aria-label="Features">
+        <nav aria-label="Features" className="hidden gap-7 text-muted-foreground sm:flex">
           <a href="#planner">Planner</a>
           <a href="#replies">Auto-replies</a>
           <a href="#faq">FAQ</a>
         </nav>
-        <div>
+        <div className="flex items-center gap-2">
           <ThemeToggle />
-          <button className="outline" onClick={open}>
+          <Button variant="outline" onClick={signIn}>
             Sign in
-          </button>
+          </Button>
         </div>
       </header>
-      <main>
-        <section className="hero">
-          <p className="eyebrow">Social media planner</p>
-          <h1>
-            Schedule your posts.
-            <br />
-            <span>Automate your replies.</span>
-          </h1>
-          <p className="lead">
-            Plan a week of posts across four channels. Set keywords to reply to Instagram comments
-            automatically, in public or by private message.
-          </p>
-          <div className="actions">
-            <button className="primary" onClick={open}>
+      <main className="divide-y">
+        <section id="planner" className="grid items-center gap-10 py-14 md:py-24 lg:grid-cols-2">
+          <div>
+            <p className="mb-5 flex items-center gap-2 font-mono text-xs tracking-wider text-muted-foreground uppercase">
+              <CalendarDays className="size-4" />
+              Social media planner
+            </p>
+            <h1 className="text-[clamp(1.75rem,3.9vw,2.98rem)] leading-[1.05] font-semibold tracking-[-.055em]">
+              Schedule your posts.
+              <br />
+              <span className="text-muted-foreground">Automate your replies.</span>
+            </h1>
+            <p className="mt-6 max-w-md text-base leading-relaxed text-muted-foreground">
+              Plan your week across four channels. Reply to Instagram comments automatically, in
+              public or by private message.
+            </p>
+            <Button className="mt-7" size="lg" onClick={signIn}>
               Open workspace <ArrowRight />
-            </button>
-            <a className="outline" href="#planner">
-              See how it works
-            </a>
+            </Button>
+            <div className="mt-6 flex flex-wrap gap-3 text-xs text-muted-foreground">
+              {["Private drafts", "Multiple accounts", "Your time zone"].map((label) => (
+                <span key={label} className="flex items-center gap-1">
+                  <Check className="size-3.5" />
+                  {label}
+                </span>
+              ))}
+            </div>
           </div>
-          <div className="benefits">
-            {["Private drafts", "Multiple accounts", "Your time zone"].map((text) => (
-              <span key={text}>
-                <Check />
-                {text}
-              </span>
-            ))}
-          </div>
-          <div className="networks">
-            {channels.map((c) => (
-              <span key={c}>
-                <Icon channel={c} />
-                {names[c]}
-              </span>
-            ))}
-          </div>
-        </section>
-        <section id="planner">
-          <p className="eyebrow">Planner</p>
-          <h2>
-            Four channels.
-            <br />
-            <span>One schedule.</span>
-          </h2>
-          <p className="lead">
-            Pick a profile, write your post and choose a time. Filter your calendar by account to
-            see what’s going out next.
-          </p>
-          <div className="example">
-            <div className="group">
-              <article>
-                <CalendarDays />
-                <b>Upcoming posts</b>
-                <small className="end">Example schedule</small>
-              </article>
+          <div className="rounded-xl border bg-card shadow-xs">
+            <div className="flex items-center gap-2 border-b px-4 py-3">
+              <CalendarDays className="size-4" />
+              <strong>Upcoming posts</strong>
+              <small className="ml-auto">Example</small>
+            </div>
+            <div className="grid grid-cols-7 gap-1 border-b p-3 text-center font-mono text-xs">
+              {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((day, i) => (
+                <div
+                  key={day}
+                  className={
+                    i === 1
+                      ? "rounded-md bg-primary py-2 text-primary-foreground"
+                      : "py-2 text-muted-foreground"
+                  }
+                >
+                  {day}
+                  <div className="mt-1 text-sm">{i + 12}</div>
+                </div>
+              ))}
+            </div>
+            <div className="divide-y">
               {schedule.map(([channel, title, kind, time]) => (
-                <article key={channel}>
+                <article key={channel} className="flex items-center gap-3 px-4 py-3.5">
                   <Icon channel={channel} />
                   <div>
-                    <strong>{title}</strong>
+                    <div className="font-medium">{title}</div>
                     <small>
                       {names[channel]} · {kind}
                     </small>
                   </div>
-                  <time className="end">{time}</time>
+                  <time className="ml-auto font-mono text-xs whitespace-nowrap text-muted-foreground">
+                    {time}
+                  </time>
                 </article>
               ))}
             </div>
           </div>
         </section>
-        <section id="replies">
-          <p className="eyebrow">Instagram auto-replies</p>
-          <h2>
-            They comment “link”.
-            <br />
-            <span>You send the details.</span>
-          </h2>
-          <p className="lead">
-            Choose a post or Reel, set a keyword and write your reply. Enable the rule when you’re
-            ready.
-          </p>
-          <div className="example conversation">
-            <div className="group">
-              <article>
-                <Icon channel="instagram" />
-                <b>New comment</b>
-                <small className="end">Example rule</small>
-              </article>
-              <div>
-                <p>
-                  Can I get the <mark>link</mark> to the collection?
-                </p>
-                <small>Public reply</small>
-                <p>Just sent it to your inbox!</p>
-                <small>Private message</small>
-                <p>Here’s the early access link → shop.example/early</p>
-              </div>
-            </div>
+        <section id="replies" className="grid items-center gap-10 py-16 md:grid-cols-2">
+          <div>
+            <p className="mb-4 flex items-center gap-2 font-mono text-xs tracking-wider text-muted-foreground uppercase">
+              <MessagesSquare className="size-4" />
+              Instagram auto-replies
+            </p>
+            <h2 className="text-3xl font-semibold tracking-tight">
+              They comment “link”.
+              <br />
+              You send the details.
+            </h2>
+            <p className="mt-4 max-w-sm text-muted-foreground">
+              Choose a post or Reel, set a keyword and write your reply. Enable the rule when you’re
+              ready.
+            </p>
           </div>
+          <article className="rounded-xl border bg-card p-5">
+            <div className="mb-4 flex items-center gap-2">
+              <Icon channel="instagram" />
+              <strong>New comment</strong>
+              <small className="ml-auto">Example rule</small>
+            </div>
+            <p>
+              Can I get the{" "}
+              <mark className="rounded-sm bg-primary/10 px-1 text-foreground">link</mark> to the
+              collection?
+            </p>
+            <div className="mt-4 border-l-2 pl-4">
+              <small>Public reply</small>
+              <p className="mb-3">Just sent it to your inbox!</p>
+              <small>Private message</small>
+              <p>Here’s the early access link → shop.example/early</p>
+            </div>
+          </article>
         </section>
-        <section id="faq">
-          <p className="eyebrow">FAQ</p>
-          <h2>Common questions.</h2>
-          {faq.map(([question, answer]) => (
-            <details key={question}>
-              <summary>
-                {question}
-                <Plus />
-              </summary>
-              <p>{answer}</p>
-            </details>
-          ))}
+        <section id="faq" className="grid gap-8 py-16 md:grid-cols-[1fr_2fr]">
+          <h2 className="text-2xl font-semibold tracking-tight">Common questions</h2>
+          <Accordion type="single" collapsible>
+            {faq.map(([question, answer]) => (
+              <AccordionItem value={question} key={question}>
+                <AccordionTrigger>{question}</AccordionTrigger>
+                <AccordionContent>{answer}</AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
         </section>
       </main>
-      <footer>
+      <footer className="flex items-center justify-between border-t py-6">
         <Brand />
-        <button className="outline" onClick={open}>
+        <Button variant="outline" onClick={signIn}>
           Sign in <ArrowRight />
-        </button>
+        </Button>
       </footer>
-      <dialog
-        ref={dialog}
-        aria-labelledby="login-title"
-        onClose={(e) => e.currentTarget.querySelector("form")?.reset()}
-      >
-        <form action={action}>
-          <div className="heading">
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent
+          className="p-6"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            opener.current?.focus();
+          }}
+        >
+          <DialogHeader>
             <Brand />
-            <button type="button" aria-label="Close" onClick={() => dialog.current?.close()}>
-              <X />
-            </button>
-          </div>
-          <h2 id="login-title">Welcome back</h2>
-          <p>Sign in with your workspace owner account.</p>
-          <label>
-            Email
-            <input
-              required
-              name="email"
-              type="email"
-              autoComplete="username"
-              placeholder="you@example.com"
-            />
-          </label>
-          <label>
-            Password
-            <input
-              required
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              placeholder="Enter your password"
-            />
-          </label>
-          {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"}
-            <ArrowRight />
-          </button>
-        </form>
-      </dialog>
+            <DialogTitle className="mt-4">Welcome back</DialogTitle>
+            <DialogDescription>Sign in with your workspace owner account.</DialogDescription>
+          </DialogHeader>
+          <SignInForm />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

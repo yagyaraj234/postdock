@@ -160,10 +160,15 @@ test("reusing a request ID for different content cannot report a successful save
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const click = (page, name) => button(page, name).click();
-const field = (page, name) => page.locator(`[name="${name}"]`);
+const field = (page, name) =>
+  name === "enabled" ? page.getByRole("switch") : page.locator(`[name="${name}"]`);
 const tab = (page, name) =>
-  page.getByRole("group", { name: "Post status" }).getByText(name).click();
-const row = (page, text) => page.locator("article").filter({ hasText: text });
+  page.getByRole("tablist", { name: "Post status" }).getByText(name).click();
+const row = (page, text) => page.locator("main article, main tbody tr").filter({ hasText: text });
+async function chooseAction(page, name) {
+  await click(page, name.endsWith("rule") ? "Rule actions" : "Post actions");
+  await page.getByRole("menuitem", { name }).click();
+}
 let browser;
 after(async () => browser?.close());
 async function open(t) {
@@ -190,7 +195,7 @@ async function login(page) {
   await click(page, "Open workspace");
   await field(page, "email").fill(environment.OWNER_EMAIL);
   await field(page, "password").fill(environment.OWNER_PASSWORD);
-  await page.locator("dialog .primary").click();
+  await click(page.getByRole("dialog"), "Sign in");
   await page.getByRole("heading", { name: "Planner" }).waitFor();
 }
 test("landing sections, FAQ, theme, failed and successful login, MCP URL and logout", async (t) => {
@@ -199,9 +204,9 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
     await link.click();
     assert.equal(new URL(page.url()).hash, await link.getAttribute("href"));
   }
-  for (const summary of await page.locator("summary").all()) {
+  for (const summary of await page.locator("#faq button").all()) {
     await summary.click();
-    assert.equal(await page.locator("details[open]").count(), 1);
+    assert.equal(await page.locator("#faq button[aria-expanded=true]").count(), 1);
     await summary.click();
   }
   await click(page, "Toggle color theme");
@@ -213,7 +218,7 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
   await page.locator("header").getByText("Sign in").click();
   await field(page, "email").fill(environment.OWNER_EMAIL);
   await field(page, "password").fill("incorrect");
-  await page.locator("dialog .primary").click();
+  await click(page.getByRole("dialog"), "Sign in");
   await page.getByText("Check your email and password.").waitFor();
   await page.keyboard.press("Escape");
   await login(page);
@@ -222,7 +227,8 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
   await button(page, "Copied").waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + "/mcp");
   assert.equal((await page.request.post(base + "/mcp")).status(), 401);
-  await click(page, "Sign out");
+  await click(page, "Personal menu");
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await button(page, "Open workspace").waitFor();
   await page.reload();
   await button(page, "Open workspace").waitFor();
@@ -230,6 +236,65 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
     (await page.request.get(base + "/api/connect/instagram", { maxRedirects: 0 })).status(),
     401,
   );
+});
+
+test("workspace navigation, command palette, filters and sorting keep the active view", async (t) => {
+  const page = await open(t);
+  for (const body of ["First sample", "Second sample"]) {
+    await call("save_post", {
+      requestId: randomUUID(),
+      action: "draft",
+      kind: "text",
+      channel: "threads",
+      body,
+    });
+  }
+  await login(page);
+  await click(page, "New post");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("header button:focus").waitFor();
+  assert.equal(
+    await button(page, "New post").evaluate((el) => el === document.activeElement),
+    true,
+  );
+  await click(page, "Jump to date");
+  await page.getByRole("gridcell").nth(9).getByRole("button").click();
+  await click(page, "Show all");
+  await click(page, "List view");
+  assert.equal(await button(page, "Next week").count(), 0);
+  await click(page, "Calendar view");
+  await button(page, "Next week").waitFor();
+  await tab(page, "Drafts");
+  await row(page, "Second sample").waitFor();
+  assert.match(await page.locator("main article").first().innerText(), /Second sample/);
+  await page.getByLabel("Sort posts").selectOption("old");
+  assert.match(await page.locator("main article").first().innerText(), /First sample/);
+  const search = page.getByLabel("Search posts");
+  await search.fill("second");
+  assert.equal(await page.locator("main article").count(), 1);
+  assert.equal(await search.evaluate((el) => el === document.activeElement), true);
+  await page.keyboard.press("Control+k");
+  await page.getByRole("option", { name: "Accounts" }).click();
+  await page.getByRole("heading", { name: "Accounts" }).waitFor();
+  assert.equal(new URL(page.url()).search, "?page=accounts");
+  await page.reload();
+  await page.getByLabel("Search accounts").fill("tele");
+  assert.equal(await page.locator("main tbody tr").count(), 1);
+  await click(page, "Automations");
+  await page.goBack();
+  await page.getByRole("heading", { name: "Accounts" }).waitFor();
+  await click(page, "Search workspace");
+  await page.getByRole("option", { name: "New rule" }).click();
+  await page.getByRole("dialog", { name: "New reply rule" }).waitFor();
+  assert.equal(await field(page, "enabled").isChecked(), false);
+  await page.keyboard.press("Escape");
+  await click(page, "Personal menu");
+  await page.getByRole("menuitemradio", { name: "Dark" }).click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  await click(page, "Personal menu");
+  await page.getByRole("menuitemradio", { name: "System" }).click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), null);
 });
 
 test("mobile composer saves private drafts, edits, filters and cancels across reloads", async (t) => {
@@ -246,11 +311,11 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   await field(page, "body").fill("First draft");
   await field(page, "mediaUrl").fill("http://example.test/movie.mp4");
   await click(page, "Save draft");
-  await page.locator("dialog [role=alert]").waitFor();
+  await page.getByRole("dialog").getByRole("alert").waitFor();
   await field(page, "mediaUrl").fill("https://example.test/movie.mp4");
   await click(page, "Save draft");
   await row(page, "First draft").waitFor();
-  await click(page, "Edit post");
+  await chooseAction(page, "Edit post");
   assert.equal(await field(page, "mediaUrl").inputValue(), "https://example.test/movie.mp4");
   await field(page, "body").fill("Final draft");
   await click(page, "Save draft");
@@ -263,10 +328,10 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   await filter.selectOption("instagram");
   await row(page, "Final draft").waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  page.once("dialog", (d) => d.dismiss());
-  await click(page, "Cancel post");
-  page.once("dialog", (d) => d.accept());
-  await click(page, "Cancel post");
+  await chooseAction(page, "Cancel post");
+  await click(page, "Go back");
+  await chooseAction(page, "Cancel post");
+  await click(page.getByRole("alertdialog"), "Cancel post");
   await page.getByText("No drafts", { exact: true }).waitFor();
   await tab(page, "Cancelled");
   await row(page, "Final draft").waitFor();
@@ -274,6 +339,7 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
     (await call("list_posts", { status: "cancelled" })).find((p) => p.body === "Final draft").kind,
     "video",
   );
+  await click(page, "Toggle Sidebar");
   await click(page, "Automations");
   await click(page, "Create rule");
   await click(page, "Connect Instagram");
@@ -395,7 +461,7 @@ test("two Telegram chats share one bot; schedule in local time, reschedule, disc
   await row(page, "Local schedule").waitFor();
   const [post] = await call("list_posts", { accountId: account.id, status: "scheduled" });
   assert.equal(post.scheduledAt, "2035-10-01T05:30:00.000Z");
-  await click(page, "Edit post");
+  await chooseAction(page, "Edit post");
   await field(page, "time").fill("2035-10-03T12:00");
   await field(page, "body").fill("Moved");
   await click(page, "Schedule post");
@@ -404,9 +470,9 @@ test("two Telegram chats share one bot; schedule in local time, reschedule, disc
   assert.equal(edited.id, post.id);
   assert.equal(edited.scheduledAt, "2035-10-03T06:30:00.000Z");
   await click(page, "Accounts");
-  page.once("dialog", (d) => d.accept());
   await click(row(page, "Chat -200"), "Disconnect");
-  await page.getByText(/Disconnected/).waitFor();
+  await click(page.getByRole("alertdialog"), "Disconnect");
+  await row(page, "Chat -200").getByText("Disconnected", { exact: true }).waitFor();
   assert.equal((await call("list_posts", { status: "cancelled" }))[0].id, post.id);
   assert.equal((await telegram("-200", token)).id, account.id);
   assert.equal((await call("list_accounts")).filter((a) => a.connected).length, 2);
@@ -575,7 +641,7 @@ test("publish now distinguishes a receipt from a rejected or uncertain send", as
     await click(page, "New post");
     await field(page, "body").fill(body);
     await click(page, "Publish now");
-    await click(page.locator("footer"), "Publish now");
+    await click(page.getByRole("dialog").locator("footer"), "Publish now");
     await page.getByRole("dialog").waitFor({ state: "detached" });
     const saved = await eventually(async () =>
       (await call("list_posts", { status: state, accountId: account.id })).find(
@@ -620,13 +686,13 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   assert.equal(rule.accountId, two.id);
   assert.equal(rule.enabled, false);
   assert.equal(rule.mediaId, "20277");
-  await click(page, "Edit rule");
+  await chooseAction(page, "Edit rule");
   await field(page, "mediaId").fill("8899");
-  await enabled.check();
+  await enabled.click();
   await click(page, "Save rule");
   await row(page, "8899").waitFor();
   assert.equal((await call("list_rules"))[0].enabled, true);
-  await click(page, "Edit rule");
+  await chooseAction(page, "Edit rule");
   await click(page, "Browse recent posts and Reels");
   assert.equal(await recent.inputValue(), "8899");
   await recent.selectOption("");
@@ -634,8 +700,8 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   assert.equal(await enabled.isChecked(), false);
   await click(page, "Save rule");
   await row(page, "All posts and Reels").waitFor();
-  page.once("dialog", (d) => d.accept());
-  await click(page, "Delete rule");
+  await chooseAction(page, "Delete rule");
+  await click(page.getByRole("alertdialog"), "Delete rule");
   await page.getByText("No reply rules yet").waitFor();
   assert.deepEqual(await call("list_rules"), []);
 });
@@ -744,7 +810,7 @@ test("moving an enabled Reel rule to another profile cannot silently enable it o
   const page = await open(t);
   await login(page);
   await click(page, "Automations");
-  await click(page, "Edit rule");
+  await chooseAction(page, "Edit rule");
   assert.equal(await field(page, "enabled").isChecked(), true);
   await field(page, "accountId").selectOption(b.id);
   assert.equal(await field(page, "mediaId").inputValue(), "");

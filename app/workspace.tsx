@@ -1,39 +1,73 @@
 "use client";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+
 import {
   CalendarDays,
+  List,
   ChevronLeft,
   ChevronRight,
   Plus,
-  Globe2,
-  LogOut,
-  UsersRound,
-  Zap,
-  Unplug,
-  X,
   ArrowRight,
   Copy,
   Check,
-  SlidersHorizontal,
-  Plug,
-  SquarePen,
-  Trash2,
   Send,
   Clock3,
   Image as ImageIcon,
   Video,
   Type,
+  Globe2,
 } from "lucide-react";
-import { Brand, Artwork, Icon, ThemeToggle } from "./art";
-import { signOut, change, media } from "./actions";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Toaster } from "@/components/ui/sonner";
+import { toast } from "sonner";
+import { Spinner } from "@/components/ui/spinner";
+import { SidebarProvider } from "@/components/ui/sidebar";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogFooter,
+  AlertDialogTitle,
+  AlertDialogDescription,
+} from "@/components/ui/alert-dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
+import { FieldGroup, Field, FieldLabel } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Artwork, Icon } from "./art";
+import { Navigation, pageFromUrl, pageUrl, type Page } from "./navigation";
+import {
+  accountStatus,
+  Accounts,
+  Automations,
+  RowActions,
+  SearchBox,
+  type Removal,
+} from "./collections";
+import { change, media } from "./actions";
 import { channels, type Channel, names, limits } from "../lib/channels";
 import type { Account, Post, Rule } from "../lib/schema";
 
-const pages = { Planner: CalendarDays, Automations: Zap, Accounts: UsersRound, "MCP server": Plug };
 const tabs = ["Upcoming", "Drafts", "Published", "Failed", "Cancelled"] as const;
 type Tab = (typeof tabs)[number];
-type Page = keyof typeof pages;
+
 type Props = { accounts: Account[]; posts: Post[]; rules: Rule[]; email: string; base: string };
 const dateLabel = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 function localDate(d: Date) {
@@ -43,9 +77,6 @@ function add(d: Date, n: number) {
   const day = new Date(d);
   day.setDate(day.getDate() + n);
   return day;
-}
-function available(a: Account) {
-  return a.connected && (!a.expiresAt || a.expiresAt > new Date());
 }
 function tabFor(p: Post): Tab {
   return p.status === "scheduled" || p.status === "sending"
@@ -92,7 +123,7 @@ function RuleTarget({
     <>
       <label>
         Account
-        <select
+        <NativeSelect
           name="accountId"
           value={id}
           required
@@ -109,26 +140,29 @@ function RuleTarget({
               {a.name} · {a.externalId}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </label>
       <label>
         Post or Reel media ID (optional)
-        <input
+        <Input
           name="mediaId"
           placeholder="All posts and Reels"
           value={mediaId}
           onChange={(e) => selectMedia(e.target.value)}
         />
       </label>
+      <small>
+        {mediaId ? "Only media " + mediaId : "Applies to all posts and Reels on this account."}
+      </small>
       {id && !result?.items && (
-        <button type="button" className="link" disabled={loading} onClick={load}>
+        <Button type="button" variant="link" disabled={loading} onClick={load}>
           {loading ? "Loading…" : "Browse recent posts and Reels"}
-        </button>
+        </Button>
       )}
       {result?.error && <p role="alert">{result.error}</p>}
       {result?.items &&
         (result.items.length ? (
-          <select
+          <NativeSelect
             aria-label="Recent Instagram media"
             onChange={(e) => selectMedia(e.target.value)}
             value={mediaId}
@@ -143,7 +177,7 @@ function RuleTarget({
                 {m.id}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         ) : (
           <small>No recent posts or Reels found.</small>
         ))}
@@ -159,7 +193,12 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
   const [selected, setSelected] = useState<Date>();
   const [date, setDate] = useState<Date>();
   const [modal, setModal] = useState<"post" | "account" | "rule" | null>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const [removal, setRemoval] = useState<Removal>();
+  const [query, setQuery] = useState("");
+  const [newest, setNewest] = useState(false);
+  const [calendar, setCalendar] = useState(true);
+  const [picking, setPicking] = useState(false);
   const [channel, setChannel] = useState<Channel>("instagram");
   const [editing, setEditing] = useState<Post>();
   const [enabled, setEnabled] = useState(false);
@@ -175,6 +214,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
   useEffect(() => {
     setDate(new Date());
     const flow = new URLSearchParams(location.search).get("connection");
+    if (!flow) setPage(pageFromUrl());
     if (flow) {
       setPage("Accounts");
       setNotice(
@@ -184,12 +224,22 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
             ? "Set the app ID and secret in your server environment, then restart Postline."
             : "Connection failed. Check permissions and try again.",
       );
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", pageUrl("Accounts"));
     }
+    function restore() {
+      setPage(pageFromUrl());
+      setFilter("");
+      setQuery("");
+      setSelected(undefined);
+      setNotice("");
+      setError("");
+      setPicking(false);
+      setModal(null);
+      setRemoval(undefined);
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
   }, []);
-  useEffect(() => {
-    if (modal) dialog.current?.showModal();
-  }, [modal]);
   const upcoming = posts.filter((p) => tabFor(p) === "Upcoming");
   const next = upcoming.reduce((t, p) => Math.min(t, +(p.retryAt ?? p.scheduledAt!)), Infinity);
   useEffect(() => {
@@ -205,12 +255,21 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
       window.removeEventListener("focus", refresh);
     };
   }, [posts, next, router]);
-  if (!date) return <div className="loading">Opening Postline…</div>;
+  if (!date) return <Skeleton className="m-4 h-12" aria-label="Opening Postline" />;
   const start = add(date, -((date.getDay() + 6) % 7));
   const week = Array.from({ length: 7 }, (_, i) => add(start, i));
-  const active = accounts.filter(available);
+  const active = accounts.filter((a) => accountStatus(a) === "Connected");
   const account = (id: string | null) => accounts.find((a) => a.id === id);
-  const filtered = posts.filter((p) => !filter || filter === p.accountId || filter === p.channel);
+  const search = query.trim().toLowerCase();
+  const filtered = posts.filter(
+    (p) =>
+      (!filter || filter === p.accountId || filter === p.channel) &&
+      (!search ||
+        [p.body, names[p.channel], account(p.accountId)?.name, p.remoteId]
+          .join(" ")
+          .toLowerCase()
+          .includes(search)),
+  );
   const rows = filtered.filter(
     (p) =>
       tabFor(p) === tab &&
@@ -218,14 +277,24 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
         !selected ||
         p.scheduledAt?.toDateString() === selected.toDateString()),
   );
-  if (tab === "Upcoming") rows.sort((a, b) => +a.scheduledAt! - +b.scheduledAt!);
+  const timeOf = (p: Post) => +(p.scheduledAt ?? p.updatedAt);
+  rows.sort((a, b) => (newest ? timeOf(b) - timeOf(a) : timeOf(a) - timeOf(b)));
   const go = (value: Page) => {
+    if (page !== value) history.pushState(null, "", pageUrl(value));
     setPage(value);
+    setPicking(false);
+    setQuery("");
+    setSelected(undefined);
+    setFilter("");
     setError("");
     setNotice("");
   };
   function show(type: typeof modal) {
     setError("");
+    if (type && !modal) {
+      const focused = document.activeElement;
+      opener.current = focused instanceof HTMLElement ? focused : null;
+    }
     setModal(type);
   }
   function choose(c: Channel) {
@@ -266,6 +335,11 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
         setError(issue);
         return false;
       }
+      if (action === "cancel") toast.success("Post cancelled");
+      if (action === "delete") toast.success("Rule deleted");
+      if (action === "disconnect") toast.success("Account disconnected");
+      if (action === "rule") toast.success(enabled ? "Rule enabled" : "Rule saved as paused");
+      if (action === "connect") toast.success("Account connected");
       show(null);
       return true;
     } catch {
@@ -279,19 +353,23 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const value = (key: string) => String(form.get(key) || "").trim() || undefined;
+    if (busy) return;
     if (modal === "account") {
       if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
         go("Accounts");
     } else if (modal === "rule") {
-      await mutate("rule", {
-        id: rule?.id,
-        accountId: value("accountId"),
-        keyword: value("keyword"),
-        mediaId: value("mediaId"),
-        dm: value("dm"),
-        reply: value("reply"),
-        enabled: form.has("enabled"),
-      });
+      if (
+        await mutate("rule", {
+          id: rule?.id,
+          accountId: value("accountId"),
+          keyword: value("keyword"),
+          mediaId: value("mediaId"),
+          dm: value("dm"),
+          reply: value("reply"),
+          enabled,
+        })
+      )
+        go("Automations");
     } else {
       const draft = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "draft";
       const scheduledAt =
@@ -311,9 +389,15 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
           scheduledAt,
         })
       ) {
+        toast.success(
+          draft
+            ? "Draft saved"
+            : mode === "schedule"
+              ? "Post scheduled"
+              : "Post queued for delivery",
+        );
         go("Planner");
-        setSelected(undefined);
-        setFilter("");
+        setNewest(draft);
         setTab(draft ? "Drafts" : "Upcoming");
         setDate(scheduledAt ? new Date(scheduledAt) : new Date());
       }
@@ -328,7 +412,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
   const accountSelect = (list: Account[], id?: string | null) => (
     <label>
       Account
-      <select
+      <NativeSelect
         name="accountId"
         key={channel}
         defaultValue={
@@ -341,162 +425,81 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
             {a.name} · {a.externalId}
           </option>
         ))}
-      </select>
+      </NativeSelect>
     </label>
   );
+  const showWeek = tab === "Upcoming" && calendar;
+  const confirmLabel =
+    removal?.action === "cancel"
+      ? "Cancel post"
+      : removal?.action === "delete"
+        ? "Delete rule"
+        : "Disconnect";
   return (
-    <div className="shell">
-      <aside>
-        <Brand />
-        <nav aria-label="Workspace">
-          {(Object.keys(pages) as Page[]).map((item) => {
-            const Symbol = pages[item];
-            return (
-              <button
-                key={item}
-                aria-current={page === item ? "page" : undefined}
-                aria-label={item}
-                title={item}
-                onClick={() => {
-                  go(item);
-                  setFilter("");
-                }}
-              >
-                <Symbol />
-                <span>{item}</span>
-              </button>
-            );
-          })}
-        </nav>
-        <div className="cap">Channels</div>
-        {channels.map((c) => {
-          const count = active.filter((a) => a.channel === c).length;
-          return (
-            <button
-              key={c}
-              className="channel"
-              aria-label={count ? "Filter by " + names[c] : "Connect " + names[c]}
-              aria-pressed={count ? page === "Planner" && filter === c : undefined}
-              onClick={() => {
-                if (!count) addAccount(c);
-                else {
-                  go("Planner");
-                  setFilter(c);
-                  setSelected(undefined);
-                }
-              }}
-            >
-              <Icon channel={c} />
-              {names[c]}
-              <span className="end">{count || <Plus />}</span>
-            </button>
-          );
-        })}
-        <div className="profile">
-          <span title={email}>{email[0].toUpperCase()}</span>
-          <div>
-            Personal<small>{email}</small>
-          </div>
-          <ThemeToggle />
-          <form action={signOut}>
-            <button aria-label="Sign out" title="Sign out">
-              <LogOut />
-            </button>
-          </form>
-        </div>
-      </aside>
-      <main className="main" key={page}>
-        <section className="content">
-          <div className="heading">
-            <div>
-              <h1>{page}</h1>
-              {page === "Planner" && (
-                <p className="timezone">
-                  <Globe2 />
-                  {Intl.DateTimeFormat().resolvedOptions().timeZone}
-                </p>
-              )}
-              {page === "Accounts" && (
-                <p>
-                  Connect multiple profiles per channel. Reconnect a profile to renew its access.
-                </p>
-              )}
-              {page === "Automations" && (
-                <p>Reply to new Instagram comments publicly or by private message.</p>
-              )}
-              {page === "MCP server" && (
-                <p>Give trusted agents access to your accounts, posts and Instagram rules.</p>
-              )}
-            </div>
-            {page === "Planner" ? (
-              <button className="primary" onClick={() => compose()}>
-                <Plus />
-                New post
-              </button>
-            ) : page === "Accounts" ? (
-              <button className="primary" onClick={() => addAccount("instagram")}>
-                <Plus />
-                Add account
-              </button>
-            ) : page === "Automations" ? (
-              <button className="primary" onClick={() => automate()}>
-                <Plus />
-                New rule
-              </button>
-            ) : null}
-          </div>
-          {notice && <p role="status">{notice}</p>}
-          {error && !modal && <p role="alert">{error}</p>}
+    <SidebarProvider>
+      <Toaster position="bottom-center" />
+      <Navigation
+        page={page}
+        email={email}
+        active={active}
+        selectedChannel={page === "Planner" ? filter : ""}
+        go={go}
+        blocked={!!modal || !!removal || busy || picking}
+        count={
+          page === "Planner"
+            ? rows.length
+            : page === "Automations"
+              ? rules.length
+              : page === "Accounts"
+                ? accounts.length
+                : undefined
+        }
+        actions={{
+          Planner: { label: "New post", run: () => compose() },
+          Accounts: { label: "Add account", run: () => addAccount("instagram") },
+          Automations: { label: "New rule", run: () => automate() },
+        }}
+        selectChannel={(c) => {
+          if (!active.some((a) => a.channel === c)) return addAccount(c);
+          go("Planner");
+          setFilter(c);
+        }}
+      >
+        <main className="min-w-0">
+          {notice && (
+            <p className="border-b p-4" role="status">
+              {notice}
+            </p>
+          )}
+          {error && !modal && (
+            <p className="border-b p-4" role="alert">
+              {error}
+            </p>
+          )}
           {page === "Planner" && (
-            <>
-              <div className="tabs" role="group" aria-label="Post status">
-                {tabs.map((t) => (
-                  <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-                    {t}
-                    <small>{filtered.filter((p) => tabFor(p) === t).length}</small>
-                  </button>
-                ))}
+            <Tabs
+              value={tab}
+              onValueChange={(t) => {
+                setTab(t as Tab);
+                setNewest(t !== "Upcoming");
+                setSelected(undefined);
+              }}
+              className="gap-0"
+            >
+              <div className="overflow-x-auto border-b px-2 py-1 sm:px-4">
+                <TabsList variant="line" aria-label="Post status">
+                  {tabs.map((t) => (
+                    <TabsTrigger key={t} value={t}>
+                      {t}
+                      <small>{filtered.filter((p) => tabFor(p) === t).length}</small>
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
               </div>
-              <div className="toolbar">
-                {tab === "Upcoming" ? (
-                  <>
-                    <div className="arrows">
-                      <button
-                        aria-label="Previous week"
-                        onClick={() => {
-                          setDate(add(date, -7));
-                          setSelected(undefined);
-                        }}
-                      >
-                        <ChevronLeft />
-                      </button>
-                      <button
-                        aria-label="Next week"
-                        onClick={() => {
-                          setDate(add(date, 7));
-                          setSelected(undefined);
-                        }}
-                      >
-                        <ChevronRight />
-                      </button>
-                    </div>
-                    <h2>{date.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h2>
-                    <button
-                      className="outline today"
-                      onClick={() => {
-                        setDate(new Date());
-                        setSelected(undefined);
-                      }}
-                    >
-                      Today
-                    </button>
-                  </>
-                ) : (
-                  <h2>{tab === "Drafts" ? tab : tab + " posts"}</h2>
-                )}
-                <div className="filter">
-                  <SlidersHorizontal />
-                  <select
+              <TabsContent value={tab} key={tab}>
+                <div className="tools">
+                  <SearchBox query={query} change={setQuery} placeholder="Search posts" />
+                  <NativeSelect
                     aria-label="Filter by account"
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
@@ -514,226 +517,244 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                           ))}
                       </optgroup>
                     ))}
-                  </select>
-                </div>
-              </div>
-              {tab === "Upcoming" && (
-                <div className="week">
-                  {week.map((d) => {
-                    const today = d.toDateString() === new Date().toDateString(),
-                      chosen = selected?.toDateString() === d.toDateString();
-                    const count = filtered.filter(
-                      (p) =>
-                        tabFor(p) === "Upcoming" &&
-                        p.scheduledAt?.toDateString() === d.toDateString(),
-                    ).length;
-                    return (
-                      <button
-                        key={+d}
-                        aria-label={
-                          d.toLocaleDateString("en-US", { dateStyle: "full" }) +
-                          ", " +
-                          count +
-                          " upcoming"
-                        }
-                        aria-pressed={chosen}
-                        aria-current={today ? "date" : undefined}
-                        onClick={() => setSelected(chosen ? undefined : d)}
+                  </NativeSelect>
+                  <NativeSelect
+                    aria-label="Sort posts"
+                    value={newest ? "new" : "old"}
+                    onChange={(e) => setNewest(e.target.value === "new")}
+                  >
+                    <option value="old">Oldest first</option>
+                    <option value="new">Newest first</option>
+                  </NativeSelect>
+                  {tab === "Upcoming" && (
+                    <div className="ml-auto flex gap-1">
+                      <Button
+                        size="icon"
+                        variant={calendar ? "secondary" : "ghost"}
+                        aria-label="Calendar view"
+                        aria-pressed={calendar}
+                        onClick={() => setCalendar(true)}
                       >
-                        <small>{d.toLocaleDateString("en-US", { weekday: "short" })}</small>
-                        <b>{d.getDate()}</b>
-                        {count > 0 && <i />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {tab === "Upcoming" && (
-                <div className="listTitle">
-                  {selected ? dateLabel(selected) : "All upcoming posts"}
-                  {selected && (
-                    <button className="link" onClick={() => setSelected(undefined)}>
-                      Show all
-                    </button>
+                        <CalendarDays />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant={!calendar ? "secondary" : "ghost"}
+                        aria-label="List view"
+                        aria-pressed={!calendar}
+                        onClick={() => {
+                          setCalendar(false);
+                          setSelected(undefined);
+                        }}
+                      >
+                        <List />
+                      </Button>
+                    </div>
                   )}
                 </div>
-              )}
-              {!rows.length ? (
-                <div className="empty">
-                  <Artwork />
-                  <h2>
-                    {tab === "Upcoming"
-                      ? selected
-                        ? "No posts on " + dateLabel(selected)
-                        : "No upcoming posts"
-                      : "No " + tab.toLowerCase() + (tab === "Drafts" ? "" : " posts")}
-                  </h2>
-                  <p>
-                    {tab === "Upcoming"
-                      ? "Schedule a post to see it here."
-                      : tab === "Drafts"
-                        ? "Save a draft to finish it later."
-                        : tab === "Failed"
-                          ? "Posts with delivery problems will appear here."
-                          : tab === "Cancelled"
-                            ? "Posts you cancel will appear here."
-                            : "Posts appear here after the platform confirms delivery."}
-                  </p>
-                  {(tab === "Upcoming" || tab === "Drafts") && (
-                    <button className="outline" onClick={() => compose()}>
-                      <Plus />
-                      Create post
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="group posts">
-                  {rows.map((p) => (
-                    <article key={p.id}>
-                      <Icon channel={p.channel} />
-                      <div>
-                        <b>
-                          {account(p.accountId)?.name ?? names[p.channel]} · {p.kind}
-                        </b>
-                        <small>
-                          <span className={"status " + p.status}>{p.status}</span>{" "}
-                          {(p.scheduledAt ?? p.updatedAt).toLocaleString()}
-                          {p.remoteId && " · ID " + p.remoteId}
-                          {p.status === "failed" && " · Post " + p.id}
-                        </small>
-                        <p>{p.body}</p>
-                        {p.mediaUrl && <small>{p.mediaUrl}</small>}
-                        {p.retryAt ? (
-                          <small>{p.error} Retry {p.retryCount} at {p.retryAt.toLocaleString()}</small>
-                        ) : p.error && <p role="alert">{p.error}</p>}
+                {showWeek && (
+                  <section className="border-b px-3 py-3 sm:px-5">
+                    <div className="mb-3 flex flex-wrap items-center gap-1">
+                      <Button
+                        size="icon-sm"
+                        variant="outline"
+                        aria-label="Previous week"
+                        onClick={() => {
+                          setDate(add(date, -7));
+                          setSelected(undefined);
+                        }}
+                      >
+                        <ChevronLeft />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="outline"
+                        aria-label="Next week"
+                        onClick={() => {
+                          setDate(add(date, 7));
+                          setSelected(undefined);
+                        }}
+                      >
+                        <ChevronRight />
+                      </Button>
+                      <Popover open={picking} onOpenChange={setPicking}>
+                        <PopoverTrigger asChild>
+                          <Button aria-label="Jump to date" variant="ghost" size="sm">
+                            {date.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-auto p-0" align="start">
+                          <Calendar
+                            mode="single"
+                            weekStartsOn={1}
+                            defaultMonth={date}
+                            selected={selected}
+                            onSelect={(d) => {
+                              if (d) {
+                                d.setHours(date.getHours(), date.getMinutes());
+                                setDate(d);
+                              }
+                              setSelected(d);
+                              setPicking(false);
+                            }}
+                          />
+                        </PopoverContent>
+                      </Popover>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setDate(new Date());
+                          setSelected(undefined);
+                        }}
+                      >
+                        Today
+                      </Button>
+                      <small className="ml-auto hidden items-center gap-1 sm:flex">
+                        <Globe2 className="size-3" />
+                        {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                      </small>
+                    </div>
+                    <div className="week">
+                      {week.map((d) => {
+                        const today = d.toDateString() === new Date().toDateString(),
+                          chosen = selected?.toDateString() === d.toDateString();
+                        const count = filtered.filter(
+                          (p) =>
+                            tabFor(p) === "Upcoming" &&
+                            p.scheduledAt?.toDateString() === d.toDateString(),
+                        ).length;
+                        return (
+                          <Button
+                            variant="ghost"
+                            key={+d}
+                            aria-label={
+                              d.toLocaleDateString("en-US", { dateStyle: "full" }) +
+                              ", " +
+                              count +
+                              " upcoming"
+                            }
+                            aria-pressed={chosen}
+                            aria-current={today ? "date" : undefined}
+                            onClick={() => setSelected(chosen ? undefined : d)}
+                          >
+                            <small>{d.toLocaleDateString("en-US", { weekday: "short" })}</small>
+                            <b>{d.getDate()}</b>
+                            {count > 0 && <i />}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                    {selected && (
+                      <div className="mt-2 flex items-center gap-2">
+                        {dateLabel(selected)}
+                        <Button variant="link" onClick={() => setSelected(undefined)}>
+                          Show all
+                        </Button>
                       </div>
-                      {["draft", "scheduled"].includes(p.status) && (
-                        <div className="controls">
-                          {!p.commentId && (
-                            <button aria-label="Edit post" onClick={() => compose(p)}>
-                              <SquarePen />
-                            </button>
-                          )}
-                          <button
-                            aria-label="Cancel post"
-                            disabled={busy}
-                            onClick={() =>
-                              confirm("Cancel this post?") && mutate("cancel", { id: p.id })
-                            }
-                          >
-                            <Trash2 />
-                          </button>
-                        </div>
+                    )}
+                  </section>
+                )}
+                {!rows.length ? (
+                  query.trim() ? (
+                    <Empty>
+                      No matching posts.
+                      <Button variant="outline" onClick={() => setQuery("")}>
+                        Clear search
+                      </Button>
+                    </Empty>
+                  ) : (
+                    <Empty className="min-h-[45vh]">
+                      <EmptyHeader>
+                        <Artwork />
+                        <EmptyTitle>
+                          {tab === "Upcoming"
+                            ? selected
+                              ? "No posts on " + dateLabel(selected)
+                              : "No upcoming posts"
+                            : "No " + tab.toLowerCase() + (tab === "Drafts" ? "" : " posts")}
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          {tab === "Upcoming"
+                            ? "Schedule a post to see it here."
+                            : tab === "Drafts"
+                              ? "Save a draft to finish it later."
+                              : tab === "Failed"
+                                ? "Posts with delivery problems will appear here."
+                                : tab === "Cancelled"
+                                  ? "Posts you cancel will appear here."
+                                  : "Posts appear here after the platform confirms delivery."}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      {(tab === "Upcoming" || tab === "Drafts") && (
+                        <Button onClick={() => compose()}>
+                          <Plus />
+                          Create post
+                        </Button>
                       )}
-                    </article>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-          {page === "Accounts" && (
-            <>
-              {channels.map((c) => (
-                <div className="group" key={c}>
-                  <article>
-                    <Icon channel={c} />
-                    <h2>{names[c]}</h2>
-                    <button className="outline" onClick={() => addAccount(c)}>
-                      <Plus />
-                      Connect
-                    </button>
-                  </article>
-                  {accounts
-                    .filter((a) => a.channel === c)
-                    .map((a) => (
-                      <article key={a.id}>
-                        <div>
-                          <b>{a.name}</b>
+                    </Empty>
+                  )
+                ) : (
+                  <div className="posts">
+                    {rows.map((p) => (
+                      <article
+                        key={p.id}
+                        className="flex items-start gap-3 border-b px-4 py-4 hover:bg-muted/40 sm:px-6"
+                      >
+                        <Icon channel={p.channel} />
+                        <div className="min-w-0 flex-1 wrap-anywhere">
+                          <b>
+                            {account(p.accountId)?.name ?? names[p.channel]} · {p.kind}
+                          </b>
                           <small>
-                            {a.externalId} ·{" "}
-                            {available(a) ? "Connected" : a.connected ? "Expired" : "Disconnected"}
-                            {a.expiresAt && " · Expires " + dateLabel(a.expiresAt)}
+                            <span className="status" data-state={p.status}>
+                              {p.status === "failed" && /uncertain|interrupted/i.test(p.error ?? "")
+                                ? "Unconfirmed"
+                                : p.status}
+                            </span>{" "}
+                            {(p.scheduledAt ?? p.updatedAt).toLocaleString()}
+                            {p.remoteId && " · ID " + p.remoteId}
+                            {p.status === "failed" && " · Post " + p.id}
                           </small>
+                          <p>{p.body}</p>
+                          {p.mediaUrl && <small>{p.mediaUrl}</small>}
+                          {p.retryAt ? (
+                            <small>
+                              {p.error} Retry {p.retryCount} at {p.retryAt.toLocaleString()}
+                            </small>
+                          ) : (
+                            p.error && <p role="alert">{p.error}</p>
+                          )}
                         </div>
-                        {a.connected && (
-                          <button
-                            disabled={busy}
-                            onClick={() =>
-                              confirm(
-                                "Disconnect " +
-                                  a.name +
-                                  "? This cancels queued posts and pauses its rules. In-flight posts may still publish.",
-                              ) && mutate("disconnect", { id: a.id })
-                            }
-                          >
-                            <Unplug />
-                            Disconnect
-                          </button>
+                        {["draft", "scheduled"].includes(p.status) && (
+                          <RowActions
+                            kind="post"
+                            edit={p.commentId ? undefined : () => compose(p)}
+                            remove={() => setRemoval({ action: "cancel", id: p.id, name: p.body })}
+                          />
                         )}
                       </article>
                     ))}
-                </div>
-              ))}
-            </>
+                  </div>
+                )}
+              </TabsContent>
+            </Tabs>
+          )}
+          {page === "Accounts" && (
+            <Accounts accounts={accounts} connect={addAccount} remove={setRemoval} />
           )}
           {page === "Automations" && (
-            <>
-              {!rules.length && (
-                <div className="empty">
-                  <Artwork />
-                  <h2>No reply rules yet</h2>
-                  <p>Choose a profile, keyword and reply.</p>
-                  <button className="outline" onClick={() => automate()}>
-                    <Plus />
-                    Create rule
-                  </button>
-                </div>
-              )}
-              <div className="group posts">
-                {rules.map((r) => (
-                  <article key={r.id}>
-                    <Icon channel="instagram" />
-                    <div>
-                      <b>
-                        {account(r.accountId)?.name} · {r.keyword}
-                      </b>
-                      <small>
-                        <span className={r.enabled ? "status published" : "status"}>
-                          {r.enabled ? "Active" : "Paused"}
-                        </span>{" "}
-                        {r.mediaId || "All posts and Reels"}
-                      </small>
-                      {r.reply && <p>Public · {r.reply}</p>}
-                      {r.dm && <p>Private · {r.dm}</p>}
-                    </div>
-                    <div className="controls">
-                      <button aria-label="Edit rule" onClick={() => automate(r)}>
-                        <SquarePen />
-                      </button>
-                      <button
-                        aria-label="Delete rule"
-                        disabled={busy}
-                        onClick={() =>
-                          confirm("Delete this rule?") && mutate("delete", { id: r.id })
-                        }
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </>
+            <Automations accounts={accounts} rules={rules} edit={automate} remove={setRemoval} />
           )}
           {page === "MCP server" && (
-            <>
+            <section className="mcp">
               <article>
                 <div>
                   <h2>Streamable HTTP</h2>
                   <code>{url}</code>
                 </div>
-                <button
-                  className="outline"
+                <Button
+                  variant="outline"
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(url);
@@ -745,7 +766,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                 >
                   {copied ? <Check /> : <Copy />}
                   {copied ? "Copied" : "Copy URL"}
-                </button>
+                </Button>
               </article>
               <h2>Authentication</h2>
               <p>
@@ -758,22 +779,70 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                 “List my Instagram accounts and save a draft for the first one. Leave it
                 unpublished.”
               </p>
-            </>
+              <h2>Codex configuration</h2>
+              <p>Supply the same secret as POSTLINE_MCP_TOKEN in the client environment.</p>
+              <pre>{`[mcp_servers.postline]
+url = ${JSON.stringify(url)}
+bearer_token_env_var = "POSTLINE_MCP_TOKEN"`}</pre>
+            </section>
           )}
-        </section>
-      </main>
+        </main>
+      </Navigation>
+
+      <AlertDialog
+        open={!!removal}
+        onOpenChange={(v) => {
+          if (!v) setRemoval(undefined);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmLabel}?</AlertDialogTitle>
+            <AlertDialogDescription className="wrap-anywhere">
+              {removal?.name.slice(0, 120)}
+              {removal && removal.name.length > 120 ? "…" : ""}
+              {removal?.action === "disconnect"
+                ? " — This cancels queued posts and pauses its rules. In-flight posts may still publish."
+                : removal?.action === "delete"
+                  ? " — This permanently removes the reply rule."
+                  : " — This post will move to Cancelled."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Go back</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy}
+              onClick={() => {
+                if (removal) void mutate(removal.action, { id: removal.id });
+              }}
+            >
+              {confirmLabel}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {modal && (
-        <dialog
-          ref={dialog}
-          aria-labelledby="modal-title"
-          onCancel={(e) => {
-            e.preventDefault();
-            if (!busy) show(null);
+        <Sheet
+          open
+          onOpenChange={(v) => {
+            if (!v && !busy) show(null);
           }}
         >
-          <form onSubmit={submit}>
-            <div className="heading">
-              <h2 id="modal-title">
+          <SheetContent
+            className="editor"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              const target = opener.current?.isConnected
+                ? opener.current
+                : document.getElementById("workspace-search");
+              target?.focus();
+            }}
+            showCloseButton={!busy}
+            onInteractOutside={(e) => e.preventDefault()}
+          >
+            <SheetHeader>
+              <SheetTitle>
                 {modal === "post"
                   ? editing
                     ? "Edit post"
@@ -783,189 +852,216 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                     : rule
                       ? "Edit rule"
                       : "New reply rule"}
-              </h2>
-              <button type="button" aria-label="Close" disabled={busy} onClick={() => show(null)}>
-                <X />
-              </button>
-            </div>
-            {modal !== "rule" && (
-              <div className="platforms">
-                {channels.map((c) => (
-                  <button
-                    type="button"
-                    aria-pressed={channel === c}
-                    key={c}
-                    onClick={() => choose(c)}
-                  >
-                    <Icon channel={c} />
-                    {names[c]}
-                  </button>
-                ))}
-              </div>
-            )}
-            {modal === "account" && (
-              <div key={channel}>
-                {channel !== "telegram" && (
+              </SheetTitle>
+              <SheetDescription>
+                {modal === "rule"
+                  ? "Reply to new top-level Instagram comments."
+                  : modal === "post"
+                    ? "Choose a destination or keep your draft private."
+                    : "Choose the platform you want to connect."}
+              </SheetDescription>
+            </SheetHeader>
+            <form onSubmit={submit}>
+              <FieldGroup>
+                {modal !== "rule" && (
+                  <div className="platforms">
+                    {channels.map((c) => (
+                      <Button
+                        variant="outline"
+                        type="button"
+                        aria-pressed={channel === c}
+                        key={c}
+                        onClick={() => choose(c)}
+                      >
+                        <Icon channel={c} />
+                        {names[c]}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                {modal === "account" && (
+                  <div key={channel} className="grid gap-4">
+                    {channel !== "telegram" && (
+                      <>
+                        <Button asChild size="lg">
+                          <a href={"/api/connect/" + channel}>
+                            Continue with {names[channel]}
+                            <ArrowRight />
+                          </a>
+                        </Button>
+                        <p>Or use an existing access token.</p>
+                      </>
+                    )}
+                    <label>
+                      {channel === "telegram" ? "Bot token" : names[channel] + " token"}
+                      <Input type="password" name="token" autoComplete="off" required />
+                    </label>
+                    {channel === "telegram" && (
+                      <label>
+                        Chat ID or @channel
+                        <Input required name="chatId" />
+                      </label>
+                    )}
+                    <p>Postline checks the profile and encrypts the token before saving it.</p>
+                  </div>
+                )}
+                {modal === "rule" && (
                   <>
-                    <a className="primary" href={"/api/connect/" + channel}>
-                      Continue with {names[channel]}
-                      <ArrowRight />
-                    </a>
-                    <p>Or use an existing access token.</p>
+                    <RuleTarget
+                      profiles={active.filter((a) => a.channel === "instagram")}
+                      rule={rule}
+                      onTargetChange={() => setEnabled(false)}
+                    />
+                    {!active.some((a) => a.channel === "instagram") && (
+                      <Button type="button" variant="link" onClick={() => addAccount("instagram")}>
+                        Connect Instagram
+                      </Button>
+                    )}
+                    <label>
+                      Keyword
+                      <Input
+                        name="keyword"
+                        required
+                        placeholder="Link"
+                        defaultValue={rule?.keyword}
+                      />
+                    </label>
+                    <small>Matches any part of a comment. Use * for all comments.</small>
+
+                    <label>
+                      Public reply
+                      <Textarea name="reply" defaultValue={rule?.reply ?? ""} />
+                    </label>
+                    <label>
+                      Private message
+                      <Textarea name="dm" defaultValue={rule?.dm ?? ""} />
+                    </label>
+                    <Field orientation="horizontal">
+                      <Switch id="enabled" checked={enabled} onCheckedChange={setEnabled} />
+                      <FieldLabel htmlFor="enabled">Enable for new comments</FieldLabel>
+                    </Field>
                   </>
                 )}
-                <label>
-                  {channel === "telegram" ? "Bot token" : names[channel] + " token"}
-                  <input type="password" name="token" autoComplete="off" required />
-                </label>
-                {channel === "telegram" && (
-                  <label>
-                    Chat ID or @channel
-                    <input required name="chatId" />
-                  </label>
-                )}
-                <p>Postline checks the profile and encrypts the token before saving it.</p>
-              </div>
-            )}
-            {modal === "rule" && (
-              <>
-                <RuleTarget
-                  profiles={active.filter((a) => a.channel === "instagram")}
-                  rule={rule}
-                  onTargetChange={() => setEnabled(false)}
-                />
-                {!active.some((a) => a.channel === "instagram") && (
-                  <button type="button" className="link" onClick={() => addAccount("instagram")}>
-                    Connect Instagram
-                  </button>
-                )}
-                <label>
-                  Keyword
-                  <input name="keyword" required placeholder="Link" defaultValue={rule?.keyword} />
-                </label>
-                <small>Matches any part of a comment. Use * for all comments.</small>
-
-                <label>
-                  Public reply
-                  <textarea name="reply" defaultValue={rule?.reply ?? ""} />
-                </label>
-                <label>
-                  Private message
-                  <textarea name="dm" defaultValue={rule?.dm ?? ""} />
-                </label>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    name="enabled"
-                    checked={enabled}
-                    onChange={(e) => setEnabled(e.target.checked)}
-                  />
-                  Enable for new comments
-                </label>
-              </>
-            )}
-            {modal === "post" && (
-              <>
-                {connected.length ? (
-                  accountSelect(connected, editing?.accountId ?? filter)
-                ) : (
-                  <p>Connect {names[channel]} in Accounts to publish. You can save a draft now.</p>
-                )}
-                <label>
-                  Post content
-                  <textarea
-                    rows={5}
-                    name="body"
-                    required
-                    placeholder="What’s on your mind?"
-                    value={body}
-                    onChange={(e) => setBody(e.target.value)}
-                  />
-                </label>
-                <div className="types">
-                  {(["text", "image", "video"] as const).map((k) => {
-                    const Glyph = k === "text" ? Type : k === "image" ? ImageIcon : Video;
-                    return channel === "linkedin" && k !== "text" ? null : (
-                      <button
+                {modal === "post" && (
+                  <>
+                    {connected.length ? (
+                      accountSelect(connected, editing?.accountId ?? filter)
+                    ) : (
+                      <p>
+                        Connect {names[channel]} in Accounts to publish. You can save a draft now.
+                      </p>
+                    )}
+                    <label>
+                      Post content
+                      <Textarea
+                        rows={5}
+                        name="body"
+                        required
+                        placeholder="What’s on your mind?"
+                        value={body}
+                        onChange={(e) => setBody(e.target.value)}
+                      />
+                    </label>
+                    <div className="types">
+                      {(["text", "image", "video"] as const).map((k) => {
+                        const Glyph = k === "text" ? Type : k === "image" ? ImageIcon : Video;
+                        return channel === "linkedin" && k !== "text" ? null : (
+                          <Button
+                            variant="outline"
+                            type="button"
+                            key={k}
+                            aria-pressed={kind === k}
+                            onClick={() => setKind(k)}
+                          >
+                            <Glyph />
+                            {channel === "instagram" && k === "video" ? "Reel" : k}
+                          </Button>
+                        );
+                      })}
+                      <small>
+                        {body.length} / {max}
+                      </small>
+                    </div>
+                    {kind !== "text" && (
+                      <label>
+                        Public {kind} URL
+                        <Input
+                          name="mediaUrl"
+                          type="url"
+                          placeholder="https://"
+                          defaultValue={editing?.mediaUrl ?? ""}
+                        />
+                      </label>
+                    )}
+                    {body.trim() && (
+                      <details className="rounded-lg border p-3">
+                        <summary>Preview on {names[channel]}</summary>
+                        <div className="mt-3 flex gap-3">
+                          <Icon channel={channel} />
+                          <p className="whitespace-pre-wrap wrap-anywhere">{body}</p>
+                        </div>
+                      </details>
+                    )}
+                    <div className="modes">
+                      <Button
+                        variant="outline"
                         type="button"
-                        key={k}
-                        aria-pressed={kind === k}
-                        onClick={() => setKind(k)}
+                        aria-pressed={mode === "schedule"}
+                        onClick={() => setMode("schedule")}
                       >
-                        <Glyph />
-                        {channel === "instagram" && k === "video" ? "Reel" : k}
-                      </button>
-                    );
-                  })}
-                  <small>
-                    {body.length} / {max}
-                  </small>
-                </div>
-                {kind !== "text" && (
-                  <label>
-                    Public {kind} URL
-                    <input
-                      name="mediaUrl"
-                      type="url"
-                      placeholder="https://"
-                      defaultValue={editing?.mediaUrl ?? ""}
-                    />
-                  </label>
+                        <Clock3 />
+                        Schedule
+                      </Button>
+                      <Button
+                        variant="outline"
+                        type="button"
+                        aria-pressed={mode === "publish"}
+                        onClick={() => setMode("publish")}
+                      >
+                        <Send />
+                        Publish now
+                      </Button>
+                    </div>
+                    <label hidden={mode !== "schedule"}>
+                      Local time · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                      <Input
+                        type="datetime-local"
+                        disabled={mode !== "schedule"}
+                        name="time"
+                        defaultValue={localDate(initialTime)}
+                      />
+                    </label>
+                  </>
                 )}
-                <div className="modes">
-                  <button
-                    type="button"
-                    aria-pressed={mode === "schedule"}
-                    onClick={() => setMode("schedule")}
-                  >
-                    <Clock3 />
-                    Schedule
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mode === "publish"}
-                    onClick={() => setMode("publish")}
-                  >
-                    <Send />
-                    Publish now
-                  </button>
-                </div>
-                <label hidden={mode !== "schedule"}>
-                  Local time · {Intl.DateTimeFormat().resolvedOptions().timeZone}
-                  <input
-                    type="datetime-local"
-                    disabled={mode !== "schedule"}
-                    name="time"
-                    defaultValue={localDate(initialTime)}
-                  />
-                </label>
-              </>
-            )}
-            {error && <p role="alert">{error}</p>}
-            <footer>
-              {modal === "post" && (
-                <button disabled={busy} className="outline" value="draft">
-                  Save draft
-                </button>
+              </FieldGroup>
+              {error && (
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
               )}
-              <button
-                disabled={busy || (modal === "post" && !connected.length)}
-                className="primary"
-              >
-                {busy
-                  ? "Saving…"
-                  : modal === "account"
-                    ? "Connect"
-                    : modal === "rule"
-                      ? "Save rule"
-                      : mode === "publish"
-                        ? "Publish now"
-                        : "Schedule post"}
-              </button>
-            </footer>
-          </form>
-        </dialog>
+              <footer>
+                {modal === "post" && (
+                  <Button disabled={busy} variant="outline" type="submit" value="draft">
+                    Save draft
+                  </Button>
+                )}
+                <Button type="submit" disabled={busy || (modal === "post" && !connected.length)}>
+                  {busy && <Spinner />}
+                  {busy
+                    ? "Saving…"
+                    : modal === "account"
+                      ? "Connect"
+                      : modal === "rule"
+                        ? "Save rule"
+                        : mode === "publish"
+                          ? "Publish now"
+                          : "Schedule post"}
+                </Button>
+              </footer>
+            </form>
+          </SheetContent>
+        </Sheet>
       )}
-    </div>
+    </SidebarProvider>
   );
 }

@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { Moon, Sun } from "lucide-react";
 import { siInstagram, siTelegram, siThreads } from "simple-icons";
 import type { Channel } from "../lib/channels";
@@ -28,53 +29,67 @@ export function Icon({ channel }: { channel: Channel }) {
   );
 }
 
+export function setTheme(mode: string) {
+  if (mode === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = mode;
+  try {
+    if (mode === "system") localStorage.removeItem("postline-theme");
+    else localStorage.setItem("postline-theme", mode);
+  } catch {
+    // Private browsing can block storage.
+  }
+}
+
 export function ThemeToggle() {
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="icon"
       className="theme"
       aria-label="Toggle color theme"
-      title="Toggle color theme"
-      onClick={() => {
-        const root = document.documentElement;
-        const mode = getComputedStyle(root).colorScheme === "dark" ? "light" : "dark";
-        root.dataset.theme = mode;
-        try {
-          localStorage.setItem("postline-theme", mode);
-        } catch {
-          // Private browsing can block storage.
-        }
-      }}
+      onClick={() =>
+        setTheme(
+          getComputedStyle(document.documentElement).colorScheme === "dark" ? "light" : "dark",
+        )
+      }
     >
       <Sun />
       <Moon />
-    </button>
+    </Button>
   );
 }
 
-export function Artwork() {
+export function Artwork({ replies = false }: { replies?: boolean }) {
   return (
     <svg
-      className="art"
-      viewBox="0 0 190 96"
-      fill="none"
+      className="mb-4 w-44"
+      viewBox="0 0 190 122"
+      fill="var(--canvas)"
       stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
+      strokeWidth="1.5"
       strokeLinejoin="round"
       aria-hidden
     >
-      <path d="M17 86q61-2 100 0m8 0h14" opacity=".22" />
-      <path
-        d="M31 64C-6 53 36 9 63 26s-3 31-6 13S99 5 124 23"
-        stroke="var(--accent)"
-        strokeDasharray="3 5"
-      />
-      <circle cx="71" cy="51" r="8" />
-      <path d="M73 59l5 13-11 13h-4m15-13 12 6-2 6h4M75 62q10-1 15-11m-15 12-14 8m13-22h.5m1 5 2-1" />
-      <g stroke="var(--accent)">
-        <path d="m112 37 51-24-19 38-10-15z" fill="var(--soft)" />
-        <path d="m134 36 29-23-34 21-1 12 6-10m-30 7-7 4m12 1-5 4" />
+      <path d="M4 63 83 19l99 53-78 46Z" fill="currentColor" />
+      <path d="M11 52v9l96 51 74-43v-9" />
+      <path d="M11 52 87 10l94 50-74 43Z" fill="var(--paper)" />
+      <path d="M107 103v9M30 51l56-31 12 6-56 31z" fill="var(--wash)" />
+      <g transform="matrix(1 .53 -.94 .54 86 8)">
+        {replies ? (
+          <>
+            <path d="M23 31h48v21H44l-10 8v-8H23Z" fill="currentColor" />
+            <path d="M44 58h44v20H76v8l-9-8H44Z" />
+            <path d="M31 39h30m-30 6h19" stroke="var(--paper)" />
+            <path d="M51 65h27m-27 6h16" />
+          </>
+        ) : (
+          <>
+            <path d="M34 19h52v52H34Z" />
+            <path d="M34 33h52M47 33v38m13-38v38m13-38v38M34 46h52M34 59h52" opacity=".45" />
+            <path d="M60 46h13v13H60Z" fill="currentColor" />
+            <path d="M43 14v10m33-10v10" strokeWidth="3" strokeLinecap="round" />
+          </>
+        )}
       </g>
     </svg>
   );

@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { createHmac } from "node:crypto";
 import { equal } from "./security";
+import { appOrigin } from "./origin";
 
 const name = "postdock";
 const legacyName = "postline";
@@ -45,7 +46,7 @@ export async function login(email: string, password: string) {
   if (jar.has(legacyName)) jar.delete(legacyName);
   jar.set(name, exp + "." + mac, {
     sameSite: "lax",
-    secure: process.env.APP_URL?.startsWith("https://"),
+    secure: appOrigin(process.env.APP_URL ?? "")?.protocol !== "http:",
     httpOnly: true,
     maxAge: life,
     path: "/",

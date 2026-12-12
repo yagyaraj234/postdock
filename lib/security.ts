@@ -28,7 +28,7 @@ export function validateConfig() {
   const { APP_URL, DATABASE_URL, OWNER_EMAIL, OWNER_PASSWORD, SESSION_SECRET, MCP_TOKEN } = process.env;
   if (!APP_URL || appOrigin(APP_URL)?.origin !== APP_URL)
     throw Error("Set APP_URL to a canonical HTTPS or loopback origin without a trailing slash.");
-  if (!DATABASE_URL || !z.url({ protocol: /^postgres(ql)?$/ }).safeParse(DATABASE_URL).success)
+  if (!DATABASE_URL || !/^postgres(ql)?:\/\/\S/i.test(DATABASE_URL) || !URL.canParse(DATABASE_URL))
     throw Error("Set DATABASE_URL to a Postgres URL.");
   if (!z.email().safeParse(OWNER_EMAIL).success) throw Error("Set a valid OWNER_EMAIL.");
   if (!OWNER_PASSWORD || OWNER_PASSWORD.trim().length < 16)

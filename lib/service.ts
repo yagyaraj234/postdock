@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
-import { posts } from "./schema";
+import { posts, rules } from "./schema";
 import { channels, limits, statuses } from "./channels";
 import { activeAccount } from "./accounts";
 import { InputError } from "./security";
@@ -125,6 +125,43 @@ export async function cancelPost(id: string) {
     .returning();
   if (!post) throw new InputError("Only drafts or queued posts can be cancelled.");
   return post;
+}
+export const ruleInput = z.object({
+  id: z.uuid().optional(),
+  accountId: z.uuid(),
+  keyword: z.string().trim().min(1).max(100),
+  mediaId: z.string().regex(/^\d+$/).max(50).optional(),
+  reply: z.string().trim().min(1).max(1000).optional(),
+  dm: z.string().trim().min(1).max(1000).optional(),
+  enabled: z.boolean(),
+});
+export async function saveRule(input: z.infer<typeof ruleInput>) {
+  const { id, accountId, keyword, mediaId, reply, dm, enabled } = ruleInput.parse(input);
+  if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
+  if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
+    throw new InputError("Set up Instagram webhooks before enabling this rule.");
+  await activeAccount(accountId, "instagram");
+  const data = {
+    accountId,
+    keyword,
+    mediaId: mediaId ?? null,
+    reply: reply ?? null,
+    dm: dm ?? null,
+    enabled,
+  };
+  const [rule] = id
+    ? await db.update(rules).set(data).where(eq(rules.id, id)).returning()
+    : await db.insert(rules).values(data).returning();
+  if (!rule) throw new InputError("Rule no longer exists.");
+  return rule;
+}
+export function listRules() {
+  return db.select().from(rules).orderBy(desc(rules.createdAt));
+}
+export async function deleteRule(id: string) {
+  const [rule] = await db.delete(rules).where(eq(rules.id, id)).returning();
+  if (!rule) throw new InputError("Rule no longer exists.");
+  return rule;
 }
 export function explain(e: unknown) {
   if (e instanceof InputError) return e.message;

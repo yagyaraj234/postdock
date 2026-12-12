@@ -94,3 +94,21 @@ export async function disconnect(id: string) {
     return account;
   });
 }
+
+export async function recentMedia(accountId: string) {
+  const account = await activeAccount(accountId, "instagram");
+  const response = await api(
+    instagram + "/" + account.externalId + "/media?fields=id,caption,permalink,timestamp&limit=25",
+    account.token,
+  );
+  return z
+    .array(
+      z.object({
+        id: z.string(),
+        caption: z.string().optional(),
+        permalink: z.string(),
+        timestamp: z.string(),
+      }),
+    )
+    .parse(response.data);
+}

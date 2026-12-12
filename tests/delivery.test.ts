@@ -1,0 +1,161 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac, randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+
+const target = process.env.TEST_DATABASE_URL;
+test(
+  "multi-account delivery, scheduling, webhook replay and disconnect",
+  { skip: !target },
+  async (t) => {
+    const url = new URL(target!);
+    assert.ok(
+      ["localhost", "127.0.0.1"].includes(url.hostname) && url.pathname === "/postline_test",
+    );
+    process.env.DATABASE_URL = target;
+    process.env.ACCOUNT_KEY = "1".repeat(64);
+    process.env.INSTAGRAM_APP_SECRET = "test";
+    process.env.INSTAGRAM_VERIFY_TOKEN = "verify";
+    const { db } = await import("../lib/db");
+    const { connect, disconnect, listAccounts } = await import("../lib/accounts");
+    const { listRules, listPosts, savePost, saveRule, cancelPost } = await import("../lib/service");
+    const { POST } = await import("../app/api/instagram/route");
+    const { deliver } = await import("../lib/queue");
+    const { sql } = await import("drizzle-orm");
+    await db.execute(sql`truncate posts,rules,accounts`);
+    t.after(async () => {
+      await db.$client.end();
+    });
+    const calls: { url: string; auth: string | null; body: string }[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      const auth = new Headers(options.headers).get("Authorization");
+      const body = String(options.body);
+      if (url.includes("instagram.com") && url.includes("/me?"))
+        return Response.json({ user_id: auth!.slice(-3), username: "user" + auth!.slice(-3) });
+      if (url.endsWith("subscribed_apps")) return Response.json({ success: true });
+      if (url.endsWith("userinfo")) return Response.json({ sub: "member", name: "Member" });
+      if (url.endsWith("getChat")) return Response.json({ result: { id: -123, title: "Test" } });
+      if (url.includes("threads.net/v1.0/me?"))
+        return Response.json({ id: "91", username: "threads" });
+      calls.push({ url, auth, body });
+      if (url.endsWith("messages")) return Response.json({ message_id: "dm" });
+      if (url.endsWith("sendMessage")) return Response.json({ result: { message_id: 55 } });
+      if (url.includes("fields=status"))
+        return Response.json({ status: "FINISHED", status_code: "FINISHED" });
+      return Response.json({ id: "222" });
+    });
+    const profiles = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        connect({ channel: "instagram", token: "test-token-" + (100 + i) }),
+      ),
+    );
+    const a = profiles[5];
+    assert.equal((await connect({ channel: "instagram", token: "replacement-105" })).id, a.id);
+    assert.equal((await listAccounts()).length, 6);
+    assert.equal("token" in a, false);
+    const image = {
+      accountId: a.id,
+      channel: "instagram",
+      kind: "image",
+      body: "test",
+      action: "schedule",
+      scheduledAt: new Date(Date.now() + 60000).toISOString(),
+      mediaUrl: "https://example.org/photo.jpg",
+    } as const;
+    await assert.rejects(savePost({ ...image, channel: "threads" }));
+    await assert.rejects(savePost({ ...image, scheduledAt: "2020-01-01T00:00:00Z" }));
+    const post = await savePost(image);
+    await deliver(post.id);
+    assert.equal(calls.length, 0);
+    await cancelPost(post.id);
+    await assert.rejects(savePost({ ...image, id: post.id }));
+    for (const account of [profiles[0], a])
+      await saveRule({
+        accountId: account.id,
+        keyword: "link",
+        mediaId: "20",
+        reply: "yes",
+        dm: "here",
+        enabled: true,
+      });
+    function hook(secret: string, media = "20", from = "42", id = "7") {
+      const body = JSON.stringify({
+        object: "instagram",
+        entry: [
+          {
+            id: "105",
+            changes: [
+              {
+                field: "comments",
+                value: { id, text: "LINK please", media: { id: media }, from: { id: from } },
+              },
+            ],
+          },
+        ],
+      });
+      const signature = createHmac("sha256", secret).update(body).digest("hex");
+      return POST(
+        new Request("https://example.org/api/instagram", {
+          method: "POST",
+          body,
+          headers: { "x-hub-signature-256": "sha256=" + signature },
+        }),
+      );
+    }
+    assert.equal((await hook("invalid")).status, 403);
+    await hook("test", "21", "55", "9");
+    await hook("test", "20", "105", "10");
+    await Promise.all([hook("test"), hook("test")]);
+    await wait(200);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every((c) => c.auth === "Bearer replacement-105"));
+    assert.ok(
+      calls.some(
+        (c) => c.url.endsWith("/105/messages") && JSON.parse(c.body).recipient.comment_id === "7",
+      ),
+    );
+    assert.ok(calls.some((c) => c.url.endsWith("/7/replies")));
+    assert.equal((await listPosts({ accountId: profiles[0].id })).length, 0);
+    const telegram = await connect({ channel: "telegram", token: "123:token", chatId: "-123" });
+    const msg = {
+      channel: "telegram",
+      kind: "text",
+      body: "test",
+      accountId: telegram.id,
+      action: "publish",
+      requestId: randomUUID(),
+    } as const;
+    const immediate = await savePost(msg);
+    await Promise.all([deliver(immediate.id), deliver(immediate.id)]);
+    assert.equal((await savePost(msg)).id, immediate.id);
+    assert.equal(calls.filter((c) => c.url.endsWith("/sendMessage")).length, 1);
+    const linkedin = await connect({ channel: "linkedin", token: "member-token" });
+    const threads = await connect({ channel: "threads", token: "threads-token" });
+    await savePost({ ...image, scheduledAt: new Date(Date.now() + 350).toISOString() });
+    await savePost({
+      accountId: linkedin.id,
+      channel: "linkedin",
+      kind: "text",
+      body: "text",
+      action: "publish",
+    });
+    await savePost({
+      accountId: threads.id,
+      channel: "threads",
+      kind: "text",
+      body: "text",
+      action: "publish",
+    });
+    for (let i = 0; i < 70 && (await listPosts({ status: "published" })).length < 6; i++)
+      await wait(100);
+    assert.equal((await listPosts({ status: "published" })).length, 6);
+    assert.ok(calls.some((c) => c.url.endsWith("/105/media_publish")));
+    assert.ok(calls.some((c) => c.url.endsWith("/91/threads_publish")));
+    assert.ok(calls.some((c) => c.url.endsWith("/ugcPosts")));
+    await savePost(image);
+    await disconnect(a.id);
+    assert.equal((await listPosts({ status: "scheduled" })).length, 0);
+    assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
+    await assert.rejects(savePost(image));
+  },
+);

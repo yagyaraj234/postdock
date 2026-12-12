@@ -9,7 +9,9 @@ import { InputError } from "./security";
 import { wake } from "./queue";
 
 export const byId = z.object({ id: z.uuid() });
+const revision = z.int().positive().optional().describe("Required with id. Use the revision you reviewed.");
 export const postInput = z.object({
+  revision,
   id: z.uuid().optional().describe("Existing draft or scheduled post to replace. Omit to create."),
   requestId: z
     .uuid()
@@ -28,8 +30,9 @@ export const postInput = z.object({
   scheduledAt: z.iso.datetime({ offset: true }).optional(),
 });
 export async function savePost(input: z.infer<typeof postInput>) {
-  const { id, requestId, accountId, channel, body, kind, mediaUrl, action, scheduledAt } =
+  const { id, revision, requestId, accountId, channel, body, kind, mediaUrl, action, scheduledAt } =
     postInput.parse(input);
+  if (!!id !== !!revision) throw new InputError("Use both id and revision from list_posts to edit.");
   const draft = action === "draft";
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
   if (!id && !draft && !requestId)
@@ -79,10 +82,11 @@ export async function savePost(input: z.infer<typeof postInput>) {
   const [post] = id
     ? await db
         .update(posts)
-        .set(data)
+        .set({ ...data, revision: revision! + 1 })
         .where(
           and(
             eq(posts.id, id),
+            eq(posts.revision, revision!),
             inArray(posts.status, ["draft", "scheduled"]),
             inArray(posts.kind, ["image", "video", "text"]),
           ),
@@ -131,6 +135,7 @@ export async function cancelPost(id: string) {
   return post;
 }
 export const ruleInput = z.object({
+  revision,
   id: z.uuid().optional(),
   accountId: z.uuid(),
   keyword: z.string().trim().min(1).max(100),
@@ -140,7 +145,8 @@ export const ruleInput = z.object({
   enabled: z.boolean(),
 });
 export async function saveRule(input: z.infer<typeof ruleInput>) {
-  const { id, accountId, keyword, mediaId, reply, dm, enabled } = ruleInput.parse(input);
+  const { id, revision, accountId, keyword, mediaId, reply, dm, enabled } = ruleInput.parse(input);
+  if (!!id !== !!revision) throw new InputError("Use both id and revision from list_rules to edit.");
   if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
   if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
     throw new InputError("Set up Instagram webhooks before enabling this rule.");
@@ -154,9 +160,13 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
     enabled,
   };
   const [rule] = id
-    ? await db.update(rules).set(data).where(eq(rules.id, id)).returning()
+    ? await db
+        .update(rules)
+        .set({ ...data, revision: revision! + 1 })
+        .where(and(eq(rules.id, id), eq(rules.revision, revision!)))
+        .returning()
     : await db.insert(rules).values(data).returning();
-  if (!rule) throw new InputError("Rule no longer exists.");
+  if (!rule) throw new InputError("Rule changed or no longer exists. Refresh the list.");
   return rule;
 }
 export function listRules() {

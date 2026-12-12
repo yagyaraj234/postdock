@@ -419,6 +419,7 @@ export function Dashboard(props: Props) {
       if (
         await mutate("rule", {
           id: rule?.id,
+          revision: rule?.revision,
           accountId: value("accountId"),
           keyword: value("keyword"),
           mediaId: value("mediaId"),
@@ -441,8 +442,9 @@ export function Dashboard(props: Props) {
       if (
         await mutate("post", {
           id: editing?.id,
+          revision: editing?.revision,
           accountId: value("accountId"),
-          requestId,
+          requestId: editing ? undefined : requestId,
           channel,
           body,
           kind,
@@ -1066,7 +1068,14 @@ export function Dashboard(props: Props) {
               </FieldGroup>
               {error && (
                 <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
+                  <AlertDescription>
+                    {error}{" "}
+                    {((modal === "post" && editing) || (modal === "rule" && rule)) && (
+                      <a href={pageUrl(page)} target="_blank" rel="noopener noreferrer">
+                        Review latest in a new tab
+                      </a>
+                    )}
+                  </AlertDescription>
                 </Alert>
               )}
               <footer>

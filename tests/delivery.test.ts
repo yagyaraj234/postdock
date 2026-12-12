@@ -89,7 +89,7 @@ test(
     await deliver(post.id);
     assert.equal(calls.length, 0);
     await cancelPost(post.id);
-    await assert.rejects(savePost({ ...image, id: post.id }));
+    await assert.rejects(savePost({ ...image, id: post.id, revision: post.revision }));
     for (const account of [profiles[0], a])
       await saveRule({
         accountId: account.id,

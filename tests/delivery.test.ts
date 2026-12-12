@@ -185,6 +185,6 @@ test(
     assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
     await assert.rejects(savePost({ ...image, requestId: randomUUID() }), /active account/);
     const { checkQueue } = await import("./queue");
-    await checkQueue(t, telegram.id);
+    await checkQueue(t, telegram.id, profiles[0].id);
   },
 );

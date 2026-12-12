@@ -88,7 +88,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
       }).toString();
       data = await api(tokenUrl.href);
     }
-    await connect({ channel, token: data.access_token }, data.expires_in);
+    await connect({ channel, token: data.access_token }, data.expires_in, data.refresh_token);
     return finish("success");
   } catch {
     return finish("failed");

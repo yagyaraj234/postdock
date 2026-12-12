@@ -316,8 +316,47 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
   const accounts = await call("list_accounts");
   assert.equal(accounts.length, 3);
   assert.ok(
-    accounts.every((a) => a.connected && Date.parse(a.expiresAt) > Date.now() && !("token" in a)),
+    accounts.every(
+      (a) =>
+        a.connected &&
+        Date.parse(a.expiresAt) > Date.now() &&
+        !("token" in a) &&
+        !("refreshToken" in a),
+    ),
   );
+  const sql = postgres(target.href);
+  try {
+    const [before] = await sql`select refresh_token from accounts where channel='linkedin'`;
+    assert.ok(before.refresh_token && before.refresh_token !== "fixture-refresh");
+    await stop();
+    await start();
+    await eventually(
+      async () =>
+        (await call("list_accounts")).filter(
+          (a) => Date.parse(a.expiresAt) > Date.now() + 30 * 86400000,
+        ).length === 3,
+    );
+    assert.deepEqual(
+      deliveries()
+        .map((d) => d.refresh)
+        .sort(),
+      ["ig_refresh_token", "linkedin", "th_refresh_token"],
+    );
+    const [after] = await sql`select refresh_token from accounts where channel='linkedin'`;
+    assert.ok(
+      after.refresh_token &&
+        after.refresh_token !== "fixture-rotated" &&
+        after.refresh_token !== before.refresh_token,
+    );
+    await call("disconnect_account", { id: accounts.find((a) => a.channel === "linkedin").id });
+    const [removed] = await sql`select refresh_token from accounts where channel='linkedin'`;
+    assert.equal(removed.refresh_token, null);
+    await stop();
+    await start();
+    assert.equal(deliveries().length, 3);
+  } finally {
+    await sql.end();
+  }
 });
 
 const connect = (channel, extra = {}) =>

@@ -18,11 +18,14 @@ export const accounts = pgTable(
     externalId: text("external_id").notNull(),
     name: text().notNull(),
     token: text(),
+    refreshToken: text("refresh_token"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
   (t) => [unique().on(t.channel, t.externalId)],
 );
-export type Account = Omit<typeof accounts.$inferSelect, "token"> & { connected: boolean };
+export type Account = Omit<typeof accounts.$inferSelect, "token" | "refreshToken"> & {
+  connected: boolean;
+};
 const time = (name: string) => timestamp(name, { withTimezone: true });
 export const posts = pgTable(
   "posts",

@@ -26,7 +26,11 @@ The public page contains illustrative examples. Only the signed-in workspace rea
 
 Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. In-flight requests can still complete. Revoke access at the provider if needed.
 
-For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. You can also import a provider access token in Accounts. OAuth expiry appears when provided. Renew expiring or revoked tokens by reconnecting.
+For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. You can also import a provider access token in Accounts. The server checks credentials at startup and every 12 hours. It renews eligible tokens within seven days of expiry. A failed refresh leaves the existing credential in place for the next check.
+
+- [Instagram](https://developers.facebook.com/docs/instagram-platform/reference/refresh_access_token/) and [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) need valid long-lived tokens. Imported tokens without an expiry are tried at the next check. Reconnect expired, revoked or short-lived tokens.
+- [LinkedIn](https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens) refresh works only when the OAuth app receives a refresh token. Reconnect earlier profiles through OAuth to store one if eligible. Tokens are encrypted with `ACCOUNT_KEY` and removed on disconnect.
+- Replace a revoked Telegram bot token manually.
 
 | Channel | Callback path | Setup and current scope |
 | --- | --- | --- |

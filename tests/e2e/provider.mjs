@@ -13,6 +13,27 @@ globalThis.fetch = async (input, options = {}) => {
   const { hostname: host, pathname: path } = url;
   const auth = new Headers(options.headers).get("authorization");
   const body = options.body;
+  if (path === "/refresh_access_token") {
+    const expected = host === "graph.instagram.com" ? "ig_refresh_token" : "th_refresh_token";
+    if (!url.searchParams.get("access_token") || url.searchParams.get("grant_type") !== expected)
+      return deny();
+    record({ refresh: expected });
+    return json({ access_token: randomUUID(), expires_in: 5184000 });
+  }
+  if (path === "/oauth/v2/accessToken" && body.get("grant_type") === "refresh_token") {
+    if (
+      body.get("client_id") !== "linkedin" ||
+      body.get("client_secret") !== process.env.LINKEDIN_APP_SECRET ||
+      body.get("refresh_token") !== "fixture-refresh"
+    )
+      return deny();
+    record({ refresh: "linkedin" });
+    return json({
+      access_token: randomUUID(),
+      expires_in: 5184000,
+      refresh_token: "fixture-rotated",
+    });
+  }
   if (["/oauth/access_token", "/oauth/v2/accessToken"].includes(path)) {
     const id = body.get("client_id");
     if (
@@ -21,7 +42,11 @@ globalThis.fetch = async (input, options = {}) => {
       body.get("redirect_uri") !== process.env.APP_URL + "/api/connect/" + id
     )
       return deny();
-    return json({ access_token: randomUUID(), expires_in: 3600 });
+    return json({
+      access_token: randomUUID(),
+      expires_in: 3600,
+      refresh_token: id === "linkedin" ? "fixture-refresh" : undefined,
+    });
   }
   if (path === "/access_token" && url.searchParams.has("access_token")) {
     return json({ access_token: randomUUID(), expires_in: 86400 });

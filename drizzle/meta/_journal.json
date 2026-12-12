@@ -15,6 +15,13 @@
       "when": 1797093066889,
       "tag": "0001_delivery_retries",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797093168334,
+      "tag": "0002_oauth_refresh",
+      "breakpoints": true
     }
   ]
 }

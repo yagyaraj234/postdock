@@ -24,14 +24,21 @@ export async function activeAccount(id: string, channel: Channel) {
     .where(and(eq(accounts.id, id), eq(accounts.channel, channel), isNotNull(accounts.token)));
   if (!account?.token || (account.expiresAt && account.expiresAt <= new Date()))
     throw new InputError("Connect an active account for this channel first.");
-  return { ...account, token: open(account.token, channel + ":" + account.externalId) };
+  return {
+    externalId: account.externalId,
+    token: open(account.token, channel + ":" + account.externalId),
+  };
 }
 export const connection = z.object({
   channel: z.enum(channels),
   token: z.string().trim().min(8).max(8192).regex(/^\S+$/),
   chatId: z.string().trim().max(100).optional(),
 });
-export async function connect(input: z.infer<typeof connection>, ttl?: number) {
+export async function connect(
+  input: z.infer<typeof connection>,
+  ttl?: number,
+  refreshToken?: string,
+) {
   const { channel, token, chatId } = connection.parse(input);
   let externalId: string, name: string;
   if (channel === "telegram") {
@@ -69,6 +76,10 @@ export async function connect(input: z.infer<typeof connection>, ttl?: number) {
   const data = {
     name,
     token: seal(token, channel + ":" + externalId),
+    refreshToken:
+      channel === "linkedin" && refreshToken
+        ? seal(refreshToken, "refresh:linkedin:" + externalId)
+        : null,
     expiresAt: ttl ? new Date(Date.now() + ttl * 1000) : null,
   };
   const [row] = await db
@@ -82,7 +93,7 @@ export async function disconnect(id: string) {
   return db.transaction(async (tx) => {
     const [account] = await tx
       .update(accounts)
-      .set({ token: null, expiresAt: null })
+      .set({ token: null, refreshToken: null, expiresAt: null })
       .where(eq(accounts.id, id))
       .returning(accountFields);
     if (!account) throw new InputError("Unknown account.");

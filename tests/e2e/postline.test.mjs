@@ -165,6 +165,15 @@ const field = (page, name) =>
 const tab = (page, name) =>
   page.getByRole("tablist", { name: "Post status" }).getByText(name).click();
 const row = (page, text) => page.locator("main article, main tbody tr").filter({ hasText: text });
+async function pick(page, label, option) {
+  const trigger = page.getByRole("combobox", { name: label, exact: true });
+  assert.equal(await trigger.getAttribute("data-slot"), "select-trigger");
+  await trigger.click();
+  await page
+    .getByRole("listbox")
+    .getByRole("option", { name: option, exact: typeof option === "string" })
+    .click();
+}
 async function chooseAction(page, name) {
   await click(page, name.endsWith("rule") ? "Rule actions" : "Post actions");
   await page.getByRole("menuitem", { name }).click();
@@ -268,7 +277,7 @@ test("workspace navigation, command palette, filters and sorting keep the active
   await tab(page, "Drafts");
   await row(page, "Second sample").waitFor();
   assert.match(await page.locator("main article").first().innerText(), /Second sample/);
-  await page.getByLabel("Sort posts").selectOption("old");
+  await pick(page, "Sort posts", "Oldest first");
   assert.match(await page.locator("main article").first().innerText(), /First sample/);
   const search = page.getByLabel("Search posts");
   await search.fill("second");
@@ -279,6 +288,9 @@ test("workspace navigation, command palette, filters and sorting keep the active
   await page.getByRole("heading", { name: "Accounts" }).waitFor();
   assert.equal(new URL(page.url()).search, "?page=accounts");
   await page.reload();
+  await pick(page, "Filter by status", "Connected");
+  await page.getByText("No matching platforms or profiles.").waitFor();
+  await pick(page, "Filter by status", "All statuses");
   await page.getByLabel("Search accounts").fill("tele");
   assert.equal(await page.locator("main tbody tr").count(), 1);
   await click(page, "Automations");
@@ -322,10 +334,9 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   await row(page, "Final draft").waitFor();
   await page.reload();
   await tab(page, "Drafts");
-  const filter = page.getByLabel("Filter by account");
-  await filter.selectOption("linkedin");
+  await pick(page, "Filter by account", "All LinkedIn");
   await page.getByText("No drafts", { exact: true }).waitFor();
-  await filter.selectOption("instagram");
+  await pick(page, "Filter by account", "All Instagram");
   await row(page, "Final draft").waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await chooseAction(page, "Cancel post");
@@ -449,9 +460,12 @@ test("two Telegram chats share one bot; schedule in local time, reschedule, disc
   assert.notEqual(account.id, other.id);
   assert.equal(accounts.length, 2);
   await click(page, "Filter by Telegram");
-  await page.getByLabel("Filter by account").selectOption(account.id);
+  await pick(page, "Filter by account", account.name + " · " + account.externalId);
   await click(page, "New post");
   assert.equal(await field(page, "accountId").inputValue(), account.id);
+  await pick(page, "Account", other.name + " · " + other.externalId);
+  assert.equal(await field(page, "accountId").inputValue(), other.id);
+  await pick(page, "Account", account.name + " · " + account.externalId);
   await field(page, "body").fill("Local schedule");
   await field(page, "time").fill("2035-10-01T11:00");
   await click(page, "Publish now");
@@ -667,19 +681,19 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   await click(page, "New rule");
   const enabled = field(page, "enabled");
   assert.equal(await enabled.isChecked(), false);
-  await field(page, "accountId").selectOption(one.id);
+  await pick(page, "Account", one.name + " · " + one.externalId);
   await field(page, "keyword").fill("link");
   await click(page, "Save rule");
   await page.getByText("Write a public reply or a private message.").waitFor();
   await field(page, "reply").fill("Sent");
   await field(page, "dm").fill("Private details");
   await click(page, "Browse recent posts and Reels");
-  const recent = page.getByLabel("Recent Instagram media");
-  await recent.selectOption("10177");
-  await field(page, "accountId").selectOption(two.id);
+  const recent = page.getByRole("combobox", { name: "Recent Instagram media" });
+  await pick(page, "Recent Instagram media", /10177$/);
+  await pick(page, "Account", two.name + " · " + two.externalId);
   assert.equal(await field(page, "mediaId").inputValue(), "");
   await click(page, "Browse recent posts and Reels");
-  await recent.selectOption("20277");
+  await pick(page, "Recent Instagram media", /20277$/);
   await click(page, "Save rule");
   await row(page, "20277").waitFor();
   const [rule] = await call("list_rules");
@@ -694,8 +708,8 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   assert.equal((await call("list_rules"))[0].enabled, true);
   await chooseAction(page, "Edit rule");
   await click(page, "Browse recent posts and Reels");
-  assert.equal(await recent.inputValue(), "8899");
-  await recent.selectOption("");
+  assert.equal(await recent.innerText(), "Manual media ID · 8899");
+  await pick(page, "Recent Instagram media", "All posts and Reels");
   assert.equal(await field(page, "mediaId").inputValue(), "");
   assert.equal(await enabled.isChecked(), false);
   await click(page, "Save rule");
@@ -812,7 +826,7 @@ test("moving an enabled Reel rule to another profile cannot silently enable it o
   await click(page, "Automations");
   await chooseAction(page, "Edit rule");
   assert.equal(await field(page, "enabled").isChecked(), true);
-  await field(page, "accountId").selectOption(b.id);
+  await pick(page, "Account", b.name + " · " + b.externalId);
   assert.equal(await field(page, "mediaId").inputValue(), "");
   assert.equal(await field(page, "enabled").isChecked(), false);
   await click(page, "Save rule");

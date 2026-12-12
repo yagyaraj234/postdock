@@ -8,7 +8,14 @@ import {
   InputGroupInput,
   InputGroupButton,
 } from "@/components/ui/input-group";
-import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -157,19 +164,27 @@ export function Accounts({
             setCollapsed([]);
           }}
         />
-        <NativeSelect
-          aria-label="Filter by status"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
+        <Select
+          value={filter || "all"}
+          onValueChange={(value) => {
+            setFilter(value === "all" ? "" : value);
             setCollapsed([]);
           }}
         >
-          <option value="">All statuses</option>
-          <option>Connected</option>
-          <option>Expired</option>
-          <option>Disconnected</option>
-        </NativeSelect>
+          <SelectTrigger aria-label="Filter by status">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="start">
+            <SelectGroup>
+              <SelectItem value="all">All statuses</SelectItem>
+              {["Connected", "Expired", "Disconnected"].map((status) => (
+                <SelectItem key={status} value={status}>
+                  {status}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </div>
       <Table className="records">
         <Columns labels={["Platform", "Profiles", "Status"]} />

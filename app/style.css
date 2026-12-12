@@ -11,7 +11,7 @@
 .tools {
   @apply flex flex-wrap items-center gap-2 border-b px-3 py-3 sm:px-5;
 }
-.tools [data-slot="native-select-wrapper"] {
+.tools [data-slot="select-trigger"] {
   max-width: min(16rem, 100%);
 }
 .week {
@@ -106,7 +106,7 @@
 .editor label:not([hidden], [data-slot]) {
   @apply grid min-w-0 gap-2 font-medium;
 }
-.editor [data-slot="native-select-wrapper"] {
+.editor [data-slot="select-trigger"] {
   @apply w-full min-w-0 font-normal;
 }
 .editor :is(input, textarea) {
@@ -203,4 +203,14 @@
 }
 .editor [data-slot="field-group"] > small {
   margin-top: -6px;
+}
+
+[data-slot="select-content"] {
+  max-width: min(30rem, calc(100vw - 1.5rem));
+  overflow-wrap: anywhere;
+}
+[data-slot="select-value"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

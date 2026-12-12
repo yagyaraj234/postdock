@@ -48,7 +48,15 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Artwork, Icon } from "./art";
@@ -90,6 +98,48 @@ function tabFor(p: Post): Tab {
           : "Published";
 }
 
+function AccountPicker({
+  profiles,
+  initial,
+  onChange,
+}: {
+  profiles: Account[];
+  initial?: string | null;
+  onChange?: (id: string) => void;
+}) {
+  const [selected, setSelected] = useState(initial ?? "");
+  const id = profiles.some((a) => a.id === selected) ? selected : "";
+  return (
+    <Field>
+      <FieldLabel htmlFor="account-picker">Account</FieldLabel>
+      <input type="hidden" name="accountId" value={id} />
+      <Select
+        value={id || "none"}
+        disabled={!profiles.length}
+        onValueChange={(value) => {
+          const next = value === "none" ? "" : value;
+          setSelected(next);
+          onChange?.(next);
+        }}
+      >
+        <SelectTrigger id="account-picker">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper" align="start">
+          <SelectGroup>
+            <SelectItem value="none">Choose account</SelectItem>
+            {profiles.map((a) => (
+              <SelectItem key={a.id} value={a.id}>
+                {a.name} · {a.externalId}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}
+
 function RuleTarget({
   profiles,
   rule,
@@ -121,27 +171,16 @@ function RuleTarget({
   }
   return (
     <>
-      <label>
-        Account
-        <NativeSelect
-          name="accountId"
-          value={id}
-          required
-          onChange={(e) => {
-            chosen.current = e.target.value;
-            setId(e.target.value);
-            setResult(undefined);
-            selectMedia("");
-          }}
-        >
-          <option value="">Choose account</option>
-          {profiles.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name} · {a.externalId}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
+      <AccountPicker
+        profiles={profiles}
+        initial={id}
+        onChange={(next) => {
+          chosen.current = next;
+          setId(next);
+          setResult(undefined);
+          selectMedia("");
+        }}
+      />
       <label>
         Post or Reel media ID (optional)
         <Input
@@ -162,22 +201,28 @@ function RuleTarget({
       {result?.error && <p role="alert">{result.error}</p>}
       {result?.items &&
         (result.items.length ? (
-          <NativeSelect
-            aria-label="Recent Instagram media"
-            onChange={(e) => selectMedia(e.target.value)}
-            value={mediaId}
+          <Select
+            value={mediaId ? "media:" + mediaId : "all"}
+            onValueChange={(value) => selectMedia(value === "all" ? "" : value.slice(6))}
           >
-            <option value="">All posts and Reels</option>
-            {mediaId && !result.items.some((m) => m.id === mediaId) && (
-              <option value={mediaId}>Manual media ID · {mediaId}</option>
-            )}
-            {result.items.map((m) => (
-              <option key={m.id} value={m.id}>
-                {dateLabel(new Date(m.timestamp))} · {m.caption?.slice(0, 55) || m.permalink} ·{" "}
-                {m.id}
-              </option>
-            ))}
-          </NativeSelect>
+            <SelectTrigger aria-label="Recent Instagram media">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" align="start">
+              <SelectGroup>
+                <SelectItem value="all">All posts and Reels</SelectItem>
+                {mediaId && !result.items.some((m) => m.id === mediaId) && (
+                  <SelectItem value={"media:" + mediaId}>Manual media ID · {mediaId}</SelectItem>
+                )}
+                {result.items.map((m) => (
+                  <SelectItem key={m.id} value={"media:" + m.id}>
+                    {dateLabel(new Date(m.timestamp))} · {m.caption?.slice(0, 55) || m.permalink} ·{" "}
+                    {m.id}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         ) : (
           <small>No recent posts or Reels found.</small>
         ))}
@@ -358,6 +403,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
       if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
         go("Accounts");
     } else if (modal === "rule") {
+      if (!value("accountId")) return setError("Choose a connected Instagram account.");
       if (
         await mutate("rule", {
           id: rule?.id,
@@ -409,25 +455,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
     (selected && selected > new Date() ? selected : new Date(Date.now() + 3600000));
   const max = channel === "telegram" && kind !== "text" ? 1024 : limits[channel];
   const url = base + "/mcp";
-  const accountSelect = (list: Account[], id?: string | null) => (
-    <label>
-      Account
-      <NativeSelect
-        name="accountId"
-        key={channel}
-        defaultValue={
-          list.some((a) => a.id === id) ? id! : !id && list.length === 1 ? list[0].id : ""
-        }
-      >
-        <option value="">Choose account</option>
-        {list.map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.name} · {a.externalId}
-          </option>
-        ))}
-      </NativeSelect>
-    </label>
-  );
+  const preferredAccount = editing?.accountId ?? filter;
   const showWeek = tab === "Upcoming" && calendar;
   const confirmLabel =
     removal?.action === "cancel"
@@ -499,33 +527,46 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
               <TabsContent value={tab} key={tab}>
                 <div className="tools">
                   <SearchBox query={query} change={setQuery} placeholder="Search posts" />
-                  <NativeSelect
-                    aria-label="Filter by account"
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
+                  <Select
+                    value={filter || "all"}
+                    onValueChange={(v) => setFilter(v === "all" ? "" : v)}
                   >
-                    <option value="">All accounts</option>
-                    {channels.map((c) => (
-                      <optgroup key={c} label={names[c]}>
-                        <option value={c}>All {names[c]}</option>
-                        {accounts
-                          .filter((a) => a.channel === c)
-                          .map((a) => (
-                            <option value={a.id} key={a.id}>
-                              {a.name} · {a.externalId}
-                            </option>
-                          ))}
-                      </optgroup>
-                    ))}
-                  </NativeSelect>
-                  <NativeSelect
-                    aria-label="Sort posts"
+                    <SelectTrigger aria-label="Filter by account">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" align="start">
+                      <SelectGroup>
+                        <SelectItem value="all">All accounts</SelectItem>
+                      </SelectGroup>
+                      {channels.map((c) => (
+                        <SelectGroup key={c}>
+                          <SelectLabel>{names[c]}</SelectLabel>
+                          <SelectItem value={c}>All {names[c]}</SelectItem>
+                          {accounts
+                            .filter((a) => a.channel === c)
+                            .map((a) => (
+                              <SelectItem key={a.id} value={a.id}>
+                                {a.name} · {a.externalId}
+                              </SelectItem>
+                            ))}
+                        </SelectGroup>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
                     value={newest ? "new" : "old"}
-                    onChange={(e) => setNewest(e.target.value === "new")}
+                    onValueChange={(v) => setNewest(v === "new")}
                   >
-                    <option value="old">Oldest first</option>
-                    <option value="new">Newest first</option>
-                  </NativeSelect>
+                    <SelectTrigger aria-label="Sort posts">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" align="start">
+                      <SelectGroup>
+                        <SelectItem value="old">Oldest first</SelectItem>
+                        <SelectItem value="new">Newest first</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                   {tab === "Upcoming" && (
                     <div className="ml-auto flex gap-1">
                       <Button
@@ -945,7 +986,13 @@ bearer_token_env_var = "POSTLINE_MCP_TOKEN"`}</pre>
                 {modal === "post" && (
                   <>
                     {connected.length ? (
-                      accountSelect(connected, editing?.accountId ?? filter)
+                      <AccountPicker
+                        key={channel}
+                        profiles={connected}
+                        initial={
+                          preferredAccount || (connected.length === 1 ? connected[0].id : "")
+                        }
+                      />
                     ) : (
                       <p>
                         Connect {names[channel]} in Accounts to publish. You can save a draft now.

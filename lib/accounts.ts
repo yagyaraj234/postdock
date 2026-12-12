@@ -9,16 +9,17 @@ import { channels, type Channel } from "./channels";
 export function listAccounts() {
   return db.select(accountFields).from(accounts).orderBy(accounts.name);
 }
+export function activeCredential() {
+  return and(
+    isNotNull(accounts.token),
+    or(isNull(accounts.expiresAt), gt(accounts.expiresAt, sql`clock_timestamp()`)),
+  );
+}
 function accountCondition(id: string, channel: Channel, allowInactive = false) {
   return and(
     eq(accounts.id, id),
     eq(accounts.channel, channel),
-    allowInactive
-      ? undefined
-      : and(
-          isNotNull(accounts.token),
-          or(isNull(accounts.expiresAt), gt(accounts.expiresAt, sql`clock_timestamp()`)),
-        ),
+    allowInactive ? undefined : activeCredential(),
   );
 }
 export async function requireAccount(

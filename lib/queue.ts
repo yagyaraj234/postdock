@@ -1,13 +1,54 @@
-import { and, eq, lt, lte, asc, sql } from "drizzle-orm";
+import { and, eq, lt, lte, asc, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
 import { activeAccount } from "./accounts";
-import { publish, RetryableError } from "./providers";
+import { api, json, publish, RetryableError, telegram } from "./providers";
 import { InputError } from "./security";
 
 const scheduled = eq(posts.status, "scheduled");
 const due = sql`coalesce(${posts.retryAt}, ${posts.scheduledAt})`.mapWith(posts.scheduledAt);
 const backoff = [30_000, 120_000, 600_000];
+
+async function failDelivery(condition: SQL, error: string) {
+  const failed = await db
+    .update(posts)
+    .set({ status: "failed", error, updatedAt: new Date() })
+    .where(and(eq(posts.status, "sending"), condition))
+    .returning({
+      id: posts.id,
+      accountId: posts.accountId,
+      channel: posts.channel,
+      kind: posts.kind,
+      retryCount: posts.retryCount,
+    });
+  const { TELEGRAM_ALERT_BOT_TOKEN: token, TELEGRAM_ALERT_CHAT_ID: chat_id } = process.env;
+  if (!token && !chat_id) return;
+  if (!token || !/^\d+:[\w-]+$/.test(token) || !chat_id || !/^[1-9]\d*$/.test(chat_id)) {
+    console.warn("Set a valid Telegram alert bot token and private chat ID.");
+    return;
+  }
+  // Alerts bypass the publishing queue so a bot outage cannot generate recursive failures.
+  for (const post of failed) {
+    const text = [
+      "Postline delivery failed · " + post.channel + " · " + post.kind,
+      "Account " + post.accountId,
+      "Post " + post.id + " · Attempts " + (post.retryCount + 1),
+      error,
+      "Review the Failed tab before reposting.",
+    ].join("\n");
+    try {
+      const response = await api(
+        telegram(token) + "/sendMessage",
+        undefined,
+        json({ chat_id, text }),
+      );
+      if (!response.result?.message_id) throw new Error("Missing alert receipt");
+    } catch {
+      console.warn("Telegram alert failed for post %s.", post.id);
+    }
+  }
+}
+
 export async function deliver(id: string) {
   const [post] = await db
     .update(posts)
@@ -42,10 +83,7 @@ export async function deliver(id: string) {
       error instanceof InputError
         ? error.message
         : "Delivery uncertain. Check the platform before reposting.";
-    await db
-      .update(posts)
-      .set({ status: "failed", error: detail, updatedAt: new Date() })
-      .where(eq(posts.id, id));
+    await failDelivery(eq(posts.id, id), detail);
     return;
   }
   await db
@@ -105,13 +143,10 @@ export async function recover() {
     .where(eq(posts.status, "sending"))
     .limit(1);
   if (pending) {
-    await db
-      .update(posts)
-      .set({
-        status: "failed",
-        error: "Delivery interrupted. Check the platform before reposting.",
-      })
-      .where(and(eq(posts.status, "sending"), lt(posts.updatedAt, new Date(Date.now() - 900000))));
+    await failDelivery(
+      lt(posts.updatedAt, new Date(Date.now() - 900000)),
+      "Delivery interrupted. Check the platform before reposting.",
+    );
     setTimeout(() => recover().catch(wake), 900001).unref();
   }
   wake();

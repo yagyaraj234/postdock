@@ -599,6 +599,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                           <span className={"status " + p.status}>{p.status}</span>{" "}
                           {(p.scheduledAt ?? p.updatedAt).toLocaleString()}
                           {p.remoteId && " · ID " + p.remoteId}
+                          {p.status === "failed" && " · Post " + p.id}
                         </small>
                         <p>{p.body}</p>
                         {p.mediaUrl && <small>{p.mediaUrl}</small>}

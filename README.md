@@ -57,6 +57,14 @@ The browser displays local time. Postgres stores instants. The server wakes at t
 
 A final send with an ambiguous response, missing receipt or interrupted delivery goes to Failed. Check the platform before creating another post to avoid duplicates.
 
+## Private Telegram failure alerts
+
+1. Create a bot with [BotFather](https://t.me/BotFather). Open a private chat with the bot and send it `/start`.
+2. Set `TELEGRAM_ALERT_BOT_TOKEN` in the server environment. Use the positive numeric ID of your own private chat for `TELEGRAM_ALERT_CHAT_ID`. The [Bot API](https://core.telegram.org/bots/api#getupdates) returns this as `message.chat.id` on your private update. Keep the bot token out of browser history, screenshots and logs.
+3. Restart the Node process. Leave both variables empty to disable alerts. Postline never picks a publishing chat automatically.
+
+Postline makes one alert attempt when a post or automated reply enters Failed, including interrupted deliveries and exhausted retries. The alert includes the channel, kind, account and post IDs, attempt count and a short reason. Post bodies, media URLs and credentials stay out of alerts. If Telegram is down, the failed row stays in the planner and the server logs the post ID.
+
 ## MCP
 
 Use Streamable HTTP at `{APP_URL}/mcp`. Set the client's bearer token to the value of `MCP_TOKEN`. This token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients. Browser sessions cannot authenticate MCP.

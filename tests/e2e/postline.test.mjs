@@ -938,3 +938,45 @@ test("a rate-limited job keeps its original time and retries once after a restar
   await stop();
   await start();
 });
+
+test("only terminal failures notify the private chat, even when Telegram rejects alerts", async () => {
+  const notify = { TELEGRAM_ALERT_BOT_TOKEN: bot(), TELEGRAM_ALERT_CHAT_ID: "91001" };
+  const account = await telegram("-101");
+  const input = { channel: "telegram", kind: "text", action: "publish", accountId: account.id };
+  await stop();
+  await start(notify);
+  const limited = await call("save_post", { ...input, body: "Limited" });
+  await eventually(async () =>
+    (await call("list_posts")).some((p) => p.id === limited.id && p.retryAt),
+  );
+  assert.equal(deliveries().length, 1);
+  await stop();
+  const sql = postgres(target.href);
+  try {
+    await sql`update posts set retry_at=now()-interval '1 second', retry_count=3 where id=${limited.id}`;
+  } finally {
+    await sql.end();
+    await start(notify);
+  }
+  const failed = await status(limited.id, "failed");
+  assert.equal(failed.retryAt, null);
+  assert.equal(failed.retryCount, 3);
+  const first = await eventually(() => deliveries().find((d) => d.chat_id === "91001"));
+  assert.ok(first.text.includes(failed.id) && first.text.includes(account.id));
+  assert.match(first.text, /Attempts 4/);
+  assert.doesNotMatch(first.text, /Limited/);
+  assert.ok(!first.text.includes(notify.TELEGRAM_ALERT_BOT_TOKEN));
+  await stop();
+  await start({ ...notify, TELEGRAM_ALERT_CHAT_ID: "91002" });
+  const rejected = await call("save_post", { ...input, body: "Provider failure" });
+  const result = await status(rejected.id, "failed");
+  assert.match(result.error, /HTTP 403/);
+  await eventually(() => deliveries().some((d) => d.chat_id === "91002"));
+  const success = await call("save_post", { ...input, body: "Success" });
+  await status(success.id, "published");
+  assert.equal(deliveries().filter((d) => d.chat_id === "91001").length, 1);
+  assert.equal(deliveries().filter((d) => d.chat_id === "91002").length, 1);
+  assert.equal((await call("list_posts")).length, 3);
+  await stop();
+  await start();
+});

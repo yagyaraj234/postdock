@@ -425,6 +425,7 @@ test("dashboard keeps independent reads and recovers each failed query", async (
         await click(page, table === "accounts" ? "Planner" : "Accounts");
         await page.getByLabel(table === "accounts" ? "Search posts" : "Search accounts").waitFor();
         await click(page, section);
+        await button(page, "Retry").waitFor();
       } finally {
         await sql`alter table ${sql(table)} rename column unavailable to ${sql(column)}`;
       }
@@ -435,6 +436,64 @@ test("dashboard keeps independent reads and recovers each failed query", async (
   } finally {
     await sql.end();
   }
+});
+
+test("planner pages history and searches and counts every matching local date", async (t) => {
+  const page = await open(t);
+  const sql = postgres(target.href, { transform: postgres.camel });
+  let beforeBytes;
+  try {
+    const [account] = await sql`insert into accounts(channel, external_id, name)
+      values ('threads', '101', 'Planning team') returning id`;
+    await sql`insert into posts(channel, kind, body, status, updated_at)
+      select 'linkedin', 'text', 'Draft sample ' || i, 'draft', now() - i * interval '1 minute'
+      from generate_series(1, 150) i`;
+    await sql`insert into posts(channel, account_id, kind, body, status, scheduled_at)
+      select 'threads', ${account.id}, 'text', 'Future sample ' || i, 'scheduled',
+        (date_trunc('week', now() at time zone 'Asia/Kolkata')
+          + case when i <= 100 then interval '7 days' else interval '8 days' end
+          + i * interval '1 second') at time zone 'Asia/Kolkata'
+      from generate_series(1, 101) i`;
+    await sql`insert into posts(channel, kind, body, status, remote_id)
+      values ('telegram', 'text', 'Delivered', 'published', 'receipt_%')`;
+    beforeBytes = Buffer.byteLength(JSON.stringify(await sql`select * from posts`));
+  } finally {
+    await sql.end();
+  }
+  const initial = page.waitForResponse((r) => r.request().postData()?.includes("boundaries"));
+  await login(page);
+  await page.getByText("1–100 of 101").waitFor();
+  await page.getByRole("tab", { name: /Drafts\s*150/ }).waitFor();
+  const afterBytes = (await (await initial).body()).length;
+  t.diagnostic(`Initial history: ${beforeBytes} bytes of all-row JSON, ${afterBytes} bytes for the first planner action response`);
+  assert.ok(afterBytes < beforeBytes);
+  assert.equal(await page.locator("main article").count(), 100);
+  await click(page, "Next week");
+  await page.getByRole("button", { name: /Monday, .*100 upcoming/ }).waitFor();
+  await page.getByRole("button", { name: /Tuesday, .* 1 upcoming/ }).click();
+  await row(page, "Future sample 101").waitFor();
+  assert.equal(await page.locator("main article").count(), 1);
+  await click(page, "Show all");
+  await pick(page, "Filter by account", "Planning team · 101");
+  await page.getByText("1–100 of 101").waitFor();
+  await page.getByLabel("Search posts").fill("PLANNING TEAM");
+  await page.getByText("1–100 of 101").waitFor();
+  await click(page, "Next");
+  await row(page, "Future sample 101").waitFor();
+  await pick(page, "Filter by account", "All accounts");
+  await page.getByLabel("Search posts").fill("");
+  await tab(page, "Drafts");
+  await page.getByText("1–100 of 150").waitFor();
+  await click(page, "Next");
+  await row(page, "Draft sample 150").waitFor();
+  await click(page, "Previous");
+  await page.getByText("1–100 of 150").waitFor();
+  await page.getByLabel("Search posts").fill("sample 150");
+  await row(page, "Draft sample 150").waitFor();
+  assert.equal(await page.locator("main article").count(), 1);
+  await tab(page, "Published");
+  await page.getByLabel("Search posts").fill("receipt_%");
+  await row(page, "Delivered").waitFor();
 });
 
 test("workspace navigation, command palette, filters and sorting keep the active view", async (t) => {
@@ -474,9 +533,11 @@ test("workspace navigation, command palette, filters and sorting keep the active
   await oldest.waitFor();
   assert.equal(await oldest.evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
   await page.keyboard.press("Enter");
-  assert.match(await page.locator("main article").first().innerText(), /First sample/);
+  await page.locator("main article").first().filter({ hasText: "First sample" }).waitFor();
+  await page.getByRole("combobox", { name: "Sort posts" }).and(page.locator(":focus")).waitFor();
   const search = page.getByLabel("Search posts");
   await search.fill("second");
+  await row(page, "Second sample").waitFor();
   assert.equal(await page.locator("main article").count(), 1);
   assert.equal(await search.evaluate((el) => el === document.activeElement), true);
   await page.keyboard.press("Control+k");

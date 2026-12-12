@@ -8,6 +8,8 @@ With a configured environment and migrated database, use `npm start` after a bui
 
 For a fresh checkout, use Node 22.13+ and run `npm ci`. Copy `.env.example` to `.env` with owner-only permissions. Set the pooled Neon URL in `DATABASE_URL` and the direct URL in `DIRECT_URL`. Use a separate random value from `openssl rand -hex 32` for each of `OWNER_PASSWORD`, `SESSION_SECRET`, `MCP_TOKEN`, `ACCOUNT_KEY` and `INSTAGRAM_VERIFY_TOKEN`. Run `npm run db:migrate`, then `npm run build` and `npm start`.
 
+Set `APP_URL` to the exact origin without a trailing slash. HTTP is allowed only for `localhost`, `127.0.0.1` and `[::1]`. For example, use `http://localhost:3467` locally. Before accepting logins or processing deliveries, the server checks the origin, Postgres URL, owner email and secrets. Use at least 16 characters for the password and 32 each for the session secret and MCP token. The account key must be exactly 64 hexadecimal digits. Invalid settings stop startup. Builds do not need these settings.
+
 Restart after editing the environment. Changing the owner password or session secret invalidates signed sessions. Keep a secure backup of `ACCOUNT_KEY`. Replacing it makes previously stored account tokens unreadable. Reconnect every profile if the key is lost.
 
 ## Deploy on a Node host

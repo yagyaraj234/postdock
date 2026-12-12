@@ -769,6 +769,44 @@ test("caption edits preserve the exact instant in the second occurrence of a loc
   await row(page, "Caption only").waitFor();
   assert.equal((await status(post.id, "scheduled")).scheduledAt, scheduledAt);
 });
+test("new deliveries require UUIDs and identical retries return one delivery", async () => {
+  const account = await telegram("-322");
+  const other = await telegram("-323");
+  const input = {
+    channel: "telegram",
+    accountId: account.id,
+    kind: "text",
+    body: "Once",
+    action: "publish",
+  };
+  const schedule = {
+    ...input,
+    action: "schedule",
+    scheduledAt: "2035-10-04T12:00:00+05:30",
+  };
+  for (const args of [input, schedule])
+    await assert.rejects(call("save_post", args), /requestId/);
+  assert.deepEqual(await call("list_posts"), []);
+
+  const requestId = randomUUID();
+  const [a, b] = await Promise.all(
+    [requestId.toUpperCase(), requestId].map((id) => call("save_post", { ...input, requestId: id })),
+  );
+  assert.equal(a.id, b.id);
+  assert.equal(a.requestId, requestId);
+  await status(a.id, "published");
+  assert.equal((await call("save_post", { ...input, requestId })).id, a.id);
+  await assert.rejects(call("save_post", { ...input, requestId, accountId: other.id }), /request ID/);
+  await assert.rejects(call("save_post", { ...schedule, requestId }), /request ID/);
+  const future = await call("save_post", { ...schedule, requestId: randomUUID() });
+  await assert.rejects(call("save_post", { ...input, requestId: future.requestId }), /request ID/);
+  await assert.rejects(
+    call("save_post", { ...schedule, requestId: future.requestId, scheduledAt: "2035-10-05T06:30:00Z" }),
+    /request ID/,
+  );
+  assert.equal((await call("list_posts")).length, 2);
+  assert.equal(deliveries().length, 1);
+});
 
 test("server restart publishes an overdue post once; cancelled jobs and retries stay quiet", async () => {
   const account = await telegram("-321");
@@ -1197,7 +1235,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     { channel: "telegram", accountId: tg.id, kind: "image", mediaUrl, body: "x".repeat(1025) },
   ];
   for (const values of invalid)
-    await assert.rejects(call("save_post", { ...post, ...values }), /save_post/);
+    await assert.rejects(call("save_post", { ...post, requestId: randomUUID(), ...values }), /save_post/);
   await assert.rejects(call("list_instagram_media", { accountId: li.id }), /active account/);
   await assert.rejects(
     call("save_rule", {
@@ -1229,7 +1267,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
   assert.equal((await call("cancel_post", { id: draft.id })).status, "cancelled");
   await assert.rejects(call("save_post", { ...post, id: draft.id }), /Post changed/);
   await call("disconnect_account", { id: li.id });
-  await assert.rejects(call("save_post", post), /active account/);
+  await assert.rejects(call("save_post", { ...post, requestId: randomUUID() }), /active account/);
   assert.equal((await call("list_posts", { status: "cancelled" })).length, 1);
 });
 
@@ -1359,7 +1397,7 @@ test("only terminal failures notify the private chat, even when Telegram rejects
   const input = { channel: "telegram", kind: "text", action: "publish", accountId: account.id };
   await stop();
   await start(notify);
-  const limited = await call("save_post", { ...input, body: "Limited" });
+  const limited = await call("save_post", { ...input, requestId: randomUUID(), body: "Limited" });
   await eventually(async () =>
     (await call("list_posts")).some((p) => p.id === limited.id && p.retryAt),
   );
@@ -1382,11 +1420,11 @@ test("only terminal failures notify the private chat, even when Telegram rejects
   assert.ok(!first.text.includes(notify.TELEGRAM_ALERT_BOT_TOKEN));
   await stop();
   await start({ ...notify, TELEGRAM_ALERT_CHAT_ID: "91002" });
-  const rejected = await call("save_post", { ...input, body: "Provider failure" });
+  const rejected = await call("save_post", { ...input, requestId: randomUUID(), body: "Provider failure" });
   const result = await status(rejected.id, "failed");
   assert.match(result.error, /HTTP 403/);
   await eventually(() => deliveries().some((d) => d.chat_id === "91002"));
-  const success = await call("save_post", { ...input, body: "Success" });
+  const success = await call("save_post", { ...input, requestId: randomUUID(), body: "Success" });
   await status(success.id, "published");
   assert.equal(deliveries().filter((d) => d.chat_id === "91001").length, 1);
   assert.equal(deliveries().filter((d) => d.chat_id === "91002").length, 1);

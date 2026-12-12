@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   );
   tool(
     "save_post",
-    "Create or replace a post. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery. Use public HTTPS media for Instagram, text for LinkedIn.",
+    "Create or replace a post. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Use public HTTPS media for Instagram, text for LinkedIn.",
     postInput,
     savePost,
   );

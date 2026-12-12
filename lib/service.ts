@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
@@ -10,8 +11,12 @@ import { wake } from "./queue";
 export const byId = z.object({ id: z.uuid() });
 export const postInput = z.object({
   id: z.uuid().optional().describe("Existing draft or scheduled post to replace. Omit to create."),
-  requestId: z.uuid().optional().describe("Reuse this UUID on retries of a create request."),
-  accountId: z.uuid().optional(),
+  requestId: z
+    .uuid()
+    .toLowerCase()
+    .optional()
+    .describe("Required for new deliveries. Reuse only for identical retries."),
+  accountId: z.uuid().toLowerCase().optional(),
   channel: z.enum(channels),
   body: z.string().trim().min(1).max(4096),
   kind: z.enum(["text", "image", "video"]),
@@ -27,7 +32,8 @@ export async function savePost(input: z.infer<typeof postInput>) {
     postInput.parse(input);
   const draft = action === "draft";
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
-  if (accountId) await requireAccount(accountId, channel);
+  if (!id && !draft && !requestId)
+    throw new InputError("Provide a fresh requestId UUID for a new delivery.");
   if ((kind === "text" && mediaUrl) || (kind !== "text" && !mediaUrl && !draft))
     throw new InputError("Provide an HTTPS media URL for images and videos only.");
   if (channel === "instagram" && kind === "text" && !draft)
@@ -52,29 +58,24 @@ export async function savePost(input: z.infer<typeof postInput>) {
     error: null,
     updatedAt: new Date(),
   };
-  async function retry() {
+  // Edits and queue transitions change the row, but a retry must match the original request.
+  const original = [action, accountId, channel, kind, body, mediaUrl, scheduledAt && +time];
+  const requestHash =
+    !id && requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
+  async function existingRequest() {
     if (id || !requestId) return;
     const [existing] = await db.select().from(posts).where(eq(posts.requestId, requestId));
-    if (
-      existing &&
-      (existing.accountId !== data.accountId ||
-        existing.channel !== channel ||
-        existing.body !== body ||
-        existing.kind !== kind ||
-        existing.mediaUrl !== data.mediaUrl ||
-        (existing.scheduledAt === null) !== draft ||
-        (action === "schedule" && existing.scheduledAt?.getTime() !== time.getTime()))
-    )
+    if (existing && existing.requestHash !== requestHash)
       throw new InputError(
         "This request ID belongs to a different post. Check the original before retrying.",
       );
     return existing;
   }
-  if (action === "schedule" && (!scheduledAt || time.getTime() <= Date.now())) {
-    const existing = await retry();
-    if (existing) return existing;
+  const existing = await existingRequest();
+  if (existing) return existing;
+  if (action === "schedule" && (!scheduledAt || time.getTime() <= Date.now()))
     throw new InputError("Choose a future time with a timezone.");
-  }
+  if (accountId) await requireAccount(accountId, channel);
   const [post] = id
     ? await db
         .update(posts)
@@ -89,11 +90,11 @@ export async function savePost(input: z.infer<typeof postInput>) {
         .returning()
     : await db
         .insert(posts)
-        .values({ ...data, requestId })
+        .values({ ...data, requestId, requestHash })
         .onConflictDoNothing()
         .returning();
   if (!post) {
-    const existing = await retry();
+    const existing = await existingRequest();
     if (existing) return existing;
     throw new InputError("Post changed or already queued. Refresh the list.");
   }

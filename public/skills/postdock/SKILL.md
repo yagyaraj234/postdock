@@ -13,7 +13,7 @@ Call `list_accounts` to match the platform and profile. Use the connected accoun
 
 - Use `save_post` with `channel`, `kind`, `body` and `action`. Keep drafts private with `action: "draft"` until the user authorizes delivery.
 - For each authorized destination, supply its `accountId`. Use `action: "schedule"` with a future ISO `scheduledAt` including an explicit UTC offset. Resolve ambiguous times first. For immediate delivery use `action: "publish"` and omit `scheduledAt`.
-- Create one post per destination with a fresh UUID in `requestId`. Reuse it only when retrying that same creation. To replace a draft or scheduled post, pass its `id` and all desired fields. Use `cancel_post` with `id` to discard a draft or cancel a scheduled post.
+- Create one post per destination with a fresh UUID in `requestId`. Both new delivery actions require it. If a response is lost, retry the exact same creation with that UUID. A conflict requires checking `list_posts` before proceeding. To replace a draft or scheduled post, pass its `id` and all desired fields. Use `cancel_post` with `id` to discard a draft or cancel a scheduled post.
 - LinkedIn accepts text only. Instagram requires an image or video for delivery. Threads and Telegram accept text, image or video. For media, supply a single public HTTPS `mediaUrl` that stays accessible through delivery.
 - Check `list_posts` for the saved ID, destination, content, time and status. Advance `offset` by 100 for more results. Report publication only with `status: "published"` and a provider receipt in `remoteId`. Check the platform before retrying uncertain delivery.
 

@@ -294,7 +294,7 @@ export function Automations({
 }: {
   accounts: Account[];
   rules: Rule[];
-  edit: (rule?: Rule) => void;
+  edit?: (rule?: Rule) => void;
   remove: (r: Removal) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -306,14 +306,14 @@ export function Automations({
           <EmptyTitle>No reply rules yet</EmptyTitle>
           <EmptyDescription>Reply to new Instagram comments by keyword.</EmptyDescription>
         </EmptyHeader>
-        <Button onClick={() => edit()}>
+        <Button disabled={!edit} onClick={() => edit?.()}>
           <Plus />
           Create rule
         </Button>
       </Empty>
     );
   const rows = rules
-    .map((rule) => ({ rule, name: accounts.find((a) => a.id === rule.accountId)?.name }))
+    .map((rule) => ({ rule, name: accounts.find((a) => a.id === rule.accountId)?.name ?? rule.accountId }))
     .filter(({ rule: r, name }) =>
       [name, r.keyword, r.mediaId || "All posts and Reels", r.dm, r.reply]
         .join(" ")
@@ -367,7 +367,7 @@ export function Automations({
               <TableCell>
                 <RowActions
                   kind="rule"
-                  edit={() => edit(r)}
+                  edit={edit && (() => edit(r))}
                   remove={() => remove({ action: "delete", id: r.id, name: r.keyword })}
                 />
               </TableCell>

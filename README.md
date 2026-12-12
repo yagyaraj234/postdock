@@ -24,6 +24,8 @@ Use one always-on Linux web service with Node 22.13+ and HTTPS. The scheduler ru
 
 The public page contains illustrative examples. Only the signed-in workspace reads your accounts, posts and rules.
 
+If a dashboard read fails, a banner names the unavailable data. Other sections remain accessible, including MCP setup. Use **Retry** after the database recovers. Controls that need the missing data stay disabled until it returns.
+
 ## Connect accounts
 
 Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. In-flight requests can still complete. Revoke access at the provider if needed.

@@ -1,0 +1,96 @@
+import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { z } from "zod";
+import { accounts, rules, posts } from "./schema";
+import { db } from "./db";
+import { InputError, seal, open } from "./security";
+import { api, instagram, threads, telegram, json } from "./providers";
+import { channels, type Channel } from "./channels";
+
+export const accountFields = {
+  id: accounts.id,
+  channel: accounts.channel,
+  externalId: accounts.externalId,
+  name: accounts.name,
+  expiresAt: accounts.expiresAt,
+  connected: sql<boolean>`${accounts.token} is not null`,
+};
+export function listAccounts() {
+  return db.select(accountFields).from(accounts).orderBy(accounts.name);
+}
+export async function activeAccount(id: string, channel: Channel) {
+  const [account] = await db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.id, id), eq(accounts.channel, channel), isNotNull(accounts.token)));
+  if (!account?.token || (account.expiresAt && account.expiresAt <= new Date()))
+    throw new InputError("Connect an active account for this channel first.");
+  return { ...account, token: open(account.token, channel + ":" + account.externalId) };
+}
+export const connection = z.object({
+  channel: z.enum(channels),
+  token: z.string().trim().min(8).max(8192).regex(/^\S+$/),
+  chatId: z.string().trim().max(100).optional(),
+});
+export async function connect(input: z.infer<typeof connection>, ttl?: number) {
+  const { channel, token, chatId } = connection.parse(input);
+  let externalId: string, name: string;
+  if (channel === "telegram") {
+    if (!chatId || !/^\d+:[\w-]+$/.test(token))
+      throw new InputError("Enter a bot token and chat ID or @channel.");
+    const chat = (await api(telegram(token) + "/getChat", undefined, json({ chat_id: chatId })))
+      .result;
+    if (!Number.isSafeInteger(chat?.id)) throw new InputError("Invalid Telegram chat.");
+    externalId = String(chat.id);
+    name = chat.title || chat.username || chat.first_name || externalId;
+  } else if (channel === "linkedin") {
+    const profile = await api("https://api.linkedin.com/v2/userinfo", token);
+    externalId = profile.sub;
+    name = profile.name || externalId;
+  } else {
+    const ig = channel === "instagram";
+    const profile = await api(
+      ig ? instagram + "/me?fields=user_id,username" : threads + "/me?fields=id,username",
+      token,
+    );
+    externalId = ig ? profile.user_id : profile.id;
+    if (!profile.username || typeof externalId !== "string" || !/^\d+$/.test(externalId))
+      throw new InputError("Missing platform ID or username.");
+    name = "@" + profile.username;
+    if (ig && process.env.INSTAGRAM_APP_SECRET) {
+      const result = await api(instagram + "/" + externalId + "/subscribed_apps", token, {
+        method: "POST",
+        body: new URLSearchParams({ subscribed_fields: "comments" }),
+      });
+      if (!result.success) throw new InputError("Instagram comment subscription failed.");
+    }
+  }
+  if (!externalId || !name || !/^[\w-]+$/.test(externalId))
+    throw new InputError("Invalid platform identity.");
+  const data = {
+    name,
+    token: seal(token, channel + ":" + externalId),
+    expiresAt: ttl ? new Date(Date.now() + ttl * 1000) : null,
+  };
+  const [row] = await db
+    .insert(accounts)
+    .values({ ...data, externalId, channel })
+    .onConflictDoUpdate({ target: [accounts.channel, accounts.externalId], set: data })
+    .returning(accountFields);
+  return row;
+}
+export async function disconnect(id: string) {
+  return db.transaction(async (tx) => {
+    const [account] = await tx
+      .update(accounts)
+      .set({ token: null, expiresAt: null })
+      .where(eq(accounts.id, id))
+      .returning(accountFields);
+    if (!account) throw new InputError("Unknown account.");
+    await tx.update(rules).set({ enabled: false }).where(eq(rules.accountId, id));
+    await tx
+      .update(posts)
+      .set({ status: "cancelled", updatedAt: new Date() })
+      .where(and(eq(posts.accountId, id), eq(posts.status, "scheduled")));
+    return account;
+  });
+}

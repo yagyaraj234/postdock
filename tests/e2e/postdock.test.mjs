@@ -214,12 +214,36 @@ async function login(page) {
   await click(page.getByRole("dialog"), "Sign in");
   await page.getByRole("heading", { name: "Planner" }).waitFor();
 }
+
+test("privacy and terms are public and linked from sign-in and the workspace", async (t) => {
+  const page = await open(t);
+  const policies = [
+    ["Privacy", "/privacy", /pauses its rules/],
+    ["Terms", "/terms", /one owner/],
+  ];
+  for (const [name, path, text] of policies) {
+    const link = page.getByRole("link", { name, exact: true });
+    assert.equal(await link.getAttribute("href"), path);
+    await click(page, "Open workspace");
+    await page.getByRole("dialog").getByRole("link", { name }).click();
+    await page.waitForURL(base + path);
+    await page.getByRole("heading", { name, exact: true }).waitFor();
+    assert.match(await page.locator("main").innerText(), text);
+    await page.getByRole("link", { name: "Postdock home" }).click();
+    await button(page, "Open workspace").waitFor();
+  }
+  await login(page);
+  for (const [name, path] of policies) {
+    assert.equal(await page.getByRole("link", { name, exact: true }).getAttribute("href"), path);
+  }
+});
+
 test("landing sections, FAQ, theme, failed and successful login, MCP URL and logout", async (t) => {
   const page = await open(t);
   assert.equal(await page.title(), "Postdock • Social planner");
   await page.locator("header").getByText("Postdock", { exact: true }).waitFor();
   assert.equal(client.getServerVersion().name, "postdock");
-  for (const link of await page.locator("nav a").all()) {
+  for (const link of await page.locator('nav[aria-label="Features"] a').all()) {
     await link.click();
     assert.equal(new URL(page.url()).hash, await link.getAttribute("href"));
   }

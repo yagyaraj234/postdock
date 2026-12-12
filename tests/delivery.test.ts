@@ -59,6 +59,7 @@ test(
       kind: "image",
       body: "test",
       action: "schedule",
+      requestId: randomUUID(),
       scheduledAt: new Date(Date.now() + 60000).toISOString(),
       mediaUrl: "https://example.org/photo.jpg",
     } as const;
@@ -151,13 +152,18 @@ test(
     assert.equal(calls.filter((c) => c.url.endsWith("/sendMessage")).length, 1);
     const linkedin = await connect({ channel: "linkedin", token: "member-token" });
     const threads = await connect({ channel: "threads", token: "threads-token" });
-    await savePost({ ...image, scheduledAt: new Date(Date.now() + 350).toISOString() });
+    await savePost({
+      ...image,
+      requestId: randomUUID(),
+      scheduledAt: new Date(Date.now() + 350).toISOString(),
+    });
     await savePost({
       accountId: linkedin.id,
       channel: "linkedin",
       kind: "text",
       body: "text",
       action: "publish",
+      requestId: randomUUID(),
     });
     await savePost({
       accountId: threads.id,
@@ -165,6 +171,7 @@ test(
       kind: "text",
       body: "text",
       action: "publish",
+      requestId: randomUUID(),
     });
     for (let i = 0; i < 70 && (await listPosts({ status: "published" })).length < 6; i++)
       await wait(100);
@@ -172,10 +179,10 @@ test(
     assert.ok(calls.some((c) => c.url.endsWith("/105/media_publish")));
     assert.ok(calls.some((c) => c.url.endsWith("/91/threads_publish")));
     assert.ok(calls.some((c) => c.url.endsWith("/ugcPosts")));
-    await savePost(image);
+    await savePost({ ...image, requestId: randomUUID() });
     assert.deepEqual(Object.keys(await disconnect(a.id)).sort(), publicFields);
     assert.equal((await listPosts({ status: "scheduled" })).length, 0);
     assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
-    await assert.rejects(savePost(image));
+    await assert.rejects(savePost({ ...image, requestId: randomUUID() }), /active account/);
   },
 );

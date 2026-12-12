@@ -1036,6 +1036,8 @@ test("missing OAuth and webhook configuration allows paused rules but blocks act
     await assert.rejects(call("delete_rule", { id: paused.id }), /no longer exists/);
   } finally {
     await stop();
+    // Clear the Instagram fixture before startup can refresh it in the next test.
+    await reset();
     await start();
   }
 });

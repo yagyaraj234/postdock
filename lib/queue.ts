@@ -52,6 +52,7 @@ async function failDelivery(condition: SQL, error: string) {
 }
 
 export async function deliver(id: string) {
+  if (queue.stopping) return;
   const [post] = await db
     .update(posts)
     .set({
@@ -148,19 +149,29 @@ async function saveReceipt(id: string, claim: SQL, remoteId: string) {
 // Next.js can load instrumentation and request handlers from separate bundles.
 type Queue = {
   timer?: NodeJS.Timeout;
-  running: boolean;
+  running?: Promise<void>;
+  stopping: boolean;
   again: boolean;
   active: Set<Promise<void>>;
 };
 const runtime = globalThis as typeof globalThis & { postdockQueue?: Queue };
 const queue: Queue = (runtime.postdockQueue ??= {
-  running: false,
+  stopping: false,
   again: false,
   active: new Set(),
 });
 
+export const isStopping = () => queue.stopping;
+
+export function drain() {
+  queue.stopping = true;
+  clearTimeout(queue.timer);
+  return Promise.allSettled([queue.running, ...queue.active]);
+}
+
 // Wake on changes and deadlines so an idle Neon compute can suspend.
 export function wake() {
+  if (queue.stopping) return;
   if (queue.running) {
     queue.again = true;
     return;
@@ -174,13 +185,16 @@ function unavailable() {
   return 30_000;
 }
 
-async function run() {
-  queue.running = true;
+function run() {
+  if (!queue.stopping) queue.running = scan();
+}
+
+async function scan() {
   let delay: number | undefined;
   try {
     delay = await recoveryDelay();
     const free = 4 - queue.active.size;
-    if (!free) return;
+    if (!free || queue.stopping) return;
     const batch = await db
       .select({ id: posts.id, time: due })
       .from(posts)
@@ -207,14 +221,15 @@ async function run() {
   } catch {
     delay = unavailable();
   } finally {
-    queue.running = false;
+    queue.running = undefined;
     if (queue.again) {
       queue.again = false;
       wake();
-    } else if (delay !== undefined) queue.timer = setTimeout(run, delay).unref();
+    } else if (delay !== undefined && !queue.stopping) queue.timer = setTimeout(run, delay).unref();
   }
 }
 export async function recover() {
+  if (queue.stopping) return;
   try {
     await recoveryDelay();
   } finally {

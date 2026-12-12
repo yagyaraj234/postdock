@@ -1189,6 +1189,55 @@ test("moving an enabled Reel rule to another profile cannot silently enable it o
   assert.deepEqual(await call("list_posts"), []);
 });
 
+test("an open editor cannot undo an MCP pause or a change of destination", async (t) => {
+  const ig = await connect("instagram");
+  const a = await telegram("-444");
+  const b = await telegram("-445");
+  const rule = { accountId: ig.id, keyword: "hi", reply: "Hello", enabled: true };
+  const savedRule = await call("save_rule", rule);
+  const post = {
+    channel: "telegram",
+    kind: "text",
+    accountId: a.id,
+    action: "schedule",
+    scheduledAt: "2035-10-04T12:00:00+05:30",
+    body: "Original",
+  };
+  const create = { ...post, requestId: randomUUID() };
+  const savedPost = await call("save_post", create);
+  const page = await open(t);
+  await login(page);
+  await chooseAction(page, "Edit post");
+  const move = { ...post, id: savedPost.id, accountId: b.id };
+  await assert.rejects(call("save_post", move), /revision/);
+  const edit = { ...move, revision: savedPost.revision };
+  const moved = await call("save_post", edit);
+  await assert.rejects(call("save_post", edit), /Post changed/);
+  assert.equal((await call("save_post", create)).accountId, b.id);
+  await field(page, "body").fill("Keep this edit");
+  await click(page, "Schedule post");
+  await page.getByText(/Post changed/).waitFor();
+  await page.getByRole("link", { name: "Review latest in a new tab" }).waitFor();
+  assert.equal(await field(page, "body").inputValue(), "Keep this edit");
+  assert.deepEqual(await call("list_posts"), [moved]);
+
+  await page.keyboard.press("Escape");
+  await click(page, "Automations");
+  await chooseAction(page, "Edit rule");
+  const pause = { ...rule, id: savedRule.id, enabled: false };
+  await assert.rejects(call("save_rule", pause), /revision/);
+  const paused = await call("save_rule", { ...pause, revision: savedRule.revision });
+  await assert.rejects(
+    call("save_rule", { ...rule, id: savedRule.id, revision: savedRule.revision }),
+    /Rule changed/,
+  );
+  await field(page, "reply").fill("Keep this reply");
+  await click(page, "Save rule");
+  await page.getByText(/Rule changed/).waitFor();
+  assert.equal(await field(page, "reply").inputValue(), "Keep this reply");
+  assert.deepEqual(await call("list_rules"), [paused]);
+});
+
 test("MCP discovery, account and content validation, scheduled edits, draft conversion and cancellation", async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
@@ -1254,18 +1303,27 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     scheduledAt: future,
     requestId: randomUUID(),
   });
-  const draft = await call("save_post", { ...post, action: "draft", id: scheduled.id });
+  const draft = await call("save_post", {
+    ...post,
+    action: "draft",
+    id: scheduled.id,
+    revision: scheduled.revision,
+  });
   assert.equal(draft.scheduledAt, null);
   assert.equal(draft.status, "draft");
   const restored = await call("save_post", {
     ...post,
     id: draft.id,
+    revision: draft.revision,
     action: "schedule",
     scheduledAt: future,
   });
   assert.equal(restored.scheduledAt, "2035-10-04T06:30:00.000Z");
   assert.equal((await call("cancel_post", { id: draft.id })).status, "cancelled");
-  await assert.rejects(call("save_post", { ...post, id: draft.id }), /Post changed/);
+  await assert.rejects(
+    call("save_post", { ...post, id: draft.id, revision: restored.revision }),
+    /Post changed/,
+  );
   await call("disconnect_account", { id: li.id });
   await assert.rejects(call("save_post", { ...post, requestId: randomUUID() }), /active account/);
   assert.equal((await call("list_posts", { status: "cancelled" })).length, 1);

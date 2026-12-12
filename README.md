@@ -101,7 +101,9 @@ Verify with `list_accounts`. To test without sending, call `save_post` with the 
 {"channel":"linkedin","kind":"text","action":"draft","body":"Private test draft"}
 ```
 
-For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Both new delivery actions require a fresh `requestId`. A draft can omit it. On a lost response, retry with the same UUID, action, destination, content and scheduled instant. UUIDs are case-insensitive. This returns the original row in its current state, even after editing. A conflicting request or a key predating request fingerprints is rejected. Check `list_posts` before doing anything else. Reuse the post's `id` to replace a draft or scheduled post.
+For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Both new delivery actions require a fresh `requestId`. A draft can omit it. On a lost response, retry with the same UUID, action, destination, content and scheduled instant. UUIDs are case-insensitive. This returns the original row in its current state, even after editing. A conflicting request or a key predating request fingerprints is rejected. Check `list_posts` before doing anything else.
+
+To replace a draft, scheduled post or Instagram rule, send both `id` and `revision` from the record you reviewed in `list_posts` or `list_rules`, plus all desired fields. Omit `requestId` on edits. On conflict, review the latest record before applying any changes. A stale save cannot overwrite a more recent edit.
 
 ## Verification
 

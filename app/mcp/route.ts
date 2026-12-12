@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   );
   tool(
     "save_post",
-    "Create or replace a post. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Use public HTTPS media for Instagram, text for LinkedIn.",
+    "Create or replace a post. Edits require id and revision from list_posts. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Use public HTTPS media for Instagram, text for LinkedIn.",
     postInput,
     savePost,
   );
@@ -79,7 +79,7 @@ export async function POST(req: Request) {
   tool("list_rules", "List Instagram comment automations.", z.object({}), listRules);
   tool(
     "save_rule",
-    "Create or replace an Instagram rule. New top-level comments only. Keyword substring or * for all. Optional mediaId limits to one post. Supply reply, dm or both. Set enabled to activate.",
+    "Create or replace an Instagram rule. Edits require id and revision from list_rules. New top-level comments only. Keyword substring or * for all. Optional mediaId limits to one post. Supply reply, dm or both. Set enabled to activate.",
     ruleInput,
     saveRule,
   );

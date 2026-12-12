@@ -52,7 +52,13 @@ async function failDelivery(condition: SQL, error: string) {
 export async function deliver(id: string) {
   const [post] = await db
     .update(posts)
-    .set({ status: "sending", updatedAt: new Date(), retryAt: null, error: null })
+    .set({
+      status: "sending",
+      revision: sql`${posts.revision} + 1`,
+      updatedAt: new Date(),
+      retryAt: null,
+      error: null,
+    })
     .where(and(eq(posts.id, id), scheduled, lte(due, new Date().toISOString())))
     .returning();
   if (!post) return;

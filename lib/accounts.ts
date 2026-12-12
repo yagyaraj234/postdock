@@ -114,7 +114,10 @@ export async function disconnect(id: string) {
       .where(eq(accounts.id, id))
       .returning(accountFields);
     if (!account) throw new InputError("Unknown account.");
-    await tx.update(rules).set({ enabled: false }).where(eq(rules.accountId, id));
+    await tx
+      .update(rules)
+      .set({ enabled: false, revision: sql`${rules.revision} + 1` })
+      .where(eq(rules.accountId, id));
     await tx
       .update(posts)
       .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })

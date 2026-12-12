@@ -54,6 +54,7 @@ export const posts = pgTable(
     commentId: text("comment_id"),
     requestId: text("request_id").unique(),
     requestHash: text("request_hash"),
+    revision: integer().default(1).notNull(),
     error: text(),
   },
   (t) => [index("due_posts").on(t.status, t.scheduledAt)],
@@ -76,6 +77,7 @@ export const rules = pgTable("rules", {
   reply: text(),
   dm: text(),
   enabled: boolean().default(true).notNull(),
+  revision: integer().default(1).notNull(),
   createdAt: time("created_at").defaultNow().notNull(),
 });
 export type Post = typeof posts.$inferSelect;

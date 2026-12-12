@@ -1,32 +1,48 @@
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { accounts, rules, posts } from "./schema";
+import { accounts, accountFields, rules, posts } from "./schema";
 import { db } from "./db";
-import { InputError, seal, open } from "./security";
+import { credentialIdentity, InputError, seal, open } from "./security";
 import { api, instagram, threads, telegram, json } from "./providers";
 import { channels, type Channel } from "./channels";
 
-export const accountFields = {
-  id: accounts.id,
-  channel: accounts.channel,
-  externalId: accounts.externalId,
-  name: accounts.name,
-  expiresAt: accounts.expiresAt,
-  connected: sql<boolean>`${accounts.token} is not null`,
-};
 export function listAccounts() {
   return db.select(accountFields).from(accounts).orderBy(accounts.name);
 }
+function accountCondition(id: string, channel: Channel, allowInactive = false) {
+  return and(
+    eq(accounts.id, id),
+    eq(accounts.channel, channel),
+    allowInactive
+      ? undefined
+      : and(
+          isNotNull(accounts.token),
+          or(isNull(accounts.expiresAt), gt(accounts.expiresAt, sql`clock_timestamp()`)),
+        ),
+  );
+}
+export async function requireAccount(
+  id: string,
+  channel: Channel,
+  tx: Pick<typeof db, "select"> = db,
+  allowInactive = false,
+) {
+  const [account] = await tx
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(accountCondition(id, channel, allowInactive))
+    .for("share");
+  if (!account) throw new InputError("Connect an active account for this channel first.");
+}
 export async function activeAccount(id: string, channel: Channel) {
   const [account] = await db
-    .select()
+    .select({ externalId: accounts.externalId, token: accounts.token })
     .from(accounts)
-    .where(and(eq(accounts.id, id), eq(accounts.channel, channel), isNotNull(accounts.token)));
-  if (!account?.token || (account.expiresAt && account.expiresAt <= new Date()))
-    throw new InputError("Connect an active account for this channel first.");
+    .where(accountCondition(id, channel));
+  if (!account?.token) throw new InputError("Connect an active account for this channel first.");
   return {
     externalId: account.externalId,
-    token: open(account.token, channel + ":" + account.externalId),
+    token: open(account.token, credentialIdentity(channel, account.externalId).access),
   };
 }
 export const connection = z.object({
@@ -73,12 +89,13 @@ export async function connect(
   }
   if (!externalId || !name || !/^[\w-]+$/.test(externalId))
     throw new InputError("Invalid platform identity.");
+  const identity = credentialIdentity(channel, externalId);
   const data = {
     name,
-    token: seal(token, channel + ":" + externalId),
+    token: seal(token, identity.access),
     refreshToken:
       channel === "linkedin" && refreshToken
-        ? seal(refreshToken, "refresh:linkedin:" + externalId)
+        ? seal(refreshToken, identity.refresh)
         : null,
     expiresAt: ttl ? new Date(Date.now() + ttl * 1000) : null,
   };

@@ -988,6 +988,40 @@ test("overlapping Instagram rules target one profile, prefer specific media and 
   assert.equal((await call("list_posts")).length, 3);
 });
 
+test("Instagram never applies a changed rule to a replayed comment", async () => {
+  const [a, b] = await instagramPair();
+  const input = { accountId: a.id, keyword: "link", reply: "Public", enabled: false };
+  const paused = await call("save_rule", input);
+  const first = event(a, { id: "80" });
+  await Promise.all([webhook(first), webhook(first)]);
+  const active = await call("save_rule", {
+    ...input,
+    id: paused.id,
+    revision: paused.revision,
+    enabled: true,
+  });
+  await webhook(first);
+  assert.deepEqual(await call("list_posts"), []);
+  const second = event(a, { id: "81" });
+  await Promise.all([webhook(second), webhook(second)]);
+  await call("save_rule", {
+    ...input,
+    id: active.id,
+    revision: active.revision,
+    enabled: true,
+    dm: "New private reply",
+  });
+  await call("save_rule", { ...input, accountId: b.id, enabled: true });
+  await Promise.all([webhook(first), webhook(second), webhook(event(b, { id: "80" }))]);
+  const rows = await call("list_posts");
+  assert.deepEqual(rows.map((r) => [r.commentId, r.accountId, r.kind]).sort(), [
+    ["80", b.id, "reply"],
+    ["81", a.id, "reply"],
+  ]);
+  await eventually(async () => (await call("list_posts", { status: "published" })).length === 2);
+  assert.equal(deliveries().filter((d) => d.account).length, 2);
+});
+
 test("moving an enabled Reel rule to another profile cannot silently enable it on every post", async (t) => {
   const [a, b] = await instagramPair();
   const saved = await call("save_rule", {

@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { and, eq, isNotNull, desc } from "drizzle-orm";
 import { equal } from "../../../lib/security";
-import { accounts, posts, rules } from "../../../lib/schema";
+import { accounts, instagramComments, posts, rules } from "../../../lib/schema";
 import { db } from "../../../lib/db";
 import { wake } from "../../../lib/queue";
 
@@ -60,52 +60,73 @@ export async function POST(req: Request) {
   const parsed = event.safeParse(await new Response(bytes).json().catch(() => null));
   if (!parsed.success) return new Response(null, { status: 400 });
   for (const entry of parsed.data.entry) {
-    const matches = await db
-      .select({ rule: rules })
-      .from(rules)
-      .innerJoin(accounts, eq(accounts.id, rules.accountId))
-      .where(
-        and(
-          eq(accounts.channel, "instagram"),
-          eq(accounts.externalId, entry.id),
-          isNotNull(accounts.token),
-          eq(rules.enabled, true),
-        ),
-      )
-      .orderBy(desc(rules.createdAt));
+    const comments = new Map<string, z.infer<typeof comment>>();
     for (const change of entry.changes) {
       if (change.field !== "comments") continue;
       const { data: c } = comment.safeParse(change.value);
-      if (!c || c.from.id === entry.id || c.parent_id) continue;
-      const eligible = matches.filter(
-        ({ rule }) =>
-          rule.keyword === "*" || c.text.toLowerCase().includes(rule.keyword.toLowerCase()),
-      );
-      const rule = (
-        eligible.find(({ rule }) => rule.mediaId === c.media.id) ??
-        eligible.find(({ rule }) => !rule.mediaId)
-      )?.rule;
-      if (!rule) continue;
-      const jobs = [];
-      for (const kind of ["reply", "private"] as const) {
-        const body = kind === "reply" ? rule.reply : rule.dm;
-        if (body)
-          jobs.push({
-            body,
-            kind,
-            accountId: rule.accountId,
-            channel: "instagram" as const,
-            commentId: c.id,
-            status: "scheduled" as const,
-            scheduledAt: new Date(),
-            requestId: [entry.id, c.id, kind].join(":"),
-          });
-      }
-      if (jobs.length) {
-        await db.insert(posts).values(jobs).onConflictDoNothing();
-        wake();
-      }
+      if (c && !comments.has(c.id)) comments.set(c.id, c);
     }
+    if (!comments.size) continue;
+    const queued = await db.transaction(async (tx) => {
+      // Claim even when nothing matches. A replay must never apply a later rule.
+      const claimed = await tx
+        .insert(instagramComments)
+        .values([...comments.keys()].sort().map((commentId) => ({ profileId: entry.id, commentId })))
+        .onConflictDoNothing()
+        .returning({ id: instagramComments.commentId });
+      if (!claimed.length) return false;
+      const [profile] = await tx
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(
+          and(
+            eq(accounts.channel, "instagram"),
+            eq(accounts.externalId, entry.id),
+            isNotNull(accounts.token),
+          ),
+        )
+        .for("share");
+      if (!profile) return false;
+      const matches = await tx
+        .select()
+        .from(rules)
+        .where(and(eq(rules.accountId, profile.id), eq(rules.enabled, true)))
+        .orderBy(desc(rules.createdAt));
+      let added = false;
+      for (const { id } of claimed) {
+        const c = comments.get(id)!;
+        if (c.from.id === entry.id || c.parent_id) continue;
+        const text = c.text.toLowerCase();
+        const eligible = matches.filter(
+          (rule) => rule.keyword === "*" || text.includes(rule.keyword.toLowerCase()),
+        );
+        const rule =
+          eligible.find((rule) => rule.mediaId === c.media.id) ??
+          eligible.find((rule) => !rule.mediaId);
+        if (!rule) continue;
+        const jobs = [];
+        for (const kind of ["reply", "private"] as const) {
+          const body = kind === "reply" ? rule.reply : rule.dm;
+          if (body)
+            jobs.push({
+              body,
+              kind,
+              accountId: rule.accountId,
+              channel: "instagram" as const,
+              commentId: c.id,
+              status: "scheduled" as const,
+              scheduledAt: new Date(),
+              requestId: [entry.id, c.id, kind].join(":"),
+            });
+        }
+        if (jobs.length) {
+          await tx.insert(posts).values(jobs).onConflictDoNothing();
+          added = true;
+        }
+      }
+      return added;
+    });
+    if (queued) wake();
   }
   return new Response("ok");
 }

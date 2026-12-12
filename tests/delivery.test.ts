@@ -3,16 +3,14 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 
+import { resetDatabase, testDatabaseUrl } from "./database.mjs";
+
 const target = process.env.TEST_DATABASE_URL;
 test(
   "multi-account delivery, scheduling, webhook replay and disconnect",
   { skip: !target },
   async (t) => {
-    const url = new URL(target!);
-    assert.ok(
-      ["localhost", "127.0.0.1"].includes(url.hostname) && url.pathname === "/postdock_test",
-    );
-    process.env.DATABASE_URL = target;
+    process.env.DATABASE_URL = testDatabaseUrl(target).href;
     process.env.ACCOUNT_KEY = "1".repeat(64);
     process.env.INSTAGRAM_APP_SECRET = "test";
     process.env.INSTAGRAM_VERIFY_TOKEN = "verify";
@@ -21,11 +19,10 @@ test(
     const { listRules, listPosts, savePost, saveRule, cancelPost } = await import("../lib/service");
     const { POST } = await import("../app/api/instagram/route");
     const { deliver } = await import("../lib/queue");
-    const { sql } = await import("drizzle-orm");
-    await db.execute(sql`truncate posts,rules,accounts`);
     t.after(async () => {
       await db.$client.end();
     });
+    await resetDatabase(db.$client);
     const calls: { url: string; auth: string | null; body: string }[] = [];
     t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
       const auth = new Headers(options.headers).get("Authorization");

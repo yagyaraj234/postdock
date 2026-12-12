@@ -12,15 +12,9 @@ import { chromium } from "playwright-core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const target = new URL(process.env.TEST_DATABASE_URL || "about:blank");
-assert.ok(
-  ["postgres:", "postgresql:"].includes(target.protocol) &&
-    ["127.0.0.1", "localhost"].includes(target.hostname) &&
-    target.pathname === "/postdock_test" &&
-    !target.search &&
-    !target.hash,
-  "Use a disposable local postdock_test database without URL parameters",
-);
+import { resetDatabase, testDatabaseUrl } from "../database.mjs";
+
+const target = testDatabaseUrl(process.env.TEST_DATABASE_URL);
 
 const dir = mkdtempSync(join(tmpdir(), "postdock-"));
 const secret = () => randomBytes(32).toString("hex");
@@ -109,7 +103,7 @@ async function reset() {
   writeFileSync(environment.RECEIPTS, "");
   const sql = postgres(target.href);
   try {
-    await sql`truncate posts,rules,accounts`;
+    await resetDatabase(sql);
   } finally {
     await sql.end();
   }

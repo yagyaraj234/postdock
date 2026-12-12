@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+
+const message = "Use a disposable local postdock_test database without URL parameters";
+
+export function testDatabaseUrl(value) {
+  assert.ok(value && URL.canParse(value) && !/[?#]/.test(value), message);
+  const url = new URL(value);
+  assert.ok(
+    ["postgres:", "postgresql:"].includes(url.protocol) &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+      url.pathname === "/postdock_test",
+    message,
+  );
+  return url;
+}
+
+export async function resetDatabase(client) {
+  await client.begin(async (sql) => {
+    const [target] = await sql`select current_database() as name, host(inet_server_addr()) as host`;
+    assert.ok(
+      target.name === "postdock_test" && ["127.0.0.1", "::1"].includes(target.host),
+      message,
+    );
+    await sql`truncate posts,rules,accounts`;
+  });
+}

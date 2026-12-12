@@ -82,12 +82,16 @@ export async function deliver(id: string) {
     );
     return;
   }
-  // Disconnect may have cancelled the claim while we loaded a reconnected account.
-  const [current] = await db.select({ id: posts.id }).from(posts).where(claim);
-  if (!current) return;
-  let remoteId: string;
+  // Disconnect can cancel the claim during credential lookup or media preparation.
+  async function stillClaimed() {
+    const [current] = await db.select({ id: posts.id }).from(posts).where(claim);
+    return !!current;
+  }
+  if (!(await stillClaimed())) return;
+  let remoteId: string | undefined;
   try {
-    remoteId = await publish(post, account.externalId, account.token);
+    remoteId = await publish(post, account.externalId, account.token, stillClaimed);
+    if (!remoteId) return;
   } catch (error) {
     if (error instanceof RetryableError && post.retryCount < backoff.length) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);

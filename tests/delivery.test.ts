@@ -197,6 +197,37 @@ test(
     assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
     await assert.rejects(savePost({ ...image, requestId: randomUUID() }), /active account/);
     const original = globalThis.fetch;
+    const { posts } = await import("../lib/schema");
+    for (const [channel, profile] of [["instagram", profiles[2]], ["threads", threads]] as const) {
+      const [pending] = await db
+        .insert(posts)
+        .values({
+          channel,
+          accountId: profile.id,
+          kind: "image",
+          mediaUrl: image.mediaUrl,
+          body: "Cancelled during preparation",
+          status: "scheduled",
+          scheduledAt: new Date(),
+        })
+        .returning();
+      const start = calls.length;
+      const delayed = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+        if (url.includes("fields=status")) {
+          await disconnect(profile.id);
+          await connect({ channel, token: "replacement-" + profile.externalId });
+        }
+        return original(url, options);
+      });
+      await deliver(pending.id);
+      delayed.mock.restore();
+      const requests = calls.slice(start);
+      assert.ok(requests.some((call) => call.url.includes("fields=status")));
+      assert.ok(!requests.some((call) => call.url.endsWith("_publish")));
+      const cancelled = (await listPosts()).find((row) => row.id === pending.id)!;
+      assert.equal(cancelled.status, "cancelled");
+      assert.equal(cancelled.remoteId, null);
+    }
     const reconnect = () => connect({ channel: "telegram" as const, token: "123:token", chatId: "-123" });
     for (const beforeResponse of [true, false]) {
       let sends = 0;

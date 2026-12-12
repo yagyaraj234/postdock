@@ -20,7 +20,14 @@ test("invalid runtime settings stop startup without disclosing values", async ()
   validateConfig();
   for (const [key, values] of Object.entries({
     APP_URL: ["", "https://user@example.test", "http://remote.test", "https://example.test/"],
-    DATABASE_URL: ["", "https://example.test"],
+    DATABASE_URL: [
+      "",
+      "https://example.test",
+      "postgres:garbage",
+      "postgresql:/db",
+      "postgres://",
+      "postgres://localhost:bad/db",
+    ],
     OWNER_EMAIL: ["", "bad-address"],
     OWNER_PASSWORD: ["", secret().slice(0, 15)],
     SESSION_SECRET: ["", secret().slice(0, 31)],
@@ -36,5 +43,6 @@ test("invalid runtime settings stop startup without disclosing values", async ()
     Object.assign(process.env, settings);
   }
   process.env.APP_URL = "http://localhost:3467";
+  process.env.DATABASE_URL = "postgresql://db.example.test/postdock?sslmode=require";
   validateConfig();
 });

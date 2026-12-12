@@ -408,6 +408,8 @@ test("dashboard keeps independent reads and recovers each failed query", async (
   await login(page);
   const sql = postgres(target.href);
   try {
+    await sql`insert into posts(channel, kind, body, status)
+      values ('linkedin', 'text', 'Outage draft', 'draft'), ('linkedin', 'text', 'Other draft', 'draft')`;
     for (const [table, column, section, action] of [
       ["accounts", "name", "Accounts", "Add account"],
       ["rules", "keyword", "Automations", "New rule"],
@@ -424,6 +426,12 @@ test("dashboard keeps independent reads and recovers each failed query", async (
         await page.getByRole("link", { name: "Download SKILL.md" }).waitFor();
         await click(page, table === "accounts" ? "Planner" : "Accounts");
         await page.getByLabel(table === "accounts" ? "Search posts" : "Search accounts").waitFor();
+        if (table === "accounts") {
+          await tab(page, "Drafts");
+          await page.getByLabel("Search posts").fill("outage");
+          await row(page, "Outage draft").waitFor();
+          assert.equal(await row(page, "Other draft").count(), 0);
+        }
         await click(page, section);
         await button(page, "Retry").waitFor();
       } finally {
@@ -762,6 +770,39 @@ async function connect(channel, { token = secret(), chatId, externalId = chatId 
 const bot = () => "123:" + secret();
 const telegram = (chatId, token = bot()) => connect("telegram", { chatId, token });
 
+test("the composer retains a changed destination when account reads recover", async (t) => {
+  const first = await telegram("-810");
+  const second = await telegram("-811");
+  const draft = await call("save_post", {
+    channel: "telegram", accountId: first.id, kind: "text", body: "Move me", action: "draft",
+  });
+  const page = await open(t);
+  await login(page);
+  await tab(page, "Drafts");
+  await chooseAction(page, "Edit post");
+  await pick(page, "Account", second.name + " · " + second.externalId);
+  const dialog = page.getByRole("dialog");
+  const sql = postgres(target.href);
+  try {
+    await sql`alter table accounts rename column name to unavailable`;
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await button(dialog, "Retry").waitFor();
+      assert.ok(await button(dialog, "Save draft").isDisabled());
+    } finally {
+      await sql`alter table accounts rename column unavailable to name`;
+    }
+  } finally {
+    await sql.end();
+  }
+  await click(dialog, "Retry");
+  await button(dialog, "Retry").waitFor({ state: "hidden" });
+  assert.equal(await field(page, "accountId").inputValue(), second.id);
+  await click(dialog, "Save draft");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await status(draft.id, "draft")).accountId, second.id);
+});
+
 test("two Telegram chats share one bot; schedule in local time, reschedule, disconnect and reconnect", async (t) => {
   const page = await open(t);
   const token = bot();
@@ -977,6 +1018,10 @@ test("new deliveries require UUIDs and identical retries return one delivery", a
     /request ID/,
   );
   assert.equal((await call("list_posts")).length, 2);
+  const draft = await call("save_post", { ...input, action: "draft" });
+  const edit = { ...input, id: draft.id, revision: draft.revision };
+  await assert.rejects(call("save_post", { ...edit, requestId }), /requestId/);
+  assert.deepEqual(await call("list_posts", { status: "draft" }), [draft]);
   assert.equal(deliveries().length, 1);
 });
 

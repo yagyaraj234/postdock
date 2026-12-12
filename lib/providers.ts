@@ -86,7 +86,12 @@ function result(id: unknown) {
     throw new InputError("Missing receipt. Check the platform before reposting.");
   return String(id);
 }
-export async function publish(post: Post, user: string, token: string) {
+export async function publish(
+  post: Post,
+  user: string,
+  token: string,
+  stillClaimed: () => Promise<boolean>,
+) {
   const { channel, kind, body, mediaUrl, commentId } = post;
   if (channel === "telegram") {
     const method = kind === "image" ? "sendPhoto" : kind === "video" ? "sendVideo" : "sendMessage";
@@ -151,6 +156,7 @@ export async function publish(post: Post, user: string, token: string) {
       field
     ];
     if (status === "FINISHED") {
+      if (!(await stillClaimed())) return;
       return result(
         (
           await api(endpoint + "_publish", token, {

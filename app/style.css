@@ -214,3 +214,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+[data-slot="select-value"] .account-name {
+  @apply truncate;
+}

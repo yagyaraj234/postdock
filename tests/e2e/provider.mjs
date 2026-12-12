@@ -64,8 +64,10 @@ globalThis.fetch = async (input, options = {}) => {
       if (text === "No receipt") return json({ result: {} });
       return json({ result: { message_id: 55 } });
     }
-    if (path.endsWith("/getChat") && /^-\d+$/.test(chat_id))
-      return json({ result: { id: Number(chat_id), title: "Chat " + chat_id } });
+    if (path.endsWith("/getChat") && /^-\d+$/.test(chat_id)) {
+      const title = chat_id === "-100" ? "Long channel name ".repeat(6).trim() : "Chat " + chat_id;
+      return json({ result: { id: Number(chat_id), title } });
+    }
     return deny();
   }
   if (!auth) return deny();

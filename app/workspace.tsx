@@ -98,6 +98,15 @@ function tabFor(p: Post): Tab {
           : "Published";
 }
 
+function AccountOption({ account }: { account: Account }) {
+  return (
+    <SelectItem value={account.id}>
+      <span className="account-name">{account.name}</span>
+      <span className="shrink-0">· {account.externalId}</span>
+    </SelectItem>
+  );
+}
+
 function AccountPicker({
   profiles,
   initial,
@@ -129,9 +138,7 @@ function AccountPicker({
           <SelectGroup>
             <SelectItem value="none">Choose account</SelectItem>
             {profiles.map((a) => (
-              <SelectItem key={a.id} value={a.id}>
-                {a.name} · {a.externalId}
-              </SelectItem>
+              <AccountOption key={a.id} account={a} />
             ))}
           </SelectGroup>
         </SelectContent>
@@ -545,9 +552,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                           {accounts
                             .filter((a) => a.channel === c)
                             .map((a) => (
-                              <SelectItem key={a.id} value={a.id}>
-                                {a.name} · {a.externalId}
-                              </SelectItem>
+                              <AccountOption key={a.id} account={a} />
                             ))}
                         </SelectGroup>
                       ))}

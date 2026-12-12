@@ -21,6 +21,6 @@ export async function resetDatabase(client) {
       target.name === "postdock_test" && ["127.0.0.1", "::1"].includes(target.host),
       message,
     );
-    await sql`truncate posts,rules,accounts`;
+    await sql`truncate instagram_comments,posts,rules,accounts`;
   });
 }

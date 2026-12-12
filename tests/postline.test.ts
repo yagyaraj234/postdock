@@ -27,3 +27,25 @@ test("MCP requires a bearer secret and rejects foreign origins", async () => {
     403,
   );
 });
+
+test("only safe provider failures can be retried", async (t) => {
+  const { api, RetryableError } = await import("../lib/providers");
+  const post = { method: "POST" };
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  await assert.rejects(api("https://example.org", undefined, post, "prepare"), RetryableError);
+  await assert.rejects(api("https://example.org", undefined, post), /uncertain/);
+  fetch.mock.mockImplementation(
+    async () => new Response(null, { status: 429, headers: { "Retry-After": "120" } }),
+  );
+  await assert.rejects(
+    api("https://example.org", undefined, post),
+    (err: unknown) => err instanceof RetryableError && err.retryAfterMs === 120000,
+  );
+  fetch.mock.mockImplementation(async () => {
+    throw new Error("connection lost");
+  });
+  await assert.rejects(
+    api("https://example.org", undefined, post),
+    (err: unknown) => !(err instanceof RetryableError),
+  );
+});

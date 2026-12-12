@@ -191,7 +191,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
     if (modal) dialog.current?.showModal();
   }, [modal]);
   const upcoming = posts.filter((p) => tabFor(p) === "Upcoming");
-  const next = upcoming.reduce((t, p) => Math.min(t, +p.scheduledAt!), Infinity);
+  const next = upcoming.reduce((t, p) => Math.min(t, +(p.retryAt ?? p.scheduledAt!)), Infinity);
   useEffect(() => {
     function refresh() {
       if (document.visibilityState === "visible") router.refresh();
@@ -602,7 +602,9 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                         </small>
                         <p>{p.body}</p>
                         {p.mediaUrl && <small>{p.mediaUrl}</small>}
-                        {p.error && <p role="alert">{p.error}</p>}
+                        {p.retryAt ? (
+                          <small>{p.error} Retry {p.retryCount} at {p.retryAt.toLocaleString()}</small>
+                        ) : p.error && <p role="alert">{p.error}</p>}
                       </div>
                       {["draft", "scheduled"].includes(p.status) && (
                         <div className="controls">

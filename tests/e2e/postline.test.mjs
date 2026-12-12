@@ -531,6 +531,7 @@ test("publish now distinguishes a receipt from a rejected or uncertain send", as
     ["Sent", "published", "ID 55"],
     ["Provider failure", "failed", "HTTP 403"],
     ["No receipt", "failed", "Missing receipt"],
+    ["Uncertain", "failed", "Delivery uncertain"],
   ]) {
     await click(page, "New post");
     await field(page, "body").fill(body);
@@ -863,4 +864,38 @@ test("startup flags interrupted delivery instead of retrying an uncertain send",
   assert.deepEqual(deliveries(), []);
   assert.match(failed.error, /interrupted/i);
   assert.equal(failed.remoteId, null);
+});
+
+test("a rate-limited job keeps its original time and retries once after a restart", async () => {
+  const account = await telegram("-672");
+  const input = {
+    channel: "telegram",
+    accountId: account.id,
+    action: "publish",
+    kind: "text",
+    body: "Limited",
+    requestId: randomUUID(),
+  };
+  const sent = await call("save_post", input);
+  const pending = await eventually(async () =>
+    (await call("list_posts")).find((p) => p.id === sent.id && p.retryAt),
+  );
+  assert.equal(pending.retryCount, 1);
+  assert.equal(pending.scheduledAt, sent.scheduledAt);
+  assert.ok(Date.parse(pending.retryAt) - Date.parse(sent.scheduledAt) >= 90000);
+  assert.equal((await call("save_post", input)).id, sent.id);
+  await stop();
+  const sql = postgres(target.href);
+  try {
+    await sql`update posts set retry_at=now()-interval '1 second' where id=${sent.id}`;
+  } finally {
+    await sql.end();
+    await start({ RATE_LIMIT_LIFTED: "1" });
+  }
+  const done = await status(sent.id, "published");
+  assert.equal(done.retryAt, null);
+  assert.equal(done.error, null);
+  assert.equal(deliveries().length, 2);
+  await stop();
+  await start();
 });

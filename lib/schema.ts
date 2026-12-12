@@ -1,4 +1,13 @@
-import { pgTable, text, uuid, boolean, timestamp, index, unique } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  uuid,
+  boolean,
+  timestamp,
+  index,
+  unique,
+  integer,
+} from "drizzle-orm/pg-core";
 
 import { channels, kinds, statuses } from "./channels";
 export const accounts = pgTable(
@@ -26,6 +35,8 @@ export const posts = pgTable(
     mediaUrl: text("media_url"),
     status: text({ enum: statuses }).notNull(),
     scheduledAt: time("scheduled_at"),
+    retryAt: time("retry_at"),
+    retryCount: integer("retry_count").notNull().default(0),
     updatedAt: time("updated_at").defaultNow().notNull(),
     remoteId: text("remote_id"),
     commentId: text("comment_id"),

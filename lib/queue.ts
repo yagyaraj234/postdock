@@ -1,16 +1,18 @@
-import { and, eq, lt, lte, asc } from "drizzle-orm";
+import { and, eq, lt, lte, asc, sql } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
 import { activeAccount } from "./accounts";
-import { publish } from "./providers";
+import { publish, RetryableError } from "./providers";
 import { InputError } from "./security";
 
 const scheduled = eq(posts.status, "scheduled");
+const due = sql`coalesce(${posts.retryAt}, ${posts.scheduledAt})`.mapWith(posts.scheduledAt);
+const backoff = [30_000, 120_000, 600_000];
 export async function deliver(id: string) {
   const [post] = await db
     .update(posts)
-    .set({ status: "sending", updatedAt: new Date() })
-    .where(and(eq(posts.id, id), scheduled, lte(posts.scheduledAt, new Date())))
+    .set({ status: "sending", updatedAt: new Date(), retryAt: null, error: null })
+    .where(and(eq(posts.id, id), scheduled, lte(due, new Date().toISOString())))
     .returning();
   if (!post) return;
   let remoteId: string;
@@ -18,6 +20,24 @@ export async function deliver(id: string) {
     const account = await activeAccount(post.accountId!, post.channel);
     remoteId = await publish(post, account.externalId, account.token);
   } catch (error) {
+    if (error instanceof RetryableError && post.retryCount < backoff.length) {
+      const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
+      const retryAt = new Date(Date.now() + delay);
+      if (Number.isFinite(+retryAt)) {
+        await db
+          .update(posts)
+          .set({
+            status: "scheduled",
+            retryCount: post.retryCount + 1,
+            retryAt,
+            updatedAt: new Date(),
+            error: error.message,
+          })
+          .where(eq(posts.id, id));
+        wake();
+        return;
+      }
+    }
     const detail =
       error instanceof InputError
         ? error.message
@@ -51,10 +71,10 @@ async function run() {
   let delay: number | undefined;
   try {
     const batch = await db
-      .select({ id: posts.id, time: posts.scheduledAt })
+      .select({ id: posts.id, time: due })
       .from(posts)
       .where(scheduled)
-      .orderBy(asc(posts.scheduledAt))
+      .orderBy(asc(due))
       .limit(4);
     const next = batch[0];
     if (next?.time) {

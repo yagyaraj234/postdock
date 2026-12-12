@@ -49,7 +49,9 @@ Only incoming top-level comment events trigger replies. Existing comments are no
 
 Run one persistent Node process. Use `npm start -- -H 127.0.0.1` locally behind an HTTPS reverse proxy for remote access. Forward the original host. Keep request logs free of authorization headers, OAuth codes and webhook query strings. Serve the app and MCP only to trusted clients. Instagram needs a publicly reachable HTTPS webhook.
 
-The browser displays local time. Postgres stores instants. The server wakes at the next deadline and resumes overdue work on startup. A sleeping computer or stopped process delays delivery. Avoid hosts that freeze between requests. A failed or interrupted send might already have reached the platform. Check there before creating another post.
+The browser displays local time. Postgres stores instants. The server wakes at the next deadline and resumes overdue work on startup. A sleeping computer or stopped process delays delivery. Avoid hosts that freeze between requests. Rate limits, connection failures before transmission and temporary media preparation errors get up to three retries after 30 seconds, 2 minutes and 10 minutes. A longer provider wait takes precedence. The planner and MCP show the next attempt in `retryAt` and preserve `scheduledAt`. Editing a post resets the retry count.
+
+A final send with an ambiguous response, missing receipt or interrupted delivery goes to Failed. Check the platform before creating another post to avoid duplicates.
 
 ## MCP
 

@@ -89,7 +89,7 @@ export async function disconnect(id: string) {
     await tx.update(rules).set({ enabled: false }).where(eq(rules.accountId, id));
     await tx
       .update(posts)
-      .set({ status: "cancelled", updatedAt: new Date() })
+      .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
       .where(and(eq(posts.accountId, id), eq(posts.status, "scheduled")));
     return account;
   });

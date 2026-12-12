@@ -47,6 +47,9 @@ export async function savePost(input: z.infer<typeof postInput>) {
     mediaUrl: mediaUrl ?? null,
     status: draft ? ("draft" as const) : ("scheduled" as const),
     scheduledAt: draft ? null : time,
+    retryAt: null,
+    retryCount: 0,
+    error: null,
     updatedAt: new Date(),
   };
   async function retry() {
@@ -120,7 +123,7 @@ export function listPosts(input: z.input<typeof filters> = {}) {
 export async function cancelPost(id: string) {
   const [post] = await db
     .update(posts)
-    .set({ status: "cancelled", updatedAt: new Date() })
+    .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
     .where(and(eq(posts.id, id), inArray(posts.status, ["draft", "scheduled"])))
     .returning();
   if (!post) throw new InputError("Only drafts or queued posts can be cancelled.");

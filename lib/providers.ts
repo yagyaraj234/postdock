@@ -11,16 +11,67 @@ export const json = (body: unknown) => ({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
-export async function api(url: string, token?: string, options: RequestInit = {}) {
+export class RetryableError extends InputError {
+  constructor(
+    message: string,
+    readonly retryAfterMs = 0,
+  ) {
+    super(message);
+  }
+}
+
+async function retryAfter(res: Response) {
+  const value = res.headers.get("retry-after")?.trim();
+  const header = value
+    ? /^\d+$/.test(value)
+      ? Number(value) * 1000
+      : Date.parse(value) - Date.now()
+    : 0;
+  const body = await res.json().catch(() => null);
+  const seconds = body?.parameters?.retry_after;
+  return Math.max(
+    Number.isFinite(header) ? header : 0,
+    Number.isSafeInteger(seconds) ? seconds * 1000 : 0,
+  );
+}
+
+export async function api(
+  url: string,
+  token?: string,
+  options: RequestInit = {},
+  phase: "prepare" | "request" = "request",
+) {
   const headers = new Headers(options.headers);
   if (token) headers.set("Authorization", "Bearer " + token);
-  const res = await fetch(url, {
-    ...options,
-    headers,
-    redirect: "error",
-    cache: "no-store",
-    signal: AbortSignal.timeout(20000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers,
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (error) {
+    const code = (error as { cause?: { code?: string } })?.cause?.code;
+    if (
+      phase === "prepare" ||
+      ["EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"].includes(code ?? "")
+    )
+      throw new RetryableError("Could not reach the provider.");
+    throw error;
+  }
+  // An error after a final POST can mean the provider published but lost the receipt.
+  if (res.status === 429 || (phase === "prepare" && (res.status === 408 || res.status >= 500))) {
+    throw new RetryableError(
+      "Temporary provider error (HTTP " + res.status + ").",
+      await retryAfter(res),
+    );
+  }
+  if (res.status >= 500 || res.status === 408)
+    throw new InputError(
+      "Delivery uncertain (HTTP " + res.status + "). Check the platform before reposting.",
+    );
   if (!res.ok)
     throw new InputError(
       "Provider returned HTTP " + res.status + ". Check account permissions and content.",
@@ -89,12 +140,15 @@ export async function publish(post: Post, user: string, token: string) {
   if (ig && kind === "video") params.media_type = "REELS";
   if (mediaUrl) params[kind + "_url"] = mediaUrl;
   const creation_id = result(
-    (await api(endpoint, token, { method: "POST", body: new URLSearchParams(params) })).id,
+    (await api(endpoint, token, { method: "POST", body: new URLSearchParams(params) }, "prepare"))
+      .id,
   );
   const field = ig ? "status_code" : "status";
   for (let i = 0; i < 30; i++) {
     await wait(i === 0 ? 1500 : 5000);
-    const status = (await api(base + "/" + creation_id + "?fields=" + field, token))[field];
+    const status = (await api(base + "/" + creation_id + "?fields=" + field, token, {}, "prepare"))[
+      field
+    ];
     if (status === "FINISHED") {
       return result(
         (
@@ -108,5 +162,5 @@ export async function publish(post: Post, user: string, token: string) {
     if (status !== "IN_PROGRESS")
       throw new InputError("Container not ready. Check media format and public access.");
   }
-  throw new InputError("Media processing timed out.");
+  throw new RetryableError("Media processing timed out.");
 }

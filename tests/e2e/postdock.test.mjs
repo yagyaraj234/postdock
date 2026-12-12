@@ -121,7 +121,20 @@ after(async () => {
 async function call(name, args = {}) {
   const result = await client.callTool({ name, arguments: args });
   if (result.isError) throw new Error(name + ": " + result.content[0].text);
-  return JSON.parse(result.content[0].text);
+  const data = JSON.parse(result.content[0].text);
+  if (name === "list_accounts" || name === "disconnect_account") {
+    for (const account of name === "list_accounts" ? data : [data]) {
+      assert.deepEqual(Object.keys(account).sort(), [
+        "channel",
+        "connected",
+        "expiresAt",
+        "externalId",
+        "id",
+        "name",
+      ]);
+    }
+  }
+  return data;
 }
 
 test("MCP retries return the same private draft even when submitted concurrently", async () => {
@@ -184,7 +197,7 @@ async function open(t, timezoneId = "Asia/Kolkata") {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (err) => errors.push(err.name));
-  t.after(async () => {
+  t?.after(async () => {
     await page.close();
     assert.deepEqual(errors, []);
   });
@@ -504,15 +517,7 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
   await page.getByText(/Connection failed/).waitFor();
   const accounts = await call("list_accounts");
   assert.equal(accounts.length, 3);
-  assert.ok(
-    accounts.every(
-      (a) =>
-        a.connected &&
-        Date.parse(a.expiresAt) > Date.now() &&
-        !("token" in a) &&
-        !("refreshToken" in a),
-    ),
-  );
+  assert.ok(accounts.every((a) => a.connected && Date.parse(a.expiresAt) > Date.now()));
   const sql = postgres(target.href);
   try {
     const [before] = await sql`select refresh_token from accounts where channel='linkedin'`;
@@ -548,8 +553,27 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
   }
 });
 
-const connect = (channel, extra = {}) =>
-  call("connect_account", { channel, token: secret(), ...extra });
+async function connect(channel, { token = secret(), chatId, externalId = chatId } = {}) {
+  const page = await open();
+  try {
+    await login(page);
+    await click(page, "Accounts");
+    await click(page, "Add account");
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: new RegExp("^" + channel + "$", "i") }).click();
+    await field(dialog, "token").fill(token);
+    if (chatId) await field(dialog, "chatId").fill(chatId);
+    await click(dialog, "Connect");
+    await dialog.waitFor({ state: "detached" });
+    const account = (await call("list_accounts")).find(
+      (a) => a.channel === channel && (!externalId || a.externalId === externalId),
+    );
+    assert.ok(account?.connected);
+    return account;
+  } finally {
+    await page.close();
+  }
+}
 const bot = () => "123:" + secret();
 const telegram = (chatId, token = bot()) => connect("telegram", { chatId, token });
 
@@ -810,8 +834,10 @@ test("publish now distinguishes a receipt from a rejected or uncertain send", as
   }
 });
 
-const instagramPair = () =>
-  Promise.all([connect("instagram"), connect("instagram", { token: secret() + "-202" })]);
+const instagramPair = async () => [
+  await connect("instagram"),
+  await connect("instagram", { token: secret() + "-202", externalId: "202" }),
+];
 test("Instagram rule lifecycle keeps a manual media ID distinct from all posts when browsing", async (t) => {
   const [one, two] = await instagramPair();
   const page = await open(t);
@@ -945,7 +971,6 @@ test("overlapping Instagram rules target one profile, prefer specific media and 
   assert.ok(sends.some((d) => d.path.endsWith("/88/replies") && d.message === "Public"));
   const disconnected = await call("disconnect_account", { id: a.id });
   assert.equal(disconnected.connected, false);
-  assert.equal("token" in disconnected, false);
   assert.ok((await call("list_rules")).every((r) => r.enabled === (r.accountId === b.id)));
   await webhook(event(a, { id: "92" }));
   assert.equal((await call("list_posts")).length, 3);
@@ -981,7 +1006,6 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
     "cancel_post",
-    "connect_account",
     "delete_rule",
     "disconnect_account",
     "list_accounts",
@@ -991,6 +1015,11 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "save_post",
     "save_rule",
   ]);
+  for (const { inputSchema } of tools) {
+    for (const field of Object.keys(inputSchema.properties))
+      assert.doesNotMatch(field, /token|password|secret|credential/i);
+  }
+  await assert.rejects(call("connect_account"));
   const ig = await connect("instagram");
   const li = await connect("linkedin");
   const tg = await telegram("-345");

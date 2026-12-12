@@ -69,6 +69,8 @@ Postdock makes one alert attempt when a post or automated reply enters Failed, i
 
 Use Streamable HTTP at `{APP_URL}/mcp`. Set the client's bearer token to the value of `MCP_TOKEN`. This token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients. Browser sessions cannot authenticate MCP.
 
+The `connect_account` MCP tool has been removed. For new or expired connections, use **Accounts → Add account** in the signed-in dashboard to authorize with OAuth or import a token privately. Refresh tool discovery in existing clients and replace onboarding calls with `list_accounts` to verify the connection. Never put provider credentials in tool arguments or chat.
+
 ### Connect an AI agent
 
 Sign in, open **MCP server**, choose **Codex**, **Claude Code** or **Cursor**, and select **Copy setup prompt**. Paste it into the selected agent on your machine. It configures a user-level MCP connection and installs the [Postdock skill](public/skills/postdock/SKILL.md) from `{APP_URL}/skills/postdock/SKILL.md`. The skill is public and contains no credentials.

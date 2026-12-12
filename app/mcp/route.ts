@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { equal } from "../../lib/security";
-import { listAccounts, disconnect, connect, connection, recentMedia } from "../../lib/accounts";
+import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
 import {
   byId,
   postInput,
@@ -45,15 +45,9 @@ export async function POST(req: Request) {
   }
   tool(
     "list_accounts",
-    "List account IDs, channels, connection and expiry. Use the exact target account ID.",
+    "List account IDs, channels, connection and expiry. Use the exact target account ID. For onboarding, direct the owner to Accounts → Add account in the dashboard.",
     z.object({}),
     listAccounts,
-  );
-  tool(
-    "connect_account",
-    "Import an authorized provider access token, or Telegram bot token with chatId. Prefer dashboard OAuth. Never request secrets in chat.",
-    connection,
-    (args) => connect(args),
   );
   tool(
     "disconnect_account",

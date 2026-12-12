@@ -1,4 +1,5 @@
 "use server";
+import { readPlanner } from "../lib/planner";
 import { revalidatePath } from "next/cache";
 import { login, logout, signedIn } from "../lib/auth";
 import { connect, disconnect, connection, recentMedia } from "../lib/accounts";
@@ -61,5 +62,14 @@ export async function media(id: string) {
     return { items: await recentMedia(byId.parse({ id }).id) };
   } catch (e) {
     return { error: explain(e) };
+  }
+}
+
+export async function planner(input: Parameters<typeof readPlanner>[0]) {
+  if (!(await signedIn())) return null;
+  try {
+    return await readPlanner(input);
+  } catch {
+    return null;
   }
 }

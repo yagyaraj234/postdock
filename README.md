@@ -32,6 +32,8 @@ The public page contains illustrative examples. Only the signed-in workspace rea
 
 If a dashboard read fails, a banner names the unavailable data. Other sections remain accessible, including MCP setup. Use **Retry** after the database recovers. Controls that need the missing data stay disabled until it returns.
 
+The planner loads up to 100 posts per page. Search, filters, totals and local calendar counts include all matching posts. Use **Next** or **Previous** below the list to move between pages.
+
 ## Connect accounts
 
 Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.

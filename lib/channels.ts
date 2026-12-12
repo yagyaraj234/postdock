@@ -19,3 +19,4 @@ export const kinds = ["text", "image", "video", "reply", "private"] as const;
 export function postLimit(channel: Channel, kind: (typeof kinds)[number]) {
   return channel === "telegram" && kind !== "text" ? 1024 : limits[channel];
 }
+export const plannerTabs = ["Upcoming", "Drafts", "Published", "Failed", "Cancelled"] as const;

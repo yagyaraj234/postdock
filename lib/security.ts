@@ -6,6 +6,8 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import type { Channel } from "./channels";
+import { z } from "zod";
+import { appOrigin } from "./origin";
 
 export class InputError extends Error {}
 export function equal(a: string, b: string | undefined) {
@@ -21,6 +23,21 @@ function key() {
 export function credentialIdentity(channel: Channel, externalId: string) {
   const access = channel + ":" + externalId;
   return { access, refresh: "refresh:" + access };
+}
+export function validateConfig() {
+  const { APP_URL, DATABASE_URL, OWNER_EMAIL, OWNER_PASSWORD, SESSION_SECRET, MCP_TOKEN } = process.env;
+  if (!APP_URL || appOrigin(APP_URL)?.origin !== APP_URL)
+    throw Error("Set APP_URL to a canonical HTTPS or loopback origin without a trailing slash.");
+  if (!DATABASE_URL || !z.url({ protocol: /^postgres(ql)?$/ }).safeParse(DATABASE_URL).success)
+    throw Error("Set DATABASE_URL to a Postgres URL.");
+  if (!z.email().safeParse(OWNER_EMAIL).success) throw Error("Set a valid OWNER_EMAIL.");
+  if (!OWNER_PASSWORD || OWNER_PASSWORD.trim().length < 16)
+    throw Error("Set OWNER_PASSWORD to at least 16 characters.");
+  if (!SESSION_SECRET || SESSION_SECRET.trim().length < 32)
+    throw Error("Set SESSION_SECRET to at least 32 characters.");
+  if (!MCP_TOKEN || MCP_TOKEN.trim().length < 32)
+    throw Error("Set MCP_TOKEN to at least 32 characters.");
+  key();
 }
 export function seal(token: string, identity: string) {
   const iv = randomBytes(12);

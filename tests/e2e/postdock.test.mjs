@@ -690,7 +690,16 @@ test("server restart publishes an overdue post once; cancelled jobs and retries 
   await stop();
   assert.ok(Date.now() < +deadline);
   await wait(+deadline - Date.now() + 100);
-  await start();
+  await assert.rejects(start({ ACCOUNT_KEY: "" }), /Test server exited/);
+  const sql = postgres(target.href);
+  try {
+    const [due] = await sql`select status from posts where id = ${a.id}`;
+    assert.equal(due.status, "scheduled");
+    assert.deepEqual(deliveries(), []);
+  } finally {
+    await sql.end();
+    await start();
+  }
   assert.equal((await status(a.id, "published")).remoteId, "55");
   assert.equal((await call("save_post", input)).id, a.id);
   await stop();
@@ -1244,4 +1253,25 @@ test("only terminal failures notify the private chat, even when Telegram rejects
   assert.equal((await call("list_posts")).length, 3);
   await stop();
   await start();
+});
+
+test("HTTPS configuration marks the owner session secure", async (t) => {
+  await stop();
+  await start({ APP_URL: "https://postdock.example.test" });
+  try {
+    const page = await open(t);
+    await click(page, "Open workspace");
+    await field(page, "email").fill(environment.OWNER_EMAIL);
+    await field(page, "password").fill(environment.OWNER_PASSWORD);
+    const response = page.waitForResponse((r) => r.request().method() === "POST");
+    await click(page.getByRole("dialog"), "Sign in");
+    const result = await response;
+    await result.finished();
+    const cookies = await result.headerValues("set-cookie");
+    assert.ok(cookies.some((c) => c.startsWith("postdock=") && /; Secure(?:;|$)/i.test(c)));
+    await page.close();
+  } finally {
+    await stop();
+    await start();
+  }
 });

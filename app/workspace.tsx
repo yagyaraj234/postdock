@@ -300,16 +300,18 @@ export function Dashboard(props: Props) {
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
+  const monday = useMemo(() => date && add(date, -((date.getDay() + 6) % 7)), [date]);
+  const accountsAvailable = !!props.accounts;
   const scope = useMemo(() => {
-    if (!date || page !== "Planner") return;
-    const start = add(date, -((date.getDay() + 6) % 7));
+    if (!monday || page !== "Planner") return;
+    const start = new Date(monday);
     start.setHours(0, 0, 0, 0);
     return {
-      tab, query, newest, filter,
+      tab, query, newest, filter, accountsAvailable,
       day: selected && (selected.getDay() + 6) % 7,
       boundaries: Array.from({ length: 8 }, (_, i) => add(start, i)),
     };
-  }, [date, page, tab, query, newest, filter, selected]);
+  }, [monday, page, tab, query, newest, filter, selected, accountsAvailable]);
   const [cursor, setCursor] = useState<{ scope: typeof scope; offset: number }>();
   const offset = cursor && cursor.scope === scope ? cursor.offset : 0;
   const [result, setResult] = useState<{
@@ -352,9 +354,8 @@ export function Dashboard(props: Props) {
       window.removeEventListener("focus", refresh);
     };
   }, [data, next, router]);
-  if (!date) return <Skeleton className="m-4 h-12" aria-label="Opening Postdock" />;
-  const start = add(date, -((date.getDay() + 6) % 7));
-  const week = Array.from({ length: 7 }, (_, i) => add(start, i));
+  if (!date || !monday) return <Skeleton className="m-4 h-12" aria-label="Opening Postdock" />;
+  const week = Array.from({ length: 7 }, (_, i) => add(monday, i));
   const active = accounts.filter((a) => accountStatus(a) === "Connected");
   const account = (id: string | null) => accounts.find((a) => a.id === id);
   const go = (value: Page) => {

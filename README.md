@@ -21,8 +21,12 @@ Use one always-on Linux web service with Node 22.13+ and HTTPS. The scheduler ru
 1. Install and build with `npm ci --include=dev && npm run build`. The build needs no database or social credentials.
 2. Configure the secrets above in the host’s environment. Set `APP_URL` to the public HTTPS origin without a trailing slash. When moving existing data, preserve `ACCOUNT_KEY` and the other existing secrets.
 3. Run `npm run db:migrate` once against the destination database before starting the release. This step needs the dev dependencies and `DIRECT_URL`.
-4. Start with `npm start`. It reads the host’s `PORT` and defaults to 3467. Use `/` as the HTTP health check.
+4. Start with `npm start`. It reads the host’s `PORT` and defaults to 3467. Probe `/api/live` for process liveness and `/api/ready` for traffic readiness. Both return 204 when healthy. Readiness checks the posts table with a two-second deadline and returns 503 on failure or during shutdown. Allow more than two seconds for the probe. Frequent readiness checks keep Neon awake.
 5. Sign in and save a LinkedIn text draft. Refresh and open **Drafts** to verify persistence without sending a post. Update provider callbacks and the Instagram webhook below when changing domains.
+
+Before replacing a release, remove it from traffic and let HTTP requests finish. Send SIGTERM or SIGINT to the Node process and give it at least 30 seconds before forcing termination. `npm start` enables manual signal handling. If starting Next directly, set `NEXT_MANUAL_SIG_HANDLE=true` in the launch command. Postdock stops taking new jobs and waits up to 25 seconds for deliveries and credential refresh to finish. If the deadline expires, the process exits with code 1. A forced stop can leave a delivery in Sending. Check the platform before reposting.
+
+Wait for the old process to exit before starting its replacement. Confirm readiness and verify the queue resumes. If rollback is needed, stop the new process the same way and start the previous build against a compatible schema. Keep existing delivery records to avoid replaying completed work.
 
 The public page contains illustrative examples. Only the signed-in workspace reads your accounts, posts and rules.
 

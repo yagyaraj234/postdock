@@ -1,5 +1,6 @@
 // Loaded only by the isolated Next process. Never forward provider requests.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 const local = globalThis.fetch;
 function record(event) {
@@ -56,6 +57,9 @@ globalThis.fetch = async (input, options = {}) => {
     const method = path.split("/").pop();
     if (["sendMessage", "sendPhoto", "sendVideo"].includes(method)) {
       record({ method, chat_id, text, photo, video, caption });
+      if (text === "Drain" || text === "Interrupted send") {
+        while (!existsSync(process.env.RECEIPTS + ".release")) await wait(25);
+      }
       if (chat_id === "91002") return deny();
       if (text === "Uncertain") return new Response(null, { status: 503 });
       if (text === "Limited" && !process.env.RATE_LIMIT_LIFTED)

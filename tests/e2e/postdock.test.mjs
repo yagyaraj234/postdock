@@ -401,6 +401,40 @@ test("existing sessions and appearance survive the rename until logout", async (
   await button(page, "Open workspace").waitFor();
 });
 
+test("dashboard keeps independent reads and recovers each failed query", async (t) => {
+  const page = await open(t);
+  await login(page);
+  const sql = postgres(target.href);
+  try {
+    for (const [table, column, section, action] of [
+      ["accounts", "name", "Accounts", "Add account"],
+      ["rules", "keyword", "Automations", "New rule"],
+      ["posts", "body", "Planner", "New post"],
+    ]) {
+      await sql`alter table ${sql(table)} rename column ${sql(column)} to unavailable`;
+      try {
+        await page.goto(base);
+        await page.getByText("Could not load " + table + ".").waitFor();
+        await click(page, section);
+        assert.ok(await button(page, action).isDisabled());
+        assert.doesNotMatch(await page.locator("main").innerText(), /select |column |does not exist|no (upcoming posts|reply rules)/i);
+        await click(page, "MCP server");
+        await page.getByRole("link", { name: "Download SKILL.md" }).waitFor();
+        await click(page, table === "accounts" ? "Planner" : "Accounts");
+        await page.getByLabel(table === "accounts" ? "Search posts" : "Search accounts").waitFor();
+        await click(page, section);
+      } finally {
+        await sql`alter table ${sql(table)} rename column unavailable to ${sql(column)}`;
+      }
+      await click(page, "Retry");
+      await button(page, "Retry").waitFor({ state: "hidden" });
+      assert.ok(await button(page, action).isEnabled());
+    }
+  } finally {
+    await sql.end();
+  }
+});
+
 test("workspace navigation, command palette, filters and sorting keep the active view", async (t) => {
   const page = await open(t);
   for (const body of ["First sample", "Second sample"]) {

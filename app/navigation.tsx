@@ -80,11 +80,11 @@ export function Navigation({
   children: React.ReactNode;
   page: Page;
   go: (page: Page) => void;
-  active: Account[];
+  active?: Account[];
   selectedChannel: string;
   selectChannel: (channel: Channel) => void;
   email: string;
-  actions: Record<Exclude<Page, "MCP server">, { label: string; run: () => void }>;
+  actions: Record<Exclude<Page, "MCP server">, { label: string; run: () => void; disabled: boolean }>;
   count?: number;
   blocked: boolean;
 }) {
@@ -139,12 +139,13 @@ export function Navigation({
             <SidebarGroupLabel>Channels</SidebarGroupLabel>
             <SidebarMenu>
               {channels.map((c) => {
-                const n = active.filter((a) => a.channel === c).length;
+                const n = active?.filter((a) => a.channel === c).length;
                 return (
                   <SidebarMenuItem key={c}>
                     <SidebarMenuButton
+                      disabled={!active}
                       aria-pressed={n ? selectedChannel === c : undefined}
-                      aria-label={(n ? "Filter by " : "Connect ") + names[c]}
+                      aria-label={!active ? names[c] : (n ? "Filter by " : "Connect ") + names[c]}
                       onClick={() => {
                         setOpenMobile(false);
                         selectChannel(c);
@@ -153,7 +154,7 @@ export function Navigation({
                       <Icon channel={c} />
                       <span>{names[c]}</span>
                       <span className="ml-auto font-mono text-xs text-muted-foreground">
-                        {n || <Plus className="size-4" />}
+                        {active && (n || <Plus className="size-4" />)}
                       </span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -237,7 +238,7 @@ export function Navigation({
             </kbd>
           </Button>
           {action && (
-            <Button onClick={action.run}>
+            <Button disabled={action.disabled} onClick={action.run}>
               <Plus />
               {action.label}
             </Button>
@@ -261,6 +262,7 @@ export function Navigation({
               {Object.values(actions).map((a) => (
                 <CommandItem
                   key={a.label}
+                  disabled={a.disabled}
                   onSelect={() => {
                     setPalette(false);
                     a.run();

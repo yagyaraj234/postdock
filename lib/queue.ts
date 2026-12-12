@@ -1,0 +1,98 @@
+import { and, eq, lt, lte, asc } from "drizzle-orm";
+import { db } from "./db";
+import { posts } from "./schema";
+import { activeAccount } from "./accounts";
+import { publish } from "./providers";
+import { InputError } from "./security";
+
+const scheduled = eq(posts.status, "scheduled");
+export async function deliver(id: string) {
+  const [post] = await db
+    .update(posts)
+    .set({ status: "sending", updatedAt: new Date() })
+    .where(and(eq(posts.id, id), scheduled, lte(posts.scheduledAt, new Date())))
+    .returning();
+  if (!post) return;
+  let remoteId: string;
+  try {
+    const account = await activeAccount(post.accountId!, post.channel);
+    remoteId = await publish(post, account.externalId, account.token);
+  } catch (error) {
+    const detail =
+      error instanceof InputError
+        ? error.message
+        : "Delivery uncertain. Check the platform before reposting.";
+    await db
+      .update(posts)
+      .set({ status: "failed", error: detail, updatedAt: new Date() })
+      .where(eq(posts.id, id));
+    return;
+  }
+  await db
+    .update(posts)
+    .set({ status: "published", remoteId, updatedAt: new Date() })
+    .where(eq(posts.id, id));
+}
+
+// Wake on changes and at the next deadline so an idle Neon compute can suspend.
+let timer: NodeJS.Timeout | undefined;
+let running = false,
+  again = false;
+export function wake() {
+  if (running) {
+    again = true;
+    return;
+  }
+  clearTimeout(timer);
+  timer = setTimeout(run, 25).unref();
+}
+async function run() {
+  running = true;
+  let delay: number | undefined;
+  try {
+    const batch = await db
+      .select({ id: posts.id, time: posts.scheduledAt })
+      .from(posts)
+      .where(scheduled)
+      .orderBy(asc(posts.scheduledAt))
+      .limit(4);
+    const next = batch[0];
+    if (next?.time) {
+      delay = Math.min(next.time.getTime() - Date.now(), 2_000_000_000);
+      if (delay <= 0) {
+        await Promise.all(
+          batch.filter((p) => p.time && +p.time <= Date.now()).map((p) => deliver(p.id)),
+        );
+        delay = 0;
+      }
+    }
+  } catch {
+    console.error("Postline queue unavailable. Retrying in 30 seconds.");
+    delay = 30000;
+  } finally {
+    running = false;
+    if (again) {
+      again = false;
+      wake();
+    } else if (delay !== undefined) timer = setTimeout(run, delay).unref();
+  }
+}
+export async function recover() {
+  // After a crash the provider might already have accepted the request.
+  const [pending] = await db
+    .select({ id: posts.id })
+    .from(posts)
+    .where(eq(posts.status, "sending"))
+    .limit(1);
+  if (pending) {
+    await db
+      .update(posts)
+      .set({
+        status: "failed",
+        error: "Delivery interrupted. Check the platform before reposting.",
+      })
+      .where(and(eq(posts.status, "sending"), lt(posts.updatedAt, new Date(Date.now() - 900000))));
+    setTimeout(() => recover().catch(wake), 900001).unref();
+  }
+  wake();
+}

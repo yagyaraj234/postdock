@@ -9,8 +9,6 @@ import {
   ChevronRight,
   Plus,
   ArrowRight,
-  Copy,
-  Check,
   Send,
   Clock3,
   Image as ImageIcon,
@@ -59,6 +57,7 @@ import {
 } from "@/components/ui/select";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AgentSetup } from "./agent-setup";
 import { Artwork, Icon } from "./art";
 import { Navigation, pageFromUrl, pageUrl, type Page } from "./navigation";
 import {
@@ -253,7 +252,6 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
   const [mode, setMode] = useState("schedule");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState("");
   const [requestId, setRequestId] = useState("");
   useEffect(() => {
@@ -454,7 +452,6 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
     editing?.scheduledAt ??
     (selected && selected > new Date() ? selected : new Date(Date.now() + 3600000));
   const max = channel === "telegram" && kind !== "text" ? 1024 : limits[channel];
-  const url = base + "/mcp";
   const preferredAccount = editing?.accountId ?? filter;
   const showWeek = tab === "Upcoming" && calendar;
   const confirmLabel =
@@ -787,46 +784,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
           {page === "Automations" && (
             <Automations accounts={accounts} rules={rules} edit={automate} remove={setRemoval} />
           )}
-          {page === "MCP server" && (
-            <section className="mcp">
-              <article>
-                <div>
-                  <h2>Streamable HTTP</h2>
-                  <code>{url}</code>
-                </div>
-                <Button
-                  variant="outline"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(url);
-                      setCopied(true);
-                    } catch {
-                      setError("Select and copy the URL manually.");
-                    }
-                  }}
-                >
-                  {copied ? <Check /> : <Copy />}
-                  {copied ? "Copied" : "Copy URL"}
-                </Button>
-              </article>
-              <h2>Authentication</h2>
-              <p>
-                Use MCP_TOKEN from your server environment as the bearer token. Anyone with this key
-                can publish to every connected account and disconnect profiles.
-              </p>
-              <pre>{"Authorization: Bearer <MCP_TOKEN>"}</pre>
-              <h2>Try a draft</h2>
-              <p>
-                “List my Instagram accounts and save a draft for the first one. Leave it
-                unpublished.”
-              </p>
-              <h2>Codex configuration</h2>
-              <p>Supply the same secret as POSTDOCK_MCP_TOKEN in the client environment.</p>
-              <pre>{`[mcp_servers.postdock]
-url = ${JSON.stringify(url)}
-bearer_token_env_var = "POSTDOCK_MCP_TOKEN"`}</pre>
-            </section>
-          )}
+          {page === "MCP server" && <AgentSetup base={base} />}
         </main>
       </Navigation>
 

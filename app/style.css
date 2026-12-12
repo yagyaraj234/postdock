@@ -81,7 +81,7 @@
   @apply text-base font-medium;
 }
 .mcp > h2 {
-  @apply mt-4;
+  @apply text-xl;
 }
 .mcp p {
   @apply leading-relaxed text-muted-foreground;

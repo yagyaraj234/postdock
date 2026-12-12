@@ -235,7 +235,7 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
   await page.keyboard.press("Escape");
   await login(page);
   await click(page, "MCP server");
-  await page.getByText(/mcp_servers.postdock/).waitFor();
+  await page.locator("pre").filter({ hasText: "mcp_servers.postdock" }).waitFor();
   await click(page, "Copy URL");
   await button(page, "Copied").waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + "/mcp");
@@ -249,6 +249,57 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
     (await page.request.get(base + "/api/connect/instagram", { maxRedirects: 0 })).status(),
     401,
   );
+});
+
+test("agent setup copies client settings without secrets and offers a manual fallback", async (t) => {
+  const page = await open(t);
+  const skill = "/skills/postdock/SKILL.md";
+  const response = await page.request.get(base + skill);
+  assert.equal(response.status(), 200);
+  assert.equal(await response.text(), readFileSync("public" + skill, "utf8"));
+
+  await login(page);
+  await click(page, "MCP server");
+  await page.reload();
+  const download = page.getByRole("link", { name: "Download SKILL.md" });
+  assert.equal(await download.getAttribute("href"), skill);
+  assert.ok(await download.evaluate((a) => a.hasAttribute("download")));
+  await page.setViewportSize({ width: 360, height: 780 });
+  for (const [name, folder, reference] of [
+    ["Codex", ".agents", 'bearer_token_env_var = "POSTDOCK_MCP_TOKEN"'],
+    ["Claude Code", ".claude", "Bearer ${POSTDOCK_MCP_TOKEN}"],
+    ["Cursor", ".cursor", "Bearer ${env:POSTDOCK_MCP_TOKEN}"],
+  ]) {
+    await page.getByRole("tab", { name, exact: true }).click();
+    await click(page, "Copy setup prompt");
+    await button(page, "Prompt copied").waitFor();
+    const prompt = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(!prompt.includes(environment.MCP_TOKEN));
+    assert.ok(prompt.includes(base + "/mcp") && prompt.includes(reference));
+    assert.ok(
+      prompt.includes(base + skill) && prompt.includes(`~/${folder}/skills/postdock/SKILL.md`),
+    );
+    assert.ok(prompt.includes("list_accounts"));
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+    );
+  }
+  await page.getByRole("tab", { name: "Cursor" }).press("ArrowRight");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  await click(page, "Copy setup prompt");
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /Clipboard access blocked/ })
+    .waitFor();
+  const preview = page.getByRole("textbox", { name: "Setup prompt" });
+  assert.ok((await preview.inputValue()).includes("mcp_servers.postdock"));
+  assert.ok(
+    await preview.evaluate((el) => el.selectionEnd - el.selectionStart === el.value.length),
+  );
+  assert.deepEqual(await call("list_accounts"), []);
+  assert.deepEqual(await call("list_posts"), []);
+  assert.deepEqual(await call("list_rules"), []);
 });
 
 test("existing sessions and appearance survive the rename until logout", async (t) => {

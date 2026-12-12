@@ -145,49 +145,73 @@ async function saveReceipt(id: string, claim: SQL, remoteId: string) {
       );
 }
 
-// Wake on changes and at the next deadline so an idle Neon compute can suspend.
-let timer: NodeJS.Timeout | undefined;
-let running = false,
-  again = false;
+// Next.js can load instrumentation and request handlers from separate bundles.
+type Queue = {
+  timer?: NodeJS.Timeout;
+  running: boolean;
+  again: boolean;
+  active: Set<Promise<void>>;
+};
+const runtime = globalThis as typeof globalThis & { postdockQueue?: Queue };
+const queue: Queue = (runtime.postdockQueue ??= {
+  running: false,
+  again: false,
+  active: new Set(),
+});
+
+// Wake on changes and deadlines so an idle Neon compute can suspend.
 export function wake() {
-  if (running) {
-    again = true;
+  if (queue.running) {
+    queue.again = true;
     return;
   }
-  clearTimeout(timer);
-  timer = setTimeout(run, 25).unref();
+  clearTimeout(queue.timer);
+  queue.timer = setTimeout(run, 25).unref();
 }
+
+function unavailable() {
+  console.error("Postdock queue unavailable. Retrying in 30 seconds.");
+  return 30_000;
+}
+
 async function run() {
-  running = true;
+  queue.running = true;
   let delay: number | undefined;
   try {
     delay = await recoveryDelay();
+    const free = 4 - queue.active.size;
+    if (!free) return;
     const batch = await db
       .select({ id: posts.id, time: due })
       .from(posts)
       .where(scheduled)
       .orderBy(asc(due))
-      .limit(4);
-    const next = batch[0];
-    if (next?.time) {
-      const untilDue = next.time.getTime() - Date.now();
-      delay = Math.min(untilDue, delay ?? 2_000_000_000);
-      if (untilDue <= 0) {
-        await Promise.all(
-          batch.filter((p) => p.time && +p.time <= Date.now()).map((p) => deliver(p.id)),
-        );
-        delay = 0;
+      .limit(free);
+    for (const { id, time } of batch) {
+      if (!time) break;
+      const untilDue = +time - Date.now();
+      if (untilDue > 0) {
+        delay = Math.min(untilDue, delay ?? 2_000_000_000);
+        break;
       }
+      const task = deliver(id)
+        .catch(async () => {
+          await wait(unavailable());
+        })
+        .finally(() => {
+          queue.active.delete(task);
+          wake();
+        });
+      queue.active.add(task);
     }
   } catch {
-    console.error("Postdock queue unavailable. Retrying in 30 seconds.");
-    delay = 30000;
+    delay = unavailable();
   } finally {
-    running = false;
-    if (again) {
-      again = false;
+    queue.running = false;
+    if (queue.again) {
+      queue.again = false;
       wake();
-    } else if (delay !== undefined) timer = setTimeout(run, delay).unref();
+    } else if (delay !== undefined) queue.timer = setTimeout(run, delay).unref();
   }
 }
 export async function recover() {

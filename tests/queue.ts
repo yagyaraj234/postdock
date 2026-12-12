@@ -1,12 +1,12 @@
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "../lib/db";
 import { posts } from "../lib/schema";
-import { deliver, recover } from "../lib/queue";
+import { deliver, recover, wake } from "../lib/queue";
 
-export async function checkQueue(t: TestContext, accountId: string) {
+export async function checkQueue(t: TestContext, accountId: string, instagram: string) {
   process.env.TELEGRAM_ALERT_BOT_TOKEN = "91001:test";
   process.env.TELEGRAM_ALERT_CHAT_ID = "91001";
   const alerts: string[] = [];
@@ -121,4 +121,73 @@ export async function checkQueue(t: TestContext, accountId: string) {
   await deliver(ambiguous);
   assert.equal(sends, 4);
   assert.match((await read(ambiguous)).error!, /Delivery uncertain/);
+
+  let polling = false;
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/media")) return Response.json({ id: "10" });
+    if (url.includes("fields=status_code")) {
+      polling = true;
+      await hold;
+      return Response.json({ status_code: "FINISHED" });
+    }
+    if (url.endsWith("/media_publish")) {
+      sent.push("image");
+      return Response.json({ id: "11" });
+    }
+    sent.push(JSON.parse(String(options.body)).text);
+    await hold;
+    return Response.json({ result: { message_id: 77 } });
+  });
+  const batch = await db
+    .insert(posts)
+    .values([
+      {
+        accountId: instagram,
+        channel: "instagram",
+        kind: "image",
+        body: "image",
+        mediaUrl: "https://example.org/photo.jpg",
+        status: "scheduled",
+        scheduledAt: new Date(),
+      },
+      ...Array.from(
+        { length: 6 },
+        (_, index) =>
+          ({
+            accountId,
+            channel: "telegram",
+            kind: "text",
+            body: String(index),
+            status: "scheduled",
+            scheduledAt: new Date(Date.now() + 2200),
+          }) as const,
+      ),
+    ])
+    .returning({ id: posts.id });
+  wake();
+  try {
+    for (let i = 0; i < 120 && sent.length < 3; i++) await wait(50);
+    assert.ok(polling);
+    assert.equal(sent.length, 3);
+    wake();
+    await wait(100);
+    assert.equal(sent.length, 3);
+  } finally {
+    release();
+  }
+  const ids = batch.map((p) => p.id);
+  let published = 0;
+  for (let i = 0; i < 100 && published < ids.length; i++) {
+    await wait(50);
+    const rows = await db.select().from(posts).where(inArray(posts.id, ids));
+    published = rows.filter((row) => row.status === "published").length;
+  }
+  assert.equal(published, 7);
+  assert.deepEqual(sent.sort(), ["0", "1", "2", "3", "4", "5", "image"]);
+  await wait(100);
 }

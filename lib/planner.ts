@@ -8,6 +8,7 @@ const input = z.object({
   tab: z.enum(plannerTabs),
   filter: z.union([z.literal(""), z.uuid(), z.enum(channels)]),
   query: z.string().trim().max(8192),
+  accountsAvailable: z.boolean(),
   newest: z.boolean(),
   boundaries: z.array(z.date()).length(8),
   day: z.int().min(0).max(6).optional(),
@@ -37,14 +38,16 @@ export function postPage(
 }
 
 export async function readPlanner(value: z.input<typeof input>) {
-  const { tab, filter, query, newest, boundaries, day, offset } = input.parse(value);
+  const { tab, filter, query, newest, boundaries, day, offset, accountsAvailable } = input.parse(value);
   const channel = channels.find((c) => c === filter);
+  const accountName = accountsAvailable
+    ? sql`(select ${accounts.name} from ${accounts} where ${accounts.id} = ${posts.accountId})`
+    : sql`null`;
   const matches = and(
     channel ? eq(posts.channel, channel) : filter ? eq(posts.accountId, filter) : undefined,
     query
       ? sql`strpos(lower(concat_ws(' ', ${posts.body}, ${posts.channel},
-      (select ${accounts.name} from ${accounts} where ${accounts.id} = ${posts.accountId}),
-      ${posts.remoteId})), lower(${query})) > 0`
+      ${accountName}, ${posts.remoteId})), lower(${query})) > 0`
       : undefined,
   );
   // Use browser midnights so a local day can last 23 or 25 hours.

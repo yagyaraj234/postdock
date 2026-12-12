@@ -408,6 +408,8 @@ test("dashboard keeps independent reads and recovers each failed query", async (
   await login(page);
   const sql = postgres(target.href);
   try {
+    await sql`insert into posts(channel, kind, body, status)
+      values ('linkedin', 'text', 'Outage draft', 'draft'), ('linkedin', 'text', 'Other draft', 'draft')`;
     for (const [table, column, section, action] of [
       ["accounts", "name", "Accounts", "Add account"],
       ["rules", "keyword", "Automations", "New rule"],
@@ -424,6 +426,12 @@ test("dashboard keeps independent reads and recovers each failed query", async (
         await page.getByRole("link", { name: "Download SKILL.md" }).waitFor();
         await click(page, table === "accounts" ? "Planner" : "Accounts");
         await page.getByLabel(table === "accounts" ? "Search posts" : "Search accounts").waitFor();
+        if (table === "accounts") {
+          await tab(page, "Drafts");
+          await page.getByLabel("Search posts").fill("outage");
+          await row(page, "Outage draft").waitFor();
+          assert.equal(await row(page, "Other draft").count(), 0);
+        }
         await click(page, section);
         await button(page, "Retry").waitFor();
       } finally {

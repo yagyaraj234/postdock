@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNull, lt, lte, asc, sql, type SQL } from "drizzle-orm";
+import { setTimeout as wait } from "node:timers/promises";
+import { and, eq, inArray, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
 import { activeAccount } from "./accounts";
@@ -7,6 +8,7 @@ import { InputError } from "./security";
 
 const scheduled = eq(posts.status, "scheduled");
 const due = sql`coalesce(${posts.retryAt}, ${posts.scheduledAt})`.mapWith(posts.scheduledAt);
+const recoveryWindow = 15 * 60_000;
 const backoff = [30_000, 120_000, 600_000];
 
 async function failDelivery(condition: SQL, error: string) {
@@ -98,6 +100,21 @@ export async function deliver(id: string) {
     await failDelivery(claim, detail);
     return;
   }
+  // Only repeat the database write. Publishing again could duplicate a successful send.
+  let delay = 1000;
+  for (;;) {
+    try {
+      await saveReceipt(id, claim, remoteId);
+      return;
+    } catch (error) {
+      if (Date.now() - +post.updatedAt >= recoveryWindow) throw error;
+      await wait(delay);
+      delay = 30_000;
+    }
+  }
+}
+
+async function saveReceipt(id: string, claim: SQL, remoteId: string) {
   const [published] = await db
     .update(posts)
     .set({ status: "published", remoteId, updatedAt: new Date() })
@@ -133,6 +150,7 @@ async function run() {
   running = true;
   let delay: number | undefined;
   try {
+    delay = await recoveryDelay();
     const batch = await db
       .select({ id: posts.id, time: due })
       .from(posts)
@@ -141,8 +159,9 @@ async function run() {
       .limit(4);
     const next = batch[0];
     if (next?.time) {
-      delay = Math.min(next.time.getTime() - Date.now(), 2_000_000_000);
-      if (delay <= 0) {
+      const untilDue = next.time.getTime() - Date.now();
+      delay = Math.min(untilDue, delay ?? 2_000_000_000);
+      if (untilDue <= 0) {
         await Promise.all(
           batch.filter((p) => p.time && +p.time <= Date.now()).map((p) => deliver(p.id)),
         );
@@ -161,18 +180,27 @@ async function run() {
   }
 }
 export async function recover() {
+  try {
+    await recoveryDelay();
+  } finally {
+    wake();
+  }
+}
+
+async function recoveryDelay() {
   // After a crash the provider might already have accepted the request.
-  const [pending] = await db
-    .select({ id: posts.id })
+  const [oldest] = await db
+    .select({ updatedAt: posts.updatedAt })
     .from(posts)
     .where(eq(posts.status, "sending"))
+    .orderBy(asc(posts.updatedAt))
     .limit(1);
-  if (pending) {
-    await failDelivery(
-      lt(posts.updatedAt, new Date(Date.now() - 900000)),
-      "Delivery interrupted. Check the platform before reposting.",
-    );
-    setTimeout(() => recover().catch(wake), 900001).unref();
-  }
-  wake();
+  if (!oldest) return;
+  const cutoff = new Date(Date.now() - recoveryWindow);
+  if (oldest.updatedAt > cutoff) return +oldest.updatedAt - +cutoff;
+  await failDelivery(
+    lte(posts.updatedAt, cutoff),
+    "Delivery interrupted. Check the platform before reposting.",
+  );
+  return 0;
 }

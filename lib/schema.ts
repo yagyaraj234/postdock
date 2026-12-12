@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import {
   pgTable,
+  primaryKey,
   text,
   uuid,
   boolean,
@@ -55,6 +56,14 @@ export const posts = pgTable(
     error: text(),
   },
   (t) => [index("due_posts").on(t.status, t.scheduledAt)],
+);
+export const instagramComments = pgTable(
+  "instagram_comments",
+  {
+    profileId: text("profile_id").notNull(),
+    commentId: text("comment_id").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.profileId, t.commentId] })],
 );
 export const rules = pgTable("rules", {
   id: uuid().defaultRandom().primaryKey(),

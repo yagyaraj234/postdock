@@ -51,7 +51,7 @@ Configure the Instagram app's comments webhook at `{APP_URL}/api/instagram` with
 
 Under **Automations → New rule**, choose a profile. Select a recent post or Reel or enter its numeric media ID. Leave that field empty for all media. Enter a case-insensitive substring or `*` for all comments. Supply a public reply, a private message or both. Changing the profile or media in the editor unchecks **Enable for new comments**. Review the new target before enabling.
 
-Only incoming top-level comment events trigger replies. Existing comments are not fetched. A matching media-specific rule takes priority, then the newest matching rule in that scope. Own comments and nested replies are ignored. Public and private deliveries have separate receipts. Pausing a rule affects future events.
+Only incoming top-level comment events trigger replies. Existing comments are not fetched. A matching media-specific rule takes priority, then the newest matching rule in that scope. Own comments and nested replies are ignored. Public and private deliveries have separate receipts. Pausing a rule affects future events. Postdock retains the profile and comment IDs even for unmatched events so replaying an event never applies newer rules.
 
 ## Scheduling and hosting
 
@@ -105,11 +105,11 @@ For scheduling, use a connected `accountId`, `action: "schedule"`, a future `sch
 
 Run `npm run typecheck`, `npm test` and `npm run build`. After schema edits run `npm run db:generate` and review the SQL before migrating.
 
-The delivery test uses fake provider responses and **clears the posts, rules and accounts tables in its test database**. Use a disposable local database named `postdock_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
+The delivery test uses fake provider responses and **clears the instagram_comments, posts, rules and accounts tables in its test database**. Use a disposable local database named `postdock_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
 
 ### End-to-end tests
 
-Both database suites clear all accounts, posts and rules in the disposable local `postdock_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
+Both database suites clear all comment IDs, accounts, posts and rules in the disposable local `postdock_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
 
 With Chrome installed and port 3487 free, run the following from the project root. Set `TEST_DATABASE_URL` to a local Postgres URL for `postdock_test` without query parameters before running these commands.
 

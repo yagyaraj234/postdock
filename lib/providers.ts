@@ -5,6 +5,7 @@ import type { Post } from "./schema";
 export const instagram =
   "https://graph.instagram.com/" + (process.env.INSTAGRAM_API_VERSION || "v25.0");
 export const threads = "https://graph.threads.net/v1.0";
+export const linkedinTokenUrl = "https://www.linkedin.com/oauth/v2/accessToken";
 export const telegram = (token: string) => "https://api.telegram.org/bot" + token;
 export const json = (body: unknown) => ({
   method: "POST",

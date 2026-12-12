@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Check, Copy, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { appOrigin } from "@/lib/origin";
 import { Textarea } from "@/components/ui/textarea";
 
 const skillPath = "/skills/postdock/SKILL.md";
@@ -147,16 +148,8 @@ Verify only by calling postdock's list_accounts. Report success only after a suc
 }
 
 export function AgentSetup({ base }: { base: string }) {
-  const origin = URL.parse(base);
-  if (
-    !origin ||
-    !/^[a-z0-9.-]+$|^\[[a-f0-9:]+\]$/i.test(origin.hostname) ||
-    origin.origin !== base.replace(/\/$/, "") ||
-    !(
-      origin.protocol === "https:" ||
-      (origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))
-    )
-  ) {
+  const origin = appOrigin(base);
+  if (!origin) {
     return (
       <div className="mcp" role="alert">
         Set APP_URL to the public HTTPS origin or a local development origin, then restart Postdock.

@@ -254,7 +254,11 @@ test("agent setup copies client settings without secrets and offers a manual fal
 
   await login(page);
   await click(page, "MCP server");
+  await page.addInitScript(() => {
+    delete URL.parse;
+  });
   await page.reload();
+  assert.equal(await page.evaluate(() => typeof URL.parse), "undefined");
   const download = page.getByRole("link", { name: "Download SKILL.md" });
   assert.equal(await download.getAttribute("href"), skill);
   assert.ok(await download.evaluate((a) => a.hasAttribute("download")));

@@ -1,4 +1,4 @@
-import { and, eq, lt, lte, asc, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, lte, asc, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
 import { activeAccount } from "./accounts";
@@ -62,6 +62,11 @@ export async function deliver(id: string) {
     .where(and(eq(posts.id, id), scheduled, lte(due, new Date().toISOString())))
     .returning();
   if (!post) return;
+  const claim = and(
+    eq(posts.id, id),
+    eq(posts.status, "sending"),
+    eq(posts.updatedAt, post.updatedAt),
+  )!;
   let remoteId: string;
   try {
     const account = await activeAccount(post.accountId!, post.channel);
@@ -71,7 +76,7 @@ export async function deliver(id: string) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
       const retryAt = new Date(Date.now() + delay);
       if (Number.isFinite(+retryAt)) {
-        await db
+        const [retry] = await db
           .update(posts)
           .set({
             status: "scheduled",
@@ -80,8 +85,9 @@ export async function deliver(id: string) {
             updatedAt: new Date(),
             error: error.message,
           })
-          .where(eq(posts.id, id));
-        wake();
+          .where(claim)
+          .returning({ id: posts.id });
+        if (retry) wake();
         return;
       }
     }
@@ -89,13 +95,26 @@ export async function deliver(id: string) {
       error instanceof InputError
         ? error.message
         : "Delivery uncertain. Check the platform before reposting.";
-    await failDelivery(eq(posts.id, id), detail);
+    await failDelivery(claim, detail);
     return;
   }
-  await db
+  const [published] = await db
     .update(posts)
     .set({ status: "published", remoteId, updatedAt: new Date() })
-    .where(eq(posts.id, id));
+    .where(claim)
+    .returning({ id: posts.id });
+  // A late receipt helps reconciliation, but cannot reverse recovery or cancellation.
+  if (!published)
+    await db
+      .update(posts)
+      .set({ remoteId })
+      .where(
+        and(
+          eq(posts.id, id),
+          inArray(posts.status, ["failed", "cancelled"]),
+          isNull(posts.remoteId),
+        ),
+      );
 }
 
 // Wake on changes and at the next deadline so an idle Neon compute can suspend.

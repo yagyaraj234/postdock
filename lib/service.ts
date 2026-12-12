@@ -150,7 +150,7 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
   if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
   if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
     throw new InputError("Set up Instagram webhooks before enabling this rule.");
-  await requireAccount(accountId, "instagram");
+  await requireAccount(accountId, "instagram", db, Boolean(id && !enabled));
   const data = {
     accountId,
     keyword,

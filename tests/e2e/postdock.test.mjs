@@ -1182,6 +1182,42 @@ test("Instagram never applies a changed rule to a replayed comment", async () =>
   assert.equal(deliveries().filter((d) => d.account).length, 2);
 });
 
+test("expired Instagram profiles cannot queue jobs but allow dashboard and MCP pauses", async (t) => {
+  const [a, b] = await instagramPair();
+  const rule = { keyword: "link", reply: "Sent", enabled: true };
+  const first = await call("save_rule", { ...rule, accountId: a.id });
+  await call("save_rule", { ...rule, accountId: b.id });
+  const sql = postgres(target.href);
+  try {
+    await sql`update accounts set expires_at = now() - interval '1 minute' where id in (${a.id}, ${b.id})`;
+  } finally {
+    await sql.end();
+  }
+  const body = event(a, { id: "5252" });
+  assert.equal((await webhook(body)).status, 200);
+  assert.deepEqual(await call("list_posts"), []);
+
+  const input = { ...rule, id: first.id, accountId: a.id, revision: first.revision };
+  const paused = await call("save_rule", { ...input, enabled: false });
+  assert.equal(paused.enabled, false);
+  await assert.rejects(call("save_rule", { ...input, revision: paused.revision }), /active account/);
+
+  const page = await open(t);
+  await login(page);
+  await click(page, "Automations");
+  await click(row(page, b.name), "Rule actions");
+  await page.getByRole("menuitem", { name: "Edit rule" }).click();
+  assert.equal(await field(page, "accountId").inputValue(), b.id);
+  await field(page, "enabled").click();
+  await click(page, "Save rule");
+  await row(page, b.name).getByText("Paused", { exact: true }).waitFor();
+  await instagramPair();
+  assert.ok((await call("list_rules")).every((r) => !r.enabled));
+  await webhook(body);
+  await webhook(event(b, { id: "5253" }));
+  assert.deepEqual(await call("list_posts"), []);
+});
+
 test("moving an enabled Reel rule to another profile cannot silently enable it on every post", async (t) => {
   const [a, b] = await instagramPair();
   const saved = await call("save_rule", {

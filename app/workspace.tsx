@@ -167,6 +167,8 @@ function RuleTarget({
   const [result, setResult] = useState<Awaited<ReturnType<typeof media>>>();
   const [loading, setLoading] = useState(false);
   const chosen = useRef(id);
+  const profile = profiles.find((a) => a.id === id);
+  const inactive = profile && accountStatus(profile) !== "Connected";
   function selectMedia(value: string) {
     setMediaId(value);
     onTargetChange();
@@ -214,7 +216,8 @@ function RuleTarget({
           {mediaId ? "Only media " + mediaId : "Applies to all posts and Reels on this account."}
         </small>
       )}
-      {id && !result?.items && (
+      {inactive && <small>You can pause this rule. Reconnect the account to enable it.</small>}
+      {id && !inactive && !result?.items && (
         <Button type="button" variant="link" disabled={loading} onClick={load}>
           {loading ? "Loading…" : "Browse recent posts and Reels"}
         </Button>
@@ -950,7 +953,11 @@ export function Dashboard(props: Props) {
                 {modal === "rule" && (
                   <>
                     <RuleTarget
-                      profiles={active.filter((a) => a.channel === "instagram")}
+                      profiles={accounts.filter(
+                        (a) =>
+                          a.channel === "instagram" &&
+                          (a.id === rule?.accountId || accountStatus(a) === "Connected"),
+                      )}
                       rule={rule}
                       onTargetChange={() => setEnabled(false)}
                     />

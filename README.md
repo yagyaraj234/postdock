@@ -51,6 +51,8 @@ Provider app roles and approvals can limit which profiles authorize. The app has
 
 Configure the Instagram app's comments webhook at `{APP_URL}/api/instagram` with the value of `INSTAGRAM_VERIFY_TOKEN`. Set `INSTAGRAM_APP_SECRET` before connecting profiles so the app subscribes each one to comments. Reconnect profiles added before webhook setup.
 
+Enabling a rule requires both `INSTAGRAM_APP_SECRET` and `INSTAGRAM_VERIFY_TOKEN` and a connected, unexpired account. Expired accounts queue no new replies. You can still pause their rules in the dashboard or via MCP. Reconnecting leaves paused rules off.
+
 Under **Automations → New rule**, choose a profile. Select a recent post or Reel or enter its numeric media ID. Leave that field empty for all media. Enter a case-insensitive substring or `*` for all comments. Supply a public reply, a private message or both. Changing the profile or media in the editor unchecks **Enable for new comments**. Review the new target before enabling.
 
 Only incoming top-level comment events trigger replies. Existing comments are not fetched. A matching media-specific rule takes priority, then the newest matching rule in that scope. Own comments and nested replies are ignored. Public and private deliveries have separate receipts. Pausing a rule affects future events. Postdock retains the profile and comment IDs even for unmatched events so replaying an event never applies newer rules.

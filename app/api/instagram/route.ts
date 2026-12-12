@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
-import { and, eq, isNotNull, desc } from "drizzle-orm";
+import { and, eq, desc } from "drizzle-orm";
+import { activeCredential } from "../../../lib/accounts";
 import { equal } from "../../../lib/security";
 import { accounts, instagramComments, posts, rules } from "../../../lib/schema";
 import { db } from "../../../lib/db";
@@ -82,7 +83,7 @@ export async function POST(req: Request) {
           and(
             eq(accounts.channel, "instagram"),
             eq(accounts.externalId, entry.id),
-            isNotNull(accounts.token),
+            activeCredential(),
           ),
         )
         .for("share");

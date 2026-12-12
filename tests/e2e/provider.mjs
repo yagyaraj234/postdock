@@ -1,0 +1,92 @@
+// Loaded only by the isolated Next process. Never forward provider requests.
+import { appendFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+const local = globalThis.fetch;
+function record(event) {
+  appendFileSync(process.env.RECEIPTS, JSON.stringify(event) + "\n");
+}
+const json = (data) => Response.json(data);
+const deny = () => new Response(null, { status: 403 });
+globalThis.fetch = async (input, options = {}) => {
+  const url = new URL(input.url ?? input);
+  if (url.origin === process.env.APP_URL) return local(input, options);
+  const { hostname: host, pathname: path } = url;
+  const auth = new Headers(options.headers).get("authorization");
+  const body = options.body;
+  if (["/oauth/access_token", "/oauth/v2/accessToken"].includes(path)) {
+    const id = body.get("client_id");
+    if (
+      body.get("code") !== "approved" ||
+      body.get("client_secret") !== process.env[id.toUpperCase() + "_APP_SECRET"] ||
+      body.get("redirect_uri") !== process.env.APP_URL + "/api/connect/" + id
+    )
+      return deny();
+    return json({ access_token: randomUUID(), expires_in: 3600 });
+  }
+  if (path === "/access_token" && url.searchParams.has("access_token")) {
+    return json({ access_token: randomUUID(), expires_in: 86400 });
+  }
+  if (host === "api.telegram.org") {
+    const { chat_id, text, photo, video, caption } = JSON.parse(body);
+    const method = path.split("/").pop();
+    if (["sendMessage", "sendPhoto", "sendVideo"].includes(method)) {
+      record({ method, chat_id, text, photo, video, caption });
+      if (text === "Provider failure") return deny();
+      if (text === "No receipt") return json({ result: {} });
+      return json({ result: { message_id: 55 } });
+    }
+    if (path.endsWith("/getChat") && /^-\d+$/.test(chat_id))
+      return json({ result: { id: Number(chat_id), title: "Chat " + chat_id } });
+    return deny();
+  }
+  if (!auth) return deny();
+  if (host === "api.linkedin.com" && path === "/v2/userinfo")
+    return json({ sub: "member", name: "Taylor" });
+  if (host === "graph.threads.net" && path === "/v1.0/me")
+    return json({ id: "91", username: "threadstudio" });
+  if (host === "api.linkedin.com" && path === "/v2/ugcPosts") {
+    const payload = JSON.parse(body);
+    record({
+      author: payload.author,
+      text: payload.specificContent["com.linkedin.ugc.ShareContent"].shareCommentary.text,
+    });
+    return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:123" } });
+  }
+  if (["graph.threads.net", "graph.instagram.com"].includes(host)) {
+    if ((path.endsWith("/media") && options.method === "POST") || path.endsWith("/threads")) {
+      const { caption, text, image_url, video_url, media_type } = Object.fromEntries(body);
+      record({ path, caption, text, image_url, video_url, media_type });
+      return json({ id: "700" });
+    }
+    if (path.endsWith("/700")) return json({ [url.searchParams.get("fields")]: "FINISHED" });
+    if (path.endsWith("_publish") && body.get("creation_id") === "700") return json({ id: "701" });
+  }
+  if (host === "graph.instagram.com") {
+    if (path.endsWith("/media")) {
+      const user = path.split("/").at(-2);
+      return json({
+        data: [
+          {
+            id: user + "77",
+            caption: "New Reel",
+            permalink: "https://www.instagram.com/reel/example" + user + "/",
+            timestamp: "2026-11-30T12:00:00Z",
+          },
+        ],
+      });
+    }
+    if (path.endsWith("/replies") || path.endsWith("/messages")) {
+      const account = auth.endsWith("-202") ? "202" : "101";
+      const { message, recipient } = JSON.parse(body);
+      record({ path, account, message, recipient });
+      return json({ id: "301", message_id: "302" });
+    }
+    if (path.endsWith("/me")) {
+      const user_id = auth.endsWith("-202") ? "202" : "101";
+      return json({ user_id, username: "studio" + user_id });
+    }
+    if (path.endsWith("/subscribed_apps") && body.get("subscribed_fields") === "comments")
+      return json({ success: true });
+  }
+  return deny();
+};

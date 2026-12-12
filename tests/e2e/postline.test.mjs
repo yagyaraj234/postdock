@@ -1,0 +1,866 @@
+import assert from "node:assert/strict";
+import { after, afterEach, before, test } from "node:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { randomBytes, randomUUID, createHmac } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import postgres from "postgres";
+import { chromium } from "playwright-core";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+const target = new URL(process.env.TEST_DATABASE_URL || "about:blank");
+assert.ok(
+  ["postgres:", "postgresql:"].includes(target.protocol) &&
+    ["127.0.0.1", "localhost"].includes(target.hostname) &&
+    target.pathname === "/postline_test" &&
+    !target.search &&
+    !target.hash,
+  "Use a disposable local postline_test database without URL parameters",
+);
+
+const dir = mkdtempSync(join(tmpdir(), "postline-"));
+const secret = () => randomBytes(32).toString("hex");
+const base = "http://127.0.0.1:3487";
+const environment = {
+  PATH: process.env.PATH,
+  NODE_ENV: "production",
+  NEXT_TELEMETRY_DISABLED: "1",
+  DATABASE_URL: target.href,
+  DIRECT_URL: target.href,
+  APP_URL: base,
+  OWNER_EMAIL: "owner@example.test",
+  OWNER_PASSWORD: secret(),
+  SESSION_SECRET: secret(),
+  ACCOUNT_KEY: secret(),
+  MCP_TOKEN: secret(),
+  INSTAGRAM_VERIFY_TOKEN: secret(),
+  INSTAGRAM_APP_ID: "instagram",
+  INSTAGRAM_APP_SECRET: secret(),
+  INSTAGRAM_API_VERSION: "v25.0",
+  LINKEDIN_APP_ID: "linkedin",
+  LINKEDIN_APP_SECRET: secret(),
+  THREADS_APP_ID: "threads",
+  THREADS_APP_SECRET: secret(),
+  RECEIPTS: join(dir, "receipts"),
+};
+let server, client;
+async function eventually(check, timeout = 10000) {
+  const end = Date.now() + timeout;
+  do {
+    const value = await check();
+    if (value) return value;
+    await wait(100);
+  } while (Date.now() < end);
+  assert.fail("Timed out waiting for expected result");
+}
+async function start(overrides = {}) {
+  server = spawn(
+    process.execPath,
+    [
+      "--import",
+      "./tests/e2e/provider.mjs",
+      "node_modules/next/dist/bin/next",
+      "start",
+      "-H",
+      "127.0.0.1",
+      "-p",
+      new URL(base).port,
+    ],
+    { env: { ...environment, ...overrides }, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  let ready = false;
+  server.stdout.on("data", (chunk) => {
+    if (chunk.toString().includes("Ready")) ready = true;
+  });
+  await eventually(async () => {
+    assert.equal(
+      server.exitCode,
+      null,
+      "Test server exited. Check the production build and port 3487.",
+    );
+    return (
+      ready &&
+      fetch(base).then(
+        (r) => r.ok,
+        () => false,
+      )
+    );
+  });
+  client = new Client({ name: "e2e", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", base), {
+      requestInit: { headers: { authorization: "Bearer " + environment.MCP_TOKEN } },
+    }),
+  );
+}
+async function stop() {
+  await client?.close();
+  if (server && server.exitCode === null && !server.signalCode) {
+    const stopped = once(server, "exit");
+    server.kill("SIGKILL");
+    await stopped;
+  }
+}
+async function reset() {
+  writeFileSync(environment.RECEIPTS, "");
+  const sql = postgres(target.href);
+  try {
+    await sql`truncate posts,rules,accounts`;
+  } finally {
+    await sql.end();
+  }
+}
+before(async () => {
+  await reset();
+  await start();
+});
+afterEach(reset);
+after(async () => {
+  await stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function call(name, args = {}) {
+  const result = await client.callTool({ name, arguments: args });
+  if (result.isError) throw new Error(name + ": " + result.content[0].text);
+  return JSON.parse(result.content[0].text);
+}
+
+test("MCP retries return the same private draft even when submitted concurrently", async () => {
+  const input = {
+    requestId: randomUUID(),
+    channel: "linkedin",
+    kind: "text",
+    body: "Concurrent draft",
+    action: "draft",
+  };
+  const saved = await Promise.all(Array.from({ length: 8 }, () => call("save_post", input)));
+  assert.ok(saved.every((p) => p.id === saved[0].id && p.status === "draft"));
+  const list = await call("list_posts", { status: "draft" });
+  assert.equal(list.filter((p) => p.requestId === input.requestId).length, 1);
+  await call("cancel_post", { id: saved[0].id });
+});
+
+test("reusing a request ID for different content cannot report a successful save", async () => {
+  const input = {
+    requestId: randomUUID(),
+    channel: "threads",
+    kind: "text",
+    body: "Original",
+    action: "draft",
+  };
+  const saved = await call("save_post", input);
+  await assert.rejects(call("save_post", { ...input, body: "Replacement" }), /request ID/i);
+  await call("cancel_post", { id: saved.id });
+});
+
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const click = (page, name) => button(page, name).click();
+const field = (page, name) => page.locator(`[name="${name}"]`);
+const tab = (page, name) =>
+  page.getByRole("group", { name: "Post status" }).getByText(name).click();
+const row = (page, text) => page.locator("article").filter({ hasText: text });
+let browser;
+after(async () => browser?.close());
+async function open(t) {
+  browser ??= await chromium.launch({ channel: "chrome" });
+  const page = await browser.newPage({
+    timezoneId: "Asia/Kolkata",
+    reducedMotion: "reduce",
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.name));
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  await page.route("**/*", (route) =>
+    new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
+  );
+  await page.goto(base);
+  return page;
+}
+async function login(page) {
+  await click(page, "Open workspace");
+  await field(page, "email").fill(environment.OWNER_EMAIL);
+  await field(page, "password").fill(environment.OWNER_PASSWORD);
+  await page.locator("dialog .primary").click();
+  await page.getByRole("heading", { name: "Planner" }).waitFor();
+}
+test("landing sections, FAQ, theme, failed and successful login, MCP URL and logout", async (t) => {
+  const page = await open(t);
+  for (const link of await page.locator("nav a").all()) {
+    await link.click();
+    assert.equal(new URL(page.url()).hash, await link.getAttribute("href"));
+  }
+  for (const summary of await page.locator("summary").all()) {
+    await summary.click();
+    assert.equal(await page.locator("details[open]").count(), 1);
+    await summary.click();
+  }
+  await click(page, "Toggle color theme");
+  await page.reload();
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme),
+    "dark",
+  );
+  await page.locator("header").getByText("Sign in").click();
+  await field(page, "email").fill(environment.OWNER_EMAIL);
+  await field(page, "password").fill("incorrect");
+  await page.locator("dialog .primary").click();
+  await page.getByText("Check your email and password.").waitFor();
+  await page.keyboard.press("Escape");
+  await login(page);
+  await click(page, "MCP server");
+  await click(page, "Copy URL");
+  await button(page, "Copied").waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + "/mcp");
+  assert.equal((await page.request.post(base + "/mcp")).status(), 401);
+  await click(page, "Sign out");
+  await button(page, "Open workspace").waitFor();
+  await page.reload();
+  await button(page, "Open workspace").waitFor();
+  assert.equal(
+    (await page.request.get(base + "/api/connect/instagram", { maxRedirects: 0 })).status(),
+    401,
+  );
+});
+
+test("mobile composer saves private drafts, edits, filters and cancels across reloads", async (t) => {
+  const page = await open(t);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await login(page);
+  await click(page, "Next week");
+  await page.locator(".week button").first().click();
+  await click(page, "Show all");
+  await click(page, "Today");
+  await click(page, "New post");
+  assert.ok(await button(page, "Schedule post").isDisabled());
+  await click(page, "Reel");
+  await field(page, "body").fill("First draft");
+  await field(page, "mediaUrl").fill("http://example.test/movie.mp4");
+  await click(page, "Save draft");
+  await page.locator("dialog [role=alert]").waitFor();
+  await field(page, "mediaUrl").fill("https://example.test/movie.mp4");
+  await click(page, "Save draft");
+  await row(page, "First draft").waitFor();
+  await click(page, "Edit post");
+  assert.equal(await field(page, "mediaUrl").inputValue(), "https://example.test/movie.mp4");
+  await field(page, "body").fill("Final draft");
+  await click(page, "Save draft");
+  await row(page, "Final draft").waitFor();
+  await page.reload();
+  await tab(page, "Drafts");
+  const filter = page.getByLabel("Filter by account");
+  await filter.selectOption("linkedin");
+  await page.getByText("No drafts", { exact: true }).waitFor();
+  await filter.selectOption("instagram");
+  await row(page, "Final draft").waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  page.once("dialog", (d) => d.dismiss());
+  await click(page, "Cancel post");
+  page.once("dialog", (d) => d.accept());
+  await click(page, "Cancel post");
+  await page.getByText("No drafts", { exact: true }).waitFor();
+  await tab(page, "Cancelled");
+  await row(page, "Final draft").waitFor();
+  assert.equal(
+    (await call("list_posts", { status: "cancelled" })).find((p) => p.body === "Final draft").kind,
+    "video",
+  );
+  await click(page, "Automations");
+  await click(page, "Create rule");
+  await click(page, "Connect Instagram");
+  await page.getByText("Continue with Instagram").waitFor();
+  await click(page, "Close");
+});
+
+test("OAuth requires a valid state, handles denial and exchanges each supported login exactly once", async (t) => {
+  const page = await open(t);
+  await login(page);
+  assert.equal((await page.request.get(base + "/api/connect/telegram")).status(), 404);
+  await click(page, "Accounts");
+  for (const [channel, host, identity] of [
+    ["Instagram", "www.instagram.com", "@studio101"],
+    ["Threads", "threads.net", "@threadstudio"],
+    ["LinkedIn", "www.linkedin.com", "Taylor"],
+  ]) {
+    await click(page, "Add account");
+    await page.getByRole("dialog").getByText(channel, { exact: true }).click();
+    const path = await page.getByText("Continue with " + channel).getAttribute("href");
+    assert.equal(path, "/api/connect/" + channel.toLowerCase());
+    const url = base + path;
+    const redirect = await page.request.get(url, { maxRedirects: 0 });
+    const destination = new URL(redirect.headers().location);
+    assert.equal(destination.hostname, host);
+    assert.equal(destination.searchParams.get("redirect_uri"), url);
+    const state = destination.searchParams.get("state");
+    assert.ok(state);
+    await page.goto(url + "?code=approved&state=wrong");
+    await page.getByText(/Connection failed/).waitFor();
+    const callback = url + "?code=approved&state=" + state;
+    await page.goto(callback);
+    await page.getByText("Account connected.").waitFor();
+    await row(page, identity).waitFor();
+    await page.goto(callback);
+    await page.getByText(/Connection failed/).waitFor();
+  }
+  await page.goto(base + "/api/connect/instagram?error=access_denied");
+  await page.getByText(/Connection failed/).waitFor();
+  const accounts = await call("list_accounts");
+  assert.equal(accounts.length, 3);
+  assert.ok(
+    accounts.every((a) => a.connected && Date.parse(a.expiresAt) > Date.now() && !("token" in a)),
+  );
+});
+
+const connect = (channel, extra = {}) =>
+  call("connect_account", { channel, token: secret(), ...extra });
+const bot = () => "123:" + secret();
+const telegram = (chatId, token = bot()) => connect("telegram", { chatId, token });
+
+test("two Telegram chats share one bot; schedule in local time, reschedule, disconnect and reconnect", async (t) => {
+  const page = await open(t);
+  const token = bot();
+  const other = await telegram("-100", token);
+  await login(page);
+  await click(page, "Accounts");
+  await click(row(page, "Telegram"), "Connect");
+  await field(page, "token").fill(token);
+  await field(page, "chatId").fill("missing");
+  await click(page.getByRole("dialog"), "Connect");
+  await page.getByText(/Provider returned HTTP 403/).waitFor();
+  await field(page, "chatId").fill("-200");
+  await click(page.getByRole("dialog"), "Connect");
+  await row(page, "Chat -200").waitFor();
+  const accounts = await call("list_accounts");
+  const account = accounts.find((a) => a.externalId === "-200");
+  assert.notEqual(account.id, other.id);
+  assert.equal(accounts.length, 2);
+  await click(page, "Filter by Telegram");
+  await page.getByLabel("Filter by account").selectOption(account.id);
+  await click(page, "New post");
+  assert.equal(await field(page, "accountId").inputValue(), account.id);
+  await field(page, "body").fill("Local schedule");
+  await field(page, "time").fill("2035-10-01T11:00");
+  await click(page, "Publish now");
+  await click(page, "Schedule");
+  assert.equal(await field(page, "time").inputValue(), "2035-10-01T11:00");
+  await click(page, "Schedule post");
+  await row(page, "Local schedule").waitFor();
+  const [post] = await call("list_posts", { accountId: account.id, status: "scheduled" });
+  assert.equal(post.scheduledAt, "2035-10-01T05:30:00.000Z");
+  await click(page, "Edit post");
+  await field(page, "time").fill("2035-10-03T12:00");
+  await field(page, "body").fill("Moved");
+  await click(page, "Schedule post");
+  await row(page, "Moved").waitFor();
+  const [edited] = await call("list_posts", { status: "scheduled" });
+  assert.equal(edited.id, post.id);
+  assert.equal(edited.scheduledAt, "2035-10-03T06:30:00.000Z");
+  await click(page, "Accounts");
+  page.once("dialog", (d) => d.accept());
+  await click(row(page, "Chat -200"), "Disconnect");
+  await page.getByText(/Disconnected/).waitFor();
+  assert.equal((await call("list_posts", { status: "cancelled" }))[0].id, post.id);
+  assert.equal((await telegram("-200", token)).id, account.id);
+  assert.equal((await call("list_accounts")).filter((a) => a.connected).length, 2);
+});
+
+function deliveries() {
+  return readFileSync(environment.RECEIPTS, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+async function status(id, state) {
+  return eventually(async () =>
+    (await call("list_posts", { status: state })).find((p) => p.id === id),
+  );
+}
+test("server restart publishes an overdue post once; cancelled jobs and retries stay quiet", async () => {
+  const account = await telegram("-321");
+  const deadline = new Date(Date.now() + 2000);
+  const input = {
+    channel: "telegram",
+    accountId: account.id,
+    kind: "text",
+    body: "After restart",
+    action: "schedule",
+    scheduledAt: deadline.toISOString(),
+    requestId: randomUUID(),
+  };
+  const [a, b] = await Promise.all([call("save_post", input), call("save_post", input)]);
+  assert.equal(a.id, b.id);
+  const cancelled = await call("save_post", {
+    ...input,
+    body: "Cancelled",
+    requestId: randomUUID(),
+  });
+  await call("cancel_post", { id: cancelled.id });
+  await stop();
+  assert.ok(Date.now() < +deadline);
+  await wait(+deadline - Date.now() + 100);
+  await start();
+  assert.equal((await status(a.id, "published")).remoteId, "55");
+  assert.equal((await call("save_post", input)).id, a.id);
+  await stop();
+  await start();
+  assert.equal((await status(cancelled.id, "cancelled")).remoteId, null);
+  assert.deepEqual(
+    deliveries().filter((m) => m.chat_id === "-321"),
+    [{ method: "sendMessage", chat_id: "-321", text: "After restart" }],
+  );
+});
+
+test("all publishing formats reach the selected provider with matching media and receipts", async () => {
+  const accounts = [
+    await connect("instagram"),
+    await connect("linkedin"),
+    await connect("threads"),
+    await telegram("-99"),
+  ];
+  const image = "https://example.test/photo.jpg",
+    video = "https://example.test/clip.mp4";
+  const cases = [
+    [
+      "instagram",
+      "image",
+      image,
+      "701",
+      { path: "/v25.0/101/media", caption: "instagram image", image_url: image },
+    ],
+    [
+      "instagram",
+      "video",
+      video,
+      "701",
+      {
+        path: "/v25.0/101/media",
+        caption: "instagram video",
+        media_type: "REELS",
+        video_url: video,
+      },
+    ],
+    [
+      "linkedin",
+      "text",
+      undefined,
+      "urn:li:share:123",
+      { author: "urn:li:person:member", text: "linkedin text" },
+    ],
+    [
+      "threads",
+      "text",
+      undefined,
+      "701",
+      { path: "/v1.0/91/threads", text: "threads text", media_type: "TEXT" },
+    ],
+    [
+      "threads",
+      "image",
+      image,
+      "701",
+      { path: "/v1.0/91/threads", text: "threads image", media_type: "IMAGE", image_url: image },
+    ],
+    [
+      "threads",
+      "video",
+      video,
+      "701",
+      { path: "/v1.0/91/threads", text: "threads video", media_type: "VIDEO", video_url: video },
+    ],
+    [
+      "telegram",
+      "text",
+      undefined,
+      "55",
+      { method: "sendMessage", chat_id: "-99", text: "telegram text" },
+    ],
+    [
+      "telegram",
+      "image",
+      image,
+      "55",
+      { method: "sendPhoto", chat_id: "-99", caption: "telegram image", photo: image },
+    ],
+    [
+      "telegram",
+      "video",
+      video,
+      "55",
+      { method: "sendVideo", chat_id: "-99", caption: "telegram video", video },
+    ],
+  ];
+  await Promise.all(
+    cases.map(async ([channel, kind, mediaUrl, receipt, payload]) => {
+      const accountId = accounts.find((a) => a.channel === channel).id;
+      const post = await call("save_post", {
+        accountId,
+        channel,
+        kind,
+        mediaUrl,
+        requestId: randomUUID(),
+        action: "publish",
+        body: channel + " " + kind,
+      });
+      const delivered = await status(post.id, "published");
+      assert.equal(delivered.remoteId, receipt);
+      assert.equal(delivered.accountId, accountId);
+      assert.deepEqual(
+        deliveries().filter((m) => (m.text ?? m.caption) === post.body),
+        [payload],
+      );
+    }),
+  );
+  assert.equal((await call("list_posts", { status: "published", offset: 8 })).length, 1);
+});
+
+test("publish now distinguishes a receipt from a rejected or uncertain send", async (t) => {
+  const page = await open(t);
+  const account = await telegram("-42");
+  await login(page);
+  for (const [body, state, expected] of [
+    ["Sent", "published", "ID 55"],
+    ["Provider failure", "failed", "HTTP 403"],
+    ["No receipt", "failed", "Missing receipt"],
+  ]) {
+    await click(page, "New post");
+    await field(page, "body").fill(body);
+    await click(page, "Publish now");
+    await click(page.locator("footer"), "Publish now");
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    const saved = await eventually(async () =>
+      (await call("list_posts", { status: state, accountId: account.id })).find(
+        (p) => p.body === body,
+      ),
+    );
+    assert.equal(saved.remoteId, state === "published" ? "55" : null);
+    await page.reload();
+    await tab(page, state === "published" ? "Published" : "Failed");
+    await row(page, body).filter({ hasText: expected }).waitFor();
+    await assert.rejects(call("cancel_post", { id: saved.id }), /Only drafts/);
+    assert.equal(deliveries().filter((d) => d.chat_id === "-42" && d.text === body).length, 1);
+  }
+});
+
+const instagramPair = () =>
+  Promise.all([connect("instagram"), connect("instagram", { token: secret() + "-202" })]);
+test("Instagram rule lifecycle keeps a manual media ID distinct from all posts when browsing", async (t) => {
+  const [one, two] = await instagramPair();
+  const page = await open(t);
+  await login(page);
+  await click(page, "Automations");
+  await click(page, "New rule");
+  const enabled = field(page, "enabled");
+  assert.equal(await enabled.isChecked(), false);
+  await field(page, "accountId").selectOption(one.id);
+  await field(page, "keyword").fill("link");
+  await click(page, "Save rule");
+  await page.getByText("Write a public reply or a private message.").waitFor();
+  await field(page, "reply").fill("Sent");
+  await field(page, "dm").fill("Private details");
+  await click(page, "Browse recent posts and Reels");
+  const recent = page.getByLabel("Recent Instagram media");
+  await recent.selectOption("10177");
+  await field(page, "accountId").selectOption(two.id);
+  assert.equal(await field(page, "mediaId").inputValue(), "");
+  await click(page, "Browse recent posts and Reels");
+  await recent.selectOption("20277");
+  await click(page, "Save rule");
+  await row(page, "20277").waitFor();
+  const [rule] = await call("list_rules");
+  assert.equal(rule.accountId, two.id);
+  assert.equal(rule.enabled, false);
+  assert.equal(rule.mediaId, "20277");
+  await click(page, "Edit rule");
+  await field(page, "mediaId").fill("8899");
+  await enabled.check();
+  await click(page, "Save rule");
+  await row(page, "8899").waitFor();
+  assert.equal((await call("list_rules"))[0].enabled, true);
+  await click(page, "Edit rule");
+  await click(page, "Browse recent posts and Reels");
+  assert.equal(await recent.inputValue(), "8899");
+  await recent.selectOption("");
+  assert.equal(await field(page, "mediaId").inputValue(), "");
+  assert.equal(await enabled.isChecked(), false);
+  await click(page, "Save rule");
+  await row(page, "All posts and Reels").waitFor();
+  page.once("dialog", (d) => d.accept());
+  await click(page, "Delete rule");
+  await page.getByText("No reply rules yet").waitFor();
+  assert.deepEqual(await call("list_rules"), []);
+});
+
+const hookURL = base + "/api/instagram";
+function webhook(body, signed = body) {
+  const signature = createHmac("sha256", environment.INSTAGRAM_APP_SECRET)
+    .update(signed)
+    .digest("hex");
+  return fetch(hookURL, {
+    method: "POST",
+    body,
+    headers: { "x-hub-signature-256": "sha256=" + signature },
+  });
+}
+test("Instagram verifies the raw signature before parsing webhook events", async () => {
+  const challenge = hookURL + "?hub.mode=subscribe&hub.challenge=42&hub.verify_token=";
+  assert.equal((await fetch(challenge + "wrong")).status, 403);
+  assert.equal(await (await fetch(challenge + environment.INSTAGRAM_VERIFY_TOKEN)).text(), "42");
+  assert.equal((await webhook("{", "{}")).status, 403);
+  assert.equal((await webhook("{")).status, 400);
+  assert.equal((await webhook("{}")).status, 400);
+  assert.equal(
+    (await webhook('{"object":"instagram","entry":[]} ', '{"object":"instagram","entry":[]}'))
+      .status,
+    403,
+  );
+});
+
+function event(profile, ...comments) {
+  return JSON.stringify({
+    object: "instagram",
+    entry: [
+      {
+        id: profile.externalId,
+        changes: comments.map((c) => ({
+          field: "comments",
+          value: { text: "Send the LINK", from: { id: "44" }, media: { id: "10177" }, ...c },
+        })),
+      },
+    ],
+  });
+}
+test("overlapping Instagram rules target one profile, prefer specific media and deduplicate simultaneous replays", async () => {
+  const [a, b] = await instagramPair();
+  const [media] = await call("list_instagram_media", { accountId: a.id });
+  assert.equal(media.permalink, "https://www.instagram.com/reel/example101/");
+  const rule = {
+    keyword: "link",
+    mediaId: media.id,
+    reply: "Public",
+    dm: "Private",
+    enabled: true,
+  };
+  await call("save_rule", { ...rule, accountId: a.id });
+  await call("save_rule", { ...rule, accountId: b.id, reply: "Other account" });
+  await call("save_rule", { accountId: a.id, keyword: "*", reply: "Fallback", enabled: true });
+  const body = event(
+    a,
+    { id: "88" },
+    { id: "89", parent_id: "77" },
+    { id: "90", from: { id: a.externalId } },
+    { id: "91", media: { id: "999" } },
+  );
+  const responses = await Promise.all([webhook(body), webhook(body)]);
+  assert.ok(responses.every((r) => r.status === 200));
+  await eventually(async () => (await call("list_posts", { status: "published" })).length === 3);
+  await webhook(body);
+  const rows = await call("list_posts");
+  assert.equal(rows.length, 3);
+  assert.ok(rows.every((r) => r.accountId === a.id));
+  assert.deepEqual(rows.map((r) => [r.commentId, r.kind, r.body, r.remoteId]).sort(), [
+    ["88", "private", "Private", "302"],
+    ["88", "reply", "Public", "301"],
+    ["91", "reply", "Fallback", "301"],
+  ]);
+  const sends = deliveries().filter((d) => d.account);
+  assert.equal(sends.length, 3);
+  assert.ok(sends.every((d) => d.account === "101"));
+  assert.ok(
+    sends.some(
+      (d) =>
+        d.path.endsWith("/101/messages") &&
+        d.recipient.comment_id === "88" &&
+        d.message.text === "Private",
+    ),
+  );
+  assert.ok(sends.some((d) => d.path.endsWith("/88/replies") && d.message === "Public"));
+  const disconnected = await call("disconnect_account", { id: a.id });
+  assert.equal(disconnected.connected, false);
+  assert.equal("token" in disconnected, false);
+  assert.ok((await call("list_rules")).every((r) => r.enabled === (r.accountId === b.id)));
+  await webhook(event(a, { id: "92" }));
+  assert.equal((await call("list_posts")).length, 3);
+});
+
+test("moving an enabled Reel rule to another profile cannot silently enable it on every post", async (t) => {
+  const [a, b] = await instagramPair();
+  const saved = await call("save_rule", {
+    accountId: a.id,
+    keyword: "details",
+    mediaId: "123",
+    reply: "Hello",
+    enabled: true,
+  });
+  const page = await open(t);
+  await login(page);
+  await click(page, "Automations");
+  await click(page, "Edit rule");
+  assert.equal(await field(page, "enabled").isChecked(), true);
+  await field(page, "accountId").selectOption(b.id);
+  assert.equal(await field(page, "mediaId").inputValue(), "");
+  assert.equal(await field(page, "enabled").isChecked(), false);
+  await click(page, "Save rule");
+  await row(page, "@studio202").waitFor();
+  const [moved] = await call("list_rules");
+  assert.equal(moved.id, saved.id);
+  assert.equal(moved.enabled, false);
+  await webhook(event(b, { id: "1000", text: "details" }));
+  assert.deepEqual(await call("list_posts"), []);
+});
+
+test("MCP discovery, account and content validation, scheduled edits, draft conversion and cancellation", async () => {
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+    "cancel_post",
+    "connect_account",
+    "delete_rule",
+    "disconnect_account",
+    "list_accounts",
+    "list_instagram_media",
+    "list_posts",
+    "list_rules",
+    "save_post",
+    "save_rule",
+  ]);
+  const ig = await connect("instagram");
+  const li = await connect("linkedin");
+  const tg = await telegram("-345");
+  const mediaUrl = "https://example.test/post.jpg";
+  const future = "2035-10-04T12:00:00+05:30";
+  const post = {
+    channel: "linkedin",
+    kind: "text",
+    body: "Pending",
+    accountId: li.id,
+    action: "publish",
+  };
+  const invalid = [
+    { accountId: undefined },
+    { accountId: ig.id },
+    { body: "  " },
+    { body: "x".repeat(3001) },
+    { kind: "image", mediaUrl },
+    { mediaUrl },
+    { scheduledAt: future },
+    { action: "schedule" },
+    { action: "schedule", scheduledAt: "2000-01-01T00:00:00Z" },
+    { action: "schedule", scheduledAt: "2035-10-04T12:00:00" },
+    { channel: "instagram", accountId: ig.id },
+    { channel: "instagram", accountId: ig.id, kind: "video" },
+    { channel: "telegram", accountId: tg.id, kind: "image", mediaUrl, body: "x".repeat(1025) },
+  ];
+  for (const values of invalid)
+    await assert.rejects(call("save_post", { ...post, ...values }), /save_post/);
+  await assert.rejects(call("list_instagram_media", { accountId: li.id }), /active account/);
+  await assert.rejects(
+    call("save_rule", {
+      accountId: ig.id,
+      keyword: "Link",
+      mediaId: "invalid",
+      enabled: false,
+      reply: "message",
+    }),
+    /save_rule/,
+  );
+  assert.deepEqual(await call("list_posts"), []);
+  const scheduled = await call("save_post", {
+    ...post,
+    action: "schedule",
+    scheduledAt: future,
+    requestId: randomUUID(),
+  });
+  const draft = await call("save_post", { ...post, action: "draft", id: scheduled.id });
+  assert.equal(draft.scheduledAt, null);
+  assert.equal(draft.status, "draft");
+  const restored = await call("save_post", {
+    ...post,
+    id: draft.id,
+    action: "schedule",
+    scheduledAt: future,
+  });
+  assert.equal(restored.scheduledAt, "2035-10-04T06:30:00.000Z");
+  assert.equal((await call("cancel_post", { id: draft.id })).status, "cancelled");
+  await assert.rejects(call("save_post", { ...post, id: draft.id }), /Post changed/);
+  await call("disconnect_account", { id: li.id });
+  await assert.rejects(call("save_post", post), /active account/);
+  assert.equal((await call("list_posts", { status: "cancelled" })).length, 1);
+});
+
+test("an expired browser session cannot mutate posts or expose private drafts", async (t) => {
+  const page = await open(t);
+  await login(page);
+  await click(page, "New post");
+  await field(page, "body").fill("Should stay local");
+  await page.context().clearCookies();
+  await click(page, "Save draft");
+  await page.getByText(/Session expired/).waitFor();
+  assert.deepEqual(await call("list_posts"), []);
+  await call("save_post", {
+    kind: "text",
+    channel: "threads",
+    action: "draft",
+    body: "Owner-only draft",
+  });
+  await page.reload();
+  await button(page, "Open workspace").waitFor();
+  assert.ok(!(await page.content()).includes("Owner-only draft"));
+});
+
+test("missing OAuth and webhook configuration allows paused rules but blocks activation", async (t) => {
+  await stop();
+  await start({ INSTAGRAM_APP_SECRET: "", INSTAGRAM_VERIFY_TOKEN: "" });
+  try {
+    const page = await open(t);
+    await login(page);
+    await click(page, "Connect Instagram");
+    await page.getByText("Continue with Instagram").click();
+    await page.getByText(/Set the app ID and secret/).waitFor();
+    const a = await connect("instagram");
+    const paused = await call("save_rule", {
+      accountId: a.id,
+      keyword: "*",
+      dm: "Hello",
+      enabled: false,
+    });
+    await assert.rejects(
+      call("save_rule", { ...paused, reply: undefined, mediaId: undefined, enabled: true }),
+      /Set up Instagram webhooks/,
+    );
+    assert.equal((await webhook(event(a, { id: "777" }))).status, 403);
+    assert.equal((await call("list_rules"))[0].enabled, false);
+    assert.equal((await call("delete_rule", { id: paused.id })).id, paused.id);
+    await assert.rejects(call("delete_rule", { id: paused.id }), /no longer exists/);
+  } finally {
+    await stop();
+    await start();
+  }
+});
+
+test("startup flags interrupted delivery instead of retrying an uncertain send", async () => {
+  const account = await telegram("-600");
+  const id = randomUUID();
+  await stop();
+  const sql = postgres(target.href);
+  try {
+    // Model a crash after the claim, before a provider response was recorded.
+    await sql`insert into posts(id,account_id,channel,kind,body,status,scheduled_at,updated_at)
+    values(${id},${account.id},'telegram','text','Interrupted','sending',now()-interval '20 minutes',now()-interval '16 minutes')`;
+  } finally {
+    await sql.end();
+    await start();
+  }
+  const failed = await status(id, "failed");
+  assert.deepEqual(deliveries(), []);
+  assert.match(failed.error, /interrupted/i);
+  assert.equal(failed.remoteId, null);
+});

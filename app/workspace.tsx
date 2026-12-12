@@ -256,6 +256,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
   const [rule, setRule] = useState<Rule>();
   const [kind, setKind] = useState("text");
   const [body, setBody] = useState("");
+  const [mediaUrl, setMediaUrl] = useState("");
   const [mode, setMode] = useState("schedule");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -361,6 +362,7 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
     );
     if (p) setKind(p.kind);
     setBody(p?.body ?? "");
+    setMediaUrl(p?.mediaUrl ?? "");
     setEditing(p);
     setRequestId(crypto.randomUUID());
     setMode("schedule");
@@ -1003,7 +1005,8 @@ export function Dashboard({ accounts, posts, rules, email, base }: Props) {
                           name="mediaUrl"
                           type="url"
                           placeholder="https://"
-                          defaultValue={editing?.mediaUrl ?? ""}
+                          value={mediaUrl}
+                          onChange={(e) => setMediaUrl(e.target.value)}
                         />
                       </label>
                     )}

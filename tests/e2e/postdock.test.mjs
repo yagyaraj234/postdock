@@ -436,6 +436,40 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   await click(page, "Close");
 });
 
+test("the composer remembers a replacement image only for the current draft", async (t) => {
+  const original = "https://example.test/original.jpg";
+  const replacement = "https://example.test/replacement.jpg";
+  await call("save_post", {
+    channel: "telegram",
+    action: "draft",
+    kind: "image",
+    mediaUrl: original,
+    body: "Original draft",
+  });
+  const page = await open(t);
+  await login(page);
+  await tab(page, "Drafts");
+  await chooseAction(page, "Edit post");
+  assert.equal(await field(page, "mediaUrl").inputValue(), original);
+  await field(page, "mediaUrl").fill(replacement);
+  await page.getByRole("button", { name: /^text$/i }).click();
+  await page.getByRole("button", { name: /^image$/i }).click();
+  assert.equal(await field(page, "mediaUrl").inputValue(), replacement);
+  await click(page, "Save draft");
+  await row(page, replacement).waitFor();
+  assert.equal((await call("list_posts"))[0].mediaUrl, replacement);
+
+  await chooseAction(page, "Edit post");
+  await page.getByRole("button", { name: /^text$/i }).click();
+  await click(page, "Save draft");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  const [saved] = await call("list_posts");
+  assert.equal(saved.kind, "text");
+  assert.equal(saved.mediaUrl, null);
+  await click(page, "New post");
+  assert.equal(await field(page, "mediaUrl").inputValue(), "");
+});
+
 test("OAuth requires a valid state, handles denial and exchanges each supported login exactly once", async (t) => {
   const page = await open(t);
   await login(page);

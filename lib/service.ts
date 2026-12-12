@@ -18,7 +18,7 @@ export const postInput = z.object({
     .uuid()
     .toLowerCase()
     .optional()
-    .describe("Required for new deliveries. Reuse only for identical retries."),
+    .describe("Required for new deliveries. Reuse only for identical retries. Omit on edits."),
   accountId: z.uuid().toLowerCase().optional(),
   channel: z.enum(channels),
   body: z.string().trim().min(1).max(4096),
@@ -34,6 +34,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
   const { id, revision, requestId, accountId, channel, body, kind, mediaUrl, action, scheduledAt } =
     postInput.parse(input);
   if (!!id !== !!revision) throw new InputError("Use both id and revision from list_posts to edit.");
+  if (id && requestId) throw new InputError("Omit requestId when editing a post.");
   const draft = action === "draft";
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
   if (!id && !draft && !requestId)
@@ -65,9 +66,9 @@ export async function savePost(input: z.infer<typeof postInput>) {
   // Edits and queue transitions change the row, but a retry must match the original request.
   const original = [action, accountId, channel, kind, body, mediaUrl, scheduledAt && +time];
   const requestHash =
-    !id && requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
+    requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
   async function existingRequest() {
-    if (id || !requestId) return;
+    if (!requestId) return;
     const [existing] = await db.select().from(posts).where(eq(posts.requestId, requestId));
     if (existing && existing.requestHash !== requestHash)
       throw new InputError(

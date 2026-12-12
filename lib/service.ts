@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
+import { postPage } from "./planner";
 import { posts, rules } from "./schema";
 import { channels, postLimit, statuses } from "./channels";
 import { requireAccount } from "./accounts";
@@ -114,18 +115,15 @@ export const filters = z.object({
 });
 export function listPosts(input: z.input<typeof filters> = {}) {
   const { accountId, status, offset } = filters.parse(input);
-  return db
-    .select()
-    .from(posts)
-    .where(
-      and(
-        accountId ? eq(posts.accountId, accountId) : undefined,
-        status ? eq(posts.status, status) : undefined,
-      ),
-    )
-    .orderBy(desc(posts.updatedAt), desc(posts.id))
-    .limit(100)
-    .offset(offset);
+  return postPage(
+    db,
+    and(
+      accountId ? eq(posts.accountId, accountId) : undefined,
+      status ? eq(posts.status, status) : undefined,
+    ),
+    desc(posts.updatedAt),
+    offset,
+  );
 }
 export async function cancelPost(id: string) {
   const [post] = await db

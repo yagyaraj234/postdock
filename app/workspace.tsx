@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useRef, type FormEvent } from "react";
+import { startTransition, useEffect, useMemo, useState, useRef, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -68,14 +68,13 @@ import {
   SearchBox,
   type Removal,
 } from "./collections";
-import { change, media } from "./actions";
-import { channels, type Channel, names, postLimit } from "../lib/channels";
+import { change, media, planner } from "./actions";
+import { channels, type Channel, names, postLimit, plannerTabs as tabs } from "../lib/channels";
 import type { Account, Post, Rule } from "../lib/schema";
 
-const tabs = ["Upcoming", "Drafts", "Published", "Failed", "Cancelled"] as const;
 type Tab = (typeof tabs)[number];
 
-type Props = { accounts?: Account[]; posts?: Post[]; rules?: Rule[]; email: string; base: string };
+type Props = { accounts?: Account[]; readAt: number; rules?: Rule[]; email: string; base: string };
 const dateLabel = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 function localDate(d: Date) {
   return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -85,18 +84,6 @@ function add(d: Date, n: number) {
   day.setDate(day.getDate() + n);
   return day;
 }
-function tabFor(p: Post): Tab {
-  return p.status === "scheduled" || p.status === "sending"
-    ? "Upcoming"
-    : p.status === "draft"
-      ? "Drafts"
-      : p.status === "failed"
-        ? "Failed"
-        : p.status === "cancelled"
-          ? "Cancelled"
-          : "Published";
-}
-
 function AccountOption({ account }: { account: Account }) {
   return (
     <SelectItem value={account.id}>
@@ -255,9 +242,7 @@ function RuleTarget({
 }
 
 export function Dashboard(props: Props) {
-  const { accounts = [], posts = [], rules, email, base } = props;
-  const missing = [!props.accounts && "accounts", !props.posts && "posts", !rules && "rules"].filter(Boolean);
-  const canPost = !!props.accounts && !!props.posts;
+  const { accounts = [], rules, email, base, readAt } = props;
   const canAutomate = !!props.accounts && !!rules;
   const router = useRouter();
   const [page, setPage] = useState<Page>("Planner");
@@ -315,8 +300,45 @@ export function Dashboard(props: Props) {
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
-  const upcoming = posts.filter((p) => tabFor(p) === "Upcoming");
-  const next = upcoming.reduce((t, p) => Math.min(t, +(p.retryAt ?? p.scheduledAt!)), Infinity);
+  const scope = useMemo(() => {
+    if (!date || page !== "Planner") return;
+    const start = add(date, -((date.getDay() + 6) % 7));
+    start.setHours(0, 0, 0, 0);
+    return {
+      tab, query, newest, filter,
+      day: selected && (selected.getDay() + 6) % 7,
+      boundaries: Array.from({ length: 8 }, (_, i) => add(start, i)),
+    };
+  }, [date, page, tab, query, newest, filter, selected]);
+  const [cursor, setCursor] = useState<{ scope: typeof scope; offset: number }>();
+  const offset = cursor && cursor.scope === scope ? cursor.offset : 0;
+  const [result, setResult] = useState<{
+    scope: typeof scope;
+    offset: number;
+    data: Awaited<ReturnType<typeof planner>>;
+  }>();
+  useEffect(() => {
+    if (!scope) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      startTransition(async () => {
+        const data = await planner({ ...scope, offset }).catch(() => null);
+        if (current) setResult({ scope, offset, data });
+      });
+    }, scope.query ? 180 : 0);
+    return () => {
+      clearTimeout(timer);
+      current = false;
+    };
+  }, [scope, offset, readAt]);
+  const data = result && result.scope === scope && result.offset === offset ? result.data : undefined;
+  const missing = [
+    !props.accounts && "accounts",
+    data === null && "posts",
+    !rules && "rules",
+  ].filter(Boolean);
+  const canPost = !!props.accounts && (scope ? !!data : result?.data !== null);
+  const next = data?.next ?? Infinity;
   useEffect(() => {
     function refresh() {
       if (document.visibilityState === "visible") router.refresh();
@@ -329,31 +351,12 @@ export function Dashboard(props: Props) {
       clearTimeout(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [posts, next, router]);
+  }, [data, next, router]);
   if (!date) return <Skeleton className="m-4 h-12" aria-label="Opening Postdock" />;
   const start = add(date, -((date.getDay() + 6) % 7));
   const week = Array.from({ length: 7 }, (_, i) => add(start, i));
   const active = accounts.filter((a) => accountStatus(a) === "Connected");
   const account = (id: string | null) => accounts.find((a) => a.id === id);
-  const search = query.trim().toLowerCase();
-  const filtered = posts.filter(
-    (p) =>
-      (!filter || filter === p.accountId || filter === p.channel) &&
-      (!search ||
-        [p.body, names[p.channel], account(p.accountId)?.name, p.remoteId]
-          .join(" ")
-          .toLowerCase()
-          .includes(search)),
-  );
-  const rows = filtered.filter(
-    (p) =>
-      tabFor(p) === tab &&
-      (tab !== "Upcoming" ||
-        !selected ||
-        p.scheduledAt?.toDateString() === selected.toDateString()),
-  );
-  const timeOf = (p: Post) => +(p.scheduledAt ?? p.updatedAt);
-  rows.sort((a, b) => (newest ? timeOf(b) - timeOf(a) : timeOf(a) - timeOf(b)));
   const go = (value: Page) => {
     if (page !== value) history.pushState(null, "", pageUrl(value));
     setPage(value);
@@ -520,7 +523,7 @@ export function Dashboard(props: Props) {
         blocked={!!modal || !!removal || busy || picking}
         count={
           page === "Planner"
-            ? props.posts && rows.length
+            ? data?.total
             : page === "Automations"
               ? rules?.length
               : page === "Accounts"
@@ -550,7 +553,7 @@ export function Dashboard(props: Props) {
               {error}
             </p>
           )}
-          {page === "Planner" && props.posts && (
+          {page === "Planner" && data !== null && (
             <Tabs
               value={tab}
               onValueChange={(t) => {
@@ -565,14 +568,14 @@ export function Dashboard(props: Props) {
                   {tabs.map((t) => (
                     <TabsTrigger key={t} value={t}>
                       {t}
-                      <small>{filtered.filter((p) => tabFor(p) === t).length}</small>
+                      <small>{data?.counts[t] ?? "…"}</small>
                     </TabsTrigger>
                   ))}
                 </TabsList>
               </div>
               <TabsContent value={tab} key={tab}>
                 <div className="tools">
-                  <SearchBox query={query} change={setQuery} placeholder="Search posts" />
+                  <SearchBox query={query} change={(v) => setQuery(v.slice(0, 8192))} placeholder="Search posts" />
                   <Select
                     value={filter || "all"}
                     onValueChange={(v) => setFilter(v === "all" ? "" : v)}
@@ -701,14 +704,10 @@ export function Dashboard(props: Props) {
                       </small>
                     </div>
                     <div className="week">
-                      {week.map((d) => {
+                      {week.map((d, i) => {
                         const today = d.toDateString() === new Date().toDateString(),
                           chosen = selected?.toDateString() === d.toDateString();
-                        const count = filtered.filter(
-                          (p) =>
-                            tabFor(p) === "Upcoming" &&
-                            p.scheduledAt?.toDateString() === d.toDateString(),
-                        ).length;
+                        const count = data?.days[i];
                         return (
                           <Button
                             variant="ghost"
@@ -716,7 +715,7 @@ export function Dashboard(props: Props) {
                             aria-label={
                               d.toLocaleDateString("en-US", { dateStyle: "full" }) +
                               ", " +
-                              count +
+                              (count ?? "Loading") +
                               " upcoming"
                             }
                             aria-pressed={chosen}
@@ -725,7 +724,7 @@ export function Dashboard(props: Props) {
                           >
                             <small>{d.toLocaleDateString("en-US", { weekday: "short" })}</small>
                             <b>{d.getDate()}</b>
-                            {count > 0 && <i />}
+                            {!!count && <i />}
                           </Button>
                         );
                       })}
@@ -740,7 +739,9 @@ export function Dashboard(props: Props) {
                     )}
                   </section>
                 )}
-                {!rows.length ? (
+                {!data ? (
+                  <Skeleton className="m-4 h-12" aria-label="Loading posts" />
+                ) : !data.rows.length ? (
                   query.trim() ? (
                     <Empty>
                       No matching posts.
@@ -781,7 +782,7 @@ export function Dashboard(props: Props) {
                   )
                 ) : (
                   <div className="posts">
-                    {rows.map((p) => (
+                    {data.rows.map((p) => (
                       <article
                         key={p.id}
                         className="flex items-start gap-3 border-b px-4 py-4 hover:bg-muted/40 sm:px-6"
@@ -822,6 +823,23 @@ export function Dashboard(props: Props) {
                     ))}
                   </div>
                 )}
+                {data && data.total > data.pageSize && (
+                  <nav aria-label="Post pages" className="flex items-center justify-center gap-3 py-4">
+                    <Button
+                      variant="outline" size="sm" disabled={!data.start}
+                      onClick={() => setCursor({ scope, offset: data.start - data.pageSize })}
+                    >
+                      Previous
+                    </Button>
+                    <small>{data.start + 1}–{data.start + data.rows.length} of {data.total}</small>
+                    <Button
+                      variant="outline" size="sm" disabled={data.start + data.rows.length >= data.total}
+                      onClick={() => setCursor({ scope, offset: data.start + data.pageSize })}
+                    >
+                      Next
+                    </Button>
+                  </nav>
+                )}
               </TabsContent>
             </Tabs>
           )}
@@ -858,7 +876,7 @@ export function Dashboard(props: Props) {
             <AlertDialogCancel>Go back</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={busy || (removal?.action === "cancel" ? !props.posts : removal?.action === "delete" ? !rules : !props.accounts)}
+              disabled={busy || (removal?.action === "cancel" ? !data : removal?.action === "delete" ? !rules : !props.accounts)}
               onClick={() => {
                 if (removal) void mutate(removal.action, { id: removal.id });
               }}

@@ -12,6 +12,8 @@ Set `APP_URL` to the exact origin without a trailing slash. HTTP is allowed only
 
 Restart after editing the environment. Changing the owner password or session secret invalidates signed sessions. Keep a secure backup of `ACCOUNT_KEY`. Replacing it makes previously stored account tokens unreadable. Reconnect every profile if the key is lost.
 
+Sign-in counts failed attempts in one-minute windows. Each browser gets 15 failures. A short-lived HTTP-only cookie identifies the browser by a random ID issued by the server. Postdock ignores forwarded addresses. Clearing cookies starts a new browser count, so a backstop of 60 failures across the whole account limits repeated attempts. The sign-in form shows the time left in the window. Apply additional rate limiting at the reverse proxy for public deployments.
+
 ## Deploy on a Node host
 
 Use one always-on Linux web service with Node 22.13+ and HTTPS. The scheduler runs inside the web process. Disable scale-to-zero and avoid running a second copy against the same database, including on your laptop.

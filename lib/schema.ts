@@ -1,0 +1,50 @@
+import { pgTable, text, uuid, boolean, timestamp, index, unique } from "drizzle-orm/pg-core";
+
+import { channels, kinds, statuses } from "./channels";
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    channel: text({ enum: channels }).notNull(),
+    externalId: text("external_id").notNull(),
+    name: text().notNull(),
+    token: text(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+  },
+  (t) => [unique().on(t.channel, t.externalId)],
+);
+export type Account = Omit<typeof accounts.$inferSelect, "token"> & { connected: boolean };
+const time = (name: string) => timestamp(name, { withTimezone: true });
+export const posts = pgTable(
+  "posts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    accountId: uuid("account_id").references(() => accounts.id),
+    channel: text({ enum: channels }).notNull(),
+    kind: text({ enum: kinds }).notNull(),
+    body: text().notNull(),
+    mediaUrl: text("media_url"),
+    status: text({ enum: statuses }).notNull(),
+    scheduledAt: time("scheduled_at"),
+    updatedAt: time("updated_at").defaultNow().notNull(),
+    remoteId: text("remote_id"),
+    commentId: text("comment_id"),
+    requestId: text("request_id").unique(),
+    error: text(),
+  },
+  (t) => [index("due_posts").on(t.status, t.scheduledAt)],
+);
+export const rules = pgTable("rules", {
+  id: uuid().defaultRandom().primaryKey(),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id),
+  keyword: text().notNull(),
+  mediaId: text("media_id"),
+  reply: text(),
+  dm: text(),
+  enabled: boolean().default(true).notNull(),
+  createdAt: time("created_at").defaultNow().notNull(),
+});
+export type Post = typeof posts.$inferSelect;
+export type Rule = typeof rules.$inferSelect;

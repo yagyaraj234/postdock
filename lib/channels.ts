@@ -1,0 +1,18 @@
+export const channels = ["instagram", "linkedin", "telegram", "threads"] as const;
+export type Channel = (typeof channels)[number];
+export const names = {
+  instagram: "Instagram",
+  linkedin: "LinkedIn",
+  telegram: "Telegram",
+  threads: "Threads",
+};
+export const limits = { instagram: 2200, linkedin: 3000, telegram: 4096, threads: 500 };
+export const statuses = [
+  "draft",
+  "scheduled",
+  "sending",
+  "published",
+  "failed",
+  "cancelled",
+] as const;
+export const kinds = ["text", "image", "video", "reply", "private"] as const;

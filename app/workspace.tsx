@@ -200,7 +200,9 @@ function RuleTarget({
         </p>
       ) : (
         <small id="media-scope">
-          {mediaId ? "Only media " + mediaId : "Applies to all posts and Reels on this account."}
+          {mediaId
+            ? "Only media " + mediaId
+            : "Enabling this rule covers all posts and Reels on this account."}
         </small>
       )}
       {inactive && <small>You can pause this rule. Reconnect the account to enable it.</small>}
@@ -449,6 +451,7 @@ export function Dashboard(props: Props) {
           accountId: value("accountId"),
           keyword: value("keyword"),
           mediaId,
+          profileWide: enabled && !mediaId,
           dm: value("dm"),
           reply: value("reply"),
           enabled,
@@ -1007,7 +1010,12 @@ export function Dashboard(props: Props) {
                       <Textarea name="dm" defaultValue={rule?.dm ?? ""} />
                     </label>
                     <Field orientation="horizontal">
-                      <Switch id="enabled" checked={enabled} onCheckedChange={setEnabled} />
+                      <Switch
+                        id="enabled"
+                        aria-describedby="media-scope"
+                        checked={enabled}
+                        onCheckedChange={setEnabled}
+                      />
                       <FieldLabel htmlFor="enabled">Enable for new comments</FieldLabel>
                     </Field>
                   </>

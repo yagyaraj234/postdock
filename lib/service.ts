@@ -146,13 +146,18 @@ export const ruleInput = z.strictObject({
   accountId: z.uuid(),
   keyword: z.string().trim().min(1).max(100),
   mediaId: z.string().regex(/^\d+$/).max(50).optional(),
+  profileWide: z.boolean().optional().describe("Set true to target all posts and Reels. Omit mediaId."),
   reply: z.string().trim().min(1).max(1000).optional(),
   dm: z.string().trim().min(1).max(1000).optional(),
   enabled: z.boolean(),
 });
 export async function saveRule(input: z.infer<typeof ruleInput>) {
-  const { id, revision, accountId, keyword, mediaId, reply, dm, enabled } = ruleInput.parse(input);
+  const { id, revision, accountId, keyword, mediaId, profileWide, reply, dm, enabled } =
+    ruleInput.parse(input);
   const edit = editTarget(id, revision, "list_rules");
+  if (mediaId && profileWide) throw new InputError("Choose either mediaId or profileWide.");
+  if (enabled && !mediaId && !profileWide)
+    throw new InputError("Provide a mediaId or set profileWide to true for all posts and Reels.");
   if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
   if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
     throw new InputError("Set up Instagram webhooks before enabling this rule.");

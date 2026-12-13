@@ -1,9 +1,10 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, inArray, notInArray, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
-import { posts } from "./schema";
+import { posts, rules, type Post } from "./schema";
 import { activeAccount, withAccountLock } from "./accounts";
-import { api, json, preparePublication, RetryableError, telegram } from "./providers";
+import { sendAlert } from "./health-alert";
+import { preparePublication, RetryableError } from "./providers";
 import { InputError } from "./security";
 
 export const scheduled = eq(posts.status, "scheduled");
@@ -24,13 +25,6 @@ async function failDelivery(condition: SQL, error: string) {
       kind: posts.kind,
       retryCount: posts.retryCount,
     });
-  const { TELEGRAM_ALERT_BOT_TOKEN: token, TELEGRAM_ALERT_CHAT_ID: chat_id } = process.env;
-  if (!token && !chat_id) return;
-  if (!token || !/^\d+:[\w-]+$/.test(token) || !chat_id || !/^[1-9]\d*$/.test(chat_id)) {
-    console.warn("Set a valid Telegram alert bot token and private chat ID.");
-    return;
-  }
-  // Alerts bypass the publishing queue so a bot outage cannot generate recursive failures.
   for (const post of failed) {
     const text = [
       "Postdock delivery failed · " + post.channel + " · " + post.kind,
@@ -39,16 +33,7 @@ async function failDelivery(condition: SQL, error: string) {
       error,
       "Review the Failed tab before reposting.",
     ].join("\n");
-    try {
-      const response = await api(
-        telegram(token) + "/sendMessage",
-        undefined,
-        json({ chat_id, text }),
-      );
-      if (!response.result?.message_id) throw new Error("Missing alert receipt");
-    } catch {
-      console.warn("Telegram alert failed for post %s.", post.id);
-    }
+    await sendAlert(text, "post " + post.id);
   }
 }
 
@@ -99,6 +84,8 @@ export async function deliver(id: string) {
     if (!started) return;
     dispatched = true;
     remoteId = await started.response;
+    if (post.automation && !/^\d{1,50}$/.test(remoteId))
+      throw new InputError("Delivery uncertain. Check Instagram before reposting.");
   } catch (error) {
     if (error instanceof RetryableError && post.retryCount < backoff.length) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
@@ -126,7 +113,9 @@ export async function deliver(id: string) {
           : "Could not prepare delivery. Check the database and media before retrying.";
     return persistOutcome(id, () => failDelivery(claim, detail));
   }
-  await persistOutcome(id, () => saveReceipt(revision, remoteId));
+  const save = () => saveReceipt(revision, remoteId, post.automation);
+  // Disconnect must either cancel the post first or see and pause its new rule.
+  await persistOutcome(id, () => post.automation ? withAccountLock(accountId, save) : save());
 }
 
 // Recovery in another Next.js bundle must not race a known outcome waiting on Postgres.
@@ -152,12 +141,24 @@ async function persistOutcome(id: string, write: () => Promise<unknown>) {
   }
 }
 
-async function saveReceipt(revision: SQL, remoteId: string) {
-  const [published] = await db
+async function saveReceipt(revision: SQL, remoteId: string, automation: Post["automation"]) {
+  const publish = (tx: Pick<typeof db, "update">) => tx
     .update(posts)
     .set({ status: "published", remoteId, updatedAt: new Date() })
     .where(and(revision, eq(posts.status, "sending")))
-    .returning({ id: posts.id });
+    .returning({ accountId: posts.accountId });
+  // The receipt and its media-specific rule must become visible together.
+  const [published] = automation
+    ? await db.transaction(async (tx) => {
+        const rows = await publish(tx);
+        const accountId = rows[0]?.accountId;
+        if (accountId) {
+          const { keyword, reply, dm } = automation;
+          await tx.insert(rules).values({ accountId, keyword, reply, dm, enabled: true, mediaId: remoteId });
+        }
+        return rows;
+      })
+    : await publish(db);
   // A late receipt helps reconciliation, but cannot reverse recovery or cancellation.
   if (!published)
     await db

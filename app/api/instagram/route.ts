@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, isNotNull } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
 import { matchRule } from "../../../lib/service";
 import { equal } from "../../../lib/security";
@@ -69,6 +69,15 @@ export async function POST(req: Request) {
       if (c && !comments.has(c.id)) comments.set(c.id, c);
     }
     if (!comments.size) continue;
+    // A new Reel can receive comments before its publish response arrives.
+    // Request redelivery before claiming anything or applying a profile-wide fallback.
+    const [pending] = await db.select({ id: posts.id }).from(posts)
+      .innerJoin(accounts, eq(posts.accountId, accounts.id))
+      .where(and(
+        eq(accounts.externalId, entry.id), eq(accounts.channel, "instagram"),
+        eq(posts.status, "sending"), isNotNull(posts.automation),
+      )).limit(1);
+    if (pending) return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
     const queued = await db.transaction(async (tx) => {
       // Claim even when nothing matches. A replay must never apply a later rule.
       const claimed = await tx
@@ -110,6 +119,8 @@ export async function POST(req: Request) {
               accountId: rule.accountId,
               channel: "instagram" as const,
               commentId: c.id,
+              ruleId: rule.id,
+              sourceMediaId: c.media.id,
               status: "scheduled" as const,
               scheduledAt: new Date(),
               requestId: [entry.id, c.id, kind].join(":"),

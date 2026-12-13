@@ -16,6 +16,17 @@ function editTarget(id: string | undefined, revision: number | undefined, source
   if (!id || !revision) throw new InputError("Use both id and revision from " + source + " to edit.");
   return { id, revision, nextRevision: revision + 1 };
 }
+const messages = {
+  keyword: z.string().trim().min(1).max(100),
+  reply: z.string().trim().min(1).max(1000).optional(),
+  dm: z.string().trim().min(1).max(1000).optional(),
+};
+function checkMessages({ reply, dm }: { reply?: string; dm?: string }, enabled: boolean) {
+  if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
+  if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
+    throw new InputError("Set up Instagram webhooks before enabling this rule.");
+}
+
 export const postInput = z.object({
   revision,
   id: z.uuid().optional().describe("Existing draft or scheduled post to replace. Omit to create."),
@@ -28,19 +39,28 @@ export const postInput = z.object({
   channel: z.enum(channels),
   body: z.string().trim().min(1).max(4096),
   kind: z.enum(["text", "image", "video"]),
+  automation: z.strictObject({ ...messages, enabled: z.literal(true) }).optional(),
   mediaUrl: z
-    .url({ protocol: /^https$/ })
+    .url({ protocol: /^https?$/ })
     .max(4096)
     .optional(),
   action: z.enum(["draft", "schedule", "publish"]),
   scheduledAt: z.iso.datetime({ offset: true }).optional(),
 });
 export async function savePost(input: z.infer<typeof postInput>) {
-  const { id, revision, requestId, accountId, channel, body, kind, mediaUrl, action, scheduledAt } =
-    postInput.parse(input);
+  const {
+    id, revision, requestId, accountId, channel, body, kind, mediaUrl, action, scheduledAt, automation,
+  } = postInput.parse(input);
   const edit = editTarget(id, revision, "list_posts");
   if (id && requestId) throw new InputError("Omit requestId when editing a post.");
   const draft = action === "draft";
+  if (automation && (draft || channel !== "instagram"))
+    throw new InputError("Only scheduled or immediate Instagram posts can enable replies.");
+  if (mediaUrl && !mediaUrl.startsWith("https://")) {
+    const base = process.env.APP_URL;
+    if (!draft || !base || !mediaUrl.startsWith(base + "/api/media/"))
+      throw new InputError("Use a public HTTPS media URL for delivery.");
+  }
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
   if (!id && !draft && !requestId)
     throw new InputError("Provide a fresh requestId UUID for a new delivery.");
@@ -61,6 +81,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
     body,
     kind,
     mediaUrl: mediaUrl ?? null,
+    automation: automation ?? null,
     status: draft ? ("draft" as const) : ("scheduled" as const),
     scheduledAt: draft ? null : time,
     retryAt: null,
@@ -70,6 +91,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
   };
   // Edits and queue transitions change the row, but a retry must match the original request.
   const original = [action, accountId, channel, kind, body, mediaUrl, scheduledAt && +time];
+  if (automation) original.push(JSON.stringify(automation));
   const requestHash =
     requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
   async function existingRequest() {
@@ -83,6 +105,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
   }
   const existing = await existingRequest();
   if (existing) return existing;
+  if (automation) checkMessages(automation, true);
   if (action === "schedule" && (!scheduledAt || time.getTime() <= Date.now()))
     throw new InputError("Choose a future time with a timezone.");
   const [post] = await db.transaction(async (tx) => {
@@ -144,11 +167,9 @@ export const ruleInput = z.strictObject({
   revision,
   id: z.uuid().optional(),
   accountId: z.uuid(),
-  keyword: z.string().trim().min(1).max(100),
+  ...messages,
   mediaId: z.string().regex(/^\d+$/).max(50).optional(),
   profileWide: z.boolean().optional().describe("Set true to target all posts and Reels. Omit mediaId."),
-  reply: z.string().trim().min(1).max(1000).optional(),
-  dm: z.string().trim().min(1).max(1000).optional(),
   enabled: z.boolean(),
 });
 export async function saveRule(input: z.infer<typeof ruleInput>) {
@@ -158,9 +179,7 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
   if (mediaId && profileWide) throw new InputError("Choose either mediaId or profileWide.");
   if (enabled && !mediaId && !profileWide)
     throw new InputError("Provide a mediaId or set profileWide to true for all posts and Reels.");
-  if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
-  if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
-    throw new InputError("Set up Instagram webhooks before enabling this rule.");
+  checkMessages({ reply, dm }, enabled);
   const data = {
     accountId,
     keyword,

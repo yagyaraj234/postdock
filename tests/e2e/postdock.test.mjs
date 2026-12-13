@@ -40,6 +40,7 @@ const environment = {
   LINKEDIN_APP_SECRET: secret(),
   THREADS_APP_ID: "threads",
   THREADS_APP_SECRET: secret(),
+  MEDIA_DIR: join(dir, "media"),
   RECEIPTS: join(dir, "receipts"),
 };
 let server, client;
@@ -113,6 +114,7 @@ async function reset() {
 before(async () => {
   await reset();
   await start();
+  await eventually(async () => (await fetch(base + "/api/scheduler")).status === 204);
 });
 afterEach(reset);
 after(async () => {
@@ -1365,6 +1367,48 @@ test("MCP requires an explicit profile-wide target on enabled creates and replac
   assert.equal(all.mediaId, null);
   assert.equal(all.enabled, true);
   assert.equal(all.revision, reel.revision + 1);
+});
+
+test("a scheduled Reel activates its rule only on publication and attributes replayed replies", async () => {
+  const [a, b] = await instagramPair();
+  const automation = { keyword: "link", reply: "Sent", dm: "Reel link", enabled: true };
+  const input = {
+    channel: "instagram", accountId: a.id, kind: "video", body: "New Reel", automation,
+    action: "schedule", scheduledAt: "2035-05-04T10:00:00+05:30",
+    mediaUrl: "https://example.test/clip.mp4", requestId: randomUUID(),
+  };
+  await assert.rejects(call("save_post", { ...input, automation: { ...automation, profileWide: true } }));
+  await assert.rejects(call("save_post", { ...input, automation: { keyword: "link", enabled: true } }));
+  await assert.rejects(call("save_post", { ...input, action: "draft", scheduledAt: undefined }));
+  const post = await call("save_post", input);
+  assert.deepEqual(await call("list_rules"), []);
+  await assert.rejects(call("save_post", { ...input, automation: { ...automation, dm: "Other" } }), /request ID/);
+  const payload = event(a, { id: "888", media: { id: "701" } });
+  const sql = postgres(target.href);
+  try {
+    await sql`update posts set status = 'sending' where id = ${post.id}`;
+    assert.equal((await webhook(payload)).status, 503);
+    await sql`update posts set status = 'scheduled' where id = ${post.id}`;
+  } finally {
+    await sql.end();
+  }
+  await call("save_post", {
+    ...input, id: post.id, revision: post.revision,
+    action: "publish", scheduledAt: undefined, requestId: undefined,
+  });
+  const rule = await eventually(async () => (await call("list_rules"))[0]);
+  assert.equal(rule.accountId, a.id);
+  assert.equal(rule.mediaId, "701");
+  assert.equal(rule.enabled, true);
+  assert.equal((await call("save_post", input)).status, "published");
+  assert.equal((await call("list_rules")).length, 1);
+  await call("save_rule", { ...automation, accountId: b.id, mediaId: "701" });
+  await Promise.all([webhook(payload), webhook(payload), webhook(event(a, { id: "889" }))]);
+  await eventually(async () => (await call("list_posts", { status: "published" })).length === 3);
+  const replies = (await call("list_posts")).filter((r) => r.commentId);
+  assert.deepEqual(replies.map((r) => r.kind).sort(), ["private", "reply"]);
+  assert.ok(replies.every((r) => r.accountId === a.id && r.ruleId === rule.id && r.sourceMediaId === "701"));
+  assert.equal(deliveries().filter((d) => d.account).length, 2);
 });
 
 test("overlapping Instagram rules target one profile, prefer specific media and deduplicate simultaneous replays", async () => {

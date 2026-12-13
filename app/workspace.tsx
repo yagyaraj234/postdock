@@ -1,23 +1,15 @@
 "use client";
-import { startTransition, useEffect, useMemo, useState, useRef, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { createContext, useContext, startTransition, useEffect, useMemo, useState, useRef, type FormEvent } from "react";
+import { usePathname, useRouter } from "next/navigation";
 
 import {
-  CalendarDays,
-  List,
-  ChevronLeft,
-  ChevronRight,
-  Plus,
   ArrowRight,
   Send,
   Clock3,
   Image as ImageIcon,
   Video,
   Type,
-  Globe2,
 } from "lucide-react";
-import { Calendar } from "@/components/ui/calendar";
-import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
@@ -43,7 +35,6 @@ import {
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -51,47 +42,36 @@ import {
   SelectContent,
   SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MediaLibrary } from "./media-library";
-import { Batch } from "./batch";
-import { Analytics } from "./analytics";
-import { AgentSetup } from "./agent-setup";
-import { Artwork, Icon } from "./art";
-import { Navigation, pageFromUrl, pageUrl, type Page } from "./navigation";
-import {
-  accountStatus,
-  Accounts,
-  Automations,
-  RowActions,
-  SearchBox,
-  type Removal,
-} from "./collections";
+import { Icon } from "./art";
+import { Navigation } from "./navigation";
+import { pageForPath, pageUrl, type Page } from "./dashboard-pages";
+import { accountStatus, type Removal } from "./collections";
 import { change, media, planner } from "./actions";
 import { channels, type Channel, names, postLimit, plannerTabs as tabs } from "../lib/channels";
 import type { Account, Post, Rule } from "../lib/schema";
 
 type Tab = (typeof tabs)[number];
 
-type Props = { accounts?: Account[]; readAt: number; rules?: Rule[]; email: string; base: string };
-const dateLabel = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+type Props = { children: React.ReactNode; accounts?: Account[]; readAt: number; rules?: Rule[]; email: string; base: string };
+export const dateLabel = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 function localDate(d: Date) {
   return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
-function add(d: Date, n: number) {
+export function add(d: Date, n: number) {
   const day = new Date(d);
   day.setDate(day.getDate() + n);
   return day;
 }
-function unconfirmed(p: Post) {
+export function unconfirmed(p: Post) {
   return p.status === "failed" && /uncertain|interrupted|missing receipt/i.test(p.error ?? "");
 }
 
-function AccountOption({ account }: { account: Account }) {
+export function AccountOption({ account }: { account: Account }) {
   return (
     <SelectItem value={account.id}>
       <span className="account-name">{account.name}</span>
@@ -250,70 +230,26 @@ function RuleTarget({
   );
 }
 
-export function Dashboard(props: Props) {
-  const { accounts = [], rules, email, base, readAt } = props;
-  const canAutomate = !!props.accounts && !!rules;
-  const router = useRouter();
-  const [page, setPage] = useState<Page>("Planner");
+function usePlanner(page: Page, accountsAvailable: boolean, readAt: number) {
   const [tab, setTab] = useState<Tab>("Upcoming");
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Date>();
   const [date, setDate] = useState<Date>();
-  const [modal, setModal] = useState<"post" | "account" | "rule" | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  const [removal, setRemoval] = useState<Removal>();
   const [query, setQuery] = useState("");
   const [newest, setNewest] = useState(false);
   const [calendar, setCalendar] = useState(true);
   const [picking, setPicking] = useState(false);
-  const [channel, setChannel] = useState<Channel>("instagram");
-  const [editing, setEditing] = useState<Post>();
-  const [destinations, setDestinations] = useState<Partial<Record<Channel, string>>>({});
-  const [enabled, setEnabled] = useState(false);
-  const [rule, setRule] = useState<Rule>();
-  const [kind, setKind] = useState<Post["kind"]>("text");
-  const [body, setBody] = useState("");
-  const [mediaUrl, setMediaUrl] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [attach, setAttach] = useState(false);
-  const [mode, setMode] = useState("schedule");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [requestId, setRequestId] = useState("");
+  useEffect(() => setDate(new Date()), []);
+  function reset() {
+    setPicking(false);
+    setQuery("");
+    setSelected(undefined);
+    setFilter("");
+  }
   useEffect(() => {
-    setDate(new Date());
-    const flow = new URLSearchParams(location.search).get("connection");
-    if (!flow) setPage(pageFromUrl());
-    if (flow) {
-      setPage("Accounts");
-      setNotice(
-        flow === "success"
-          ? "Account connected."
-          : flow === "setup"
-            ? "Set the app ID and secret in your server environment, then restart Postdock."
-            : flow === "renewal"
-              ? "LinkedIn did not grant renewal. Your account is unchanged. Disconnect first to remove renewal."
-              : "Connection failed. Check permissions and try again.",
-      );
-      history.replaceState(null, "", pageUrl("Accounts"));
-    }
-    function restore() {
-      setPage(pageFromUrl());
-      setFilter("");
-      setQuery("");
-      setSelected(undefined);
-      setNotice("");
-      setError("");
-      setPicking(false);
-      setModal(null);
-      setRemoval(undefined);
-    }
-    window.addEventListener("popstate", restore);
-    return () => window.removeEventListener("popstate", restore);
-  }, []);
+    if (page !== "Planner") reset();
+  }, [page]);
   const monday = useMemo(() => date && add(date, -((date.getDay() + 6) % 7)), [date]);
-  const accountsAvailable = !!props.accounts;
   const scope = useMemo(() => {
     if (!monday || page !== "Planner") return;
     const start = new Date(monday);
@@ -346,12 +282,85 @@ export function Dashboard(props: Props) {
     };
   }, [scope, offset, readAt]);
   const data = result && result.scope === scope && result.offset === offset ? result.data : undefined;
+  const canPost = accountsAvailable && (scope ? !!data : result?.data !== null);
+  return {
+    date, setDate, monday, tab, setTab, filter, setFilter, selected, setSelected,
+    query, setQuery, newest, setNewest, calendar, setCalendar, picking, setPicking,
+    data, canPost, scope, setCursor, reset,
+  };
+}
+
+const DashboardContext = createContext<{
+  accounts?: Account[];
+  rules?: Rule[];
+  base: string;
+  active: Account[];
+  busy: boolean;
+  planner: ReturnType<typeof usePlanner>;
+  addAccount: (channel: Channel) => void;
+  automate: (rule?: Rule) => void;
+  compose: (post?: Post) => void;
+  duplicate: (post: Post) => Promise<void>;
+  go: (page: Page) => void;
+  setRemoval: (removal: Removal) => void;
+} | null>(null);
+
+export function useDashboard() {
+  const dashboard = useContext(DashboardContext);
+  if (!dashboard) throw new Error("Dashboard layout required");
+  return dashboard;
+}
+
+export function Dashboard(props: Props) {
+  const { accounts = [], rules, email, base, readAt } = props;
+  const canAutomate = !!props.accounts && !!rules;
+  const router = useRouter();
+  const page = pageForPath(usePathname());
+  const plan = usePlanner(page, !!props.accounts, readAt);
+  const { data, canPost, filter, selected, picking, setFilter, setTab, setNewest, setDate, reset } = plan;
+  const [modal, setModal] = useState<"post" | "account" | "rule" | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const [removal, setRemoval] = useState<Removal>();
+  const [channel, setChannel] = useState<Channel>("instagram");
+  const [editing, setEditing] = useState<Post>();
+  const [destinations, setDestinations] = useState<Partial<Record<Channel, string>>>({});
+  const [enabled, setEnabled] = useState(false);
+  const [rule, setRule] = useState<Rule>();
+  const [kind, setKind] = useState<Post["kind"]>("text");
+  const [body, setBody] = useState("");
+  const [mediaUrl, setMediaUrl] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [attach, setAttach] = useState(false);
+  const [mode, setMode] = useState("schedule");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [requestId, setRequestId] = useState("");
+  useEffect(() => {
+    setError("");
+    setModal(null);
+    setRemoval(undefined);
+    const flow = page === "Accounts" && new URLSearchParams(location.search).get("connection");
+    if (!flow) {
+      setNotice("");
+      return;
+    }
+    setNotice(
+      flow === "success"
+        ? "Account connected."
+        : flow === "setup"
+          ? "Set the app ID and secret in your server environment, then restart Postdock."
+          : flow === "renewal"
+            ? "LinkedIn did not grant renewal. Your account is unchanged. Disconnect first to remove renewal."
+            : "Connection failed. Check permissions and try again.",
+    );
+    router.replace(pageUrl("Accounts"));
+  }, [page, router]);
   const missing = [
     !props.accounts && "accounts",
     data === null && "posts",
     !rules && "rules",
   ].filter(Boolean);
-  const canPost = !!props.accounts && (scope ? !!data : result?.data !== null);
   const next = accounts.reduce((time, a) =>
     a.connected && a.expiresAt && +a.expiresAt > Date.now()
       ? Math.min(time, +a.expiresAt) : time, data?.next ?? Infinity);
@@ -368,17 +377,12 @@ export function Dashboard(props: Props) {
       window.removeEventListener("focus", refresh);
     };
   }, [data, next, router]);
-  if (!date || !monday) return <Skeleton className="m-4 h-12" aria-label="Opening Postdock" />;
-  const week = Array.from({ length: 7 }, (_, i) => add(monday, i));
+  if (!plan.date) return <Skeleton className="m-4 h-12" aria-label="Opening Postdock" />;
   const active = accounts.filter((a) => accountStatus(a) === "Connected");
   const account = (id: string | null) => accounts.find((a) => a.id === id);
   const go = (value: Page) => {
-    if (page !== value) history.pushState(null, "", pageUrl(value));
-    setPage(value);
-    setPicking(false);
-    setQuery("");
-    setSelected(undefined);
-    setFilter("");
+    if (page !== value) router.push(pageUrl(value));
+    reset();
     setError("");
     setNotice("");
   };
@@ -540,7 +544,6 @@ export function Dashboard(props: Props) {
     (selected && selected > new Date() ? selected : new Date(Date.now() + 3600000));
   const max = postLimit(channel, kind);
   const preferredAccount = editing?.accountId ?? filter;
-  const showWeek = tab === "Upcoming" && calendar;
   const confirmLabel =
     removal?.action === "cancel"
       ? "Cancel post"
@@ -595,318 +598,12 @@ export function Dashboard(props: Props) {
               {error}
             </p>
           )}
-          {page === "Planner" && data !== null && (
-            <Tabs
-              value={tab}
-              onValueChange={(t) => {
-                setTab(t as Tab);
-                setNewest(t !== "Upcoming");
-                setSelected(undefined);
-              }}
-              className="gap-0"
-            >
-              <div className="overflow-x-auto border-b px-2 py-1 sm:px-4">
-                <TabsList variant="line" aria-label="Post status">
-                  {tabs.map((t) => (
-                    <TabsTrigger key={t} value={t}>
-                      {t}
-                      <small>{data?.counts[t] ?? "…"}</small>
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </div>
-              <TabsContent value={tab} key={tab}>
-                <div className="tools">
-                  <SearchBox query={query} change={(v) => setQuery(v.slice(0, 8192))} placeholder="Search posts" />
-                  <Select
-                    value={filter || "all"}
-                    onValueChange={(v) => setFilter(v === "all" ? "" : v)}
-                  >
-                    <SelectTrigger aria-label="Filter by account">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper" align="start">
-                      <SelectGroup>
-                        <SelectItem value="all">All accounts</SelectItem>
-                      </SelectGroup>
-                      {channels.map((c) => (
-                        <SelectGroup key={c}>
-                          <SelectLabel>{names[c]}</SelectLabel>
-                          <SelectItem value={c}>All {names[c]}</SelectItem>
-                          {accounts
-                            .filter((a) => a.channel === c)
-                            .map((a) => (
-                              <AccountOption key={a.id} account={a} />
-                            ))}
-                        </SelectGroup>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select
-                    value={newest ? "new" : "old"}
-                    onValueChange={(v) => setNewest(v === "new")}
-                  >
-                    <SelectTrigger aria-label="Sort posts">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper" align="start">
-                      <SelectGroup>
-                        <SelectItem value="old">Oldest first</SelectItem>
-                        <SelectItem value="new">Newest first</SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <Batch accounts={active} onDone={() => {
-                    go("Planner");
-                    setTab("Upcoming");
-                    setNewest(false);
-                  }} />
-                  {tab === "Upcoming" && (
-                    <div className="ml-auto flex gap-1">
-                      <Button
-                        size="icon"
-                        variant={calendar ? "secondary" : "ghost"}
-                        aria-label="Calendar view"
-                        aria-pressed={calendar}
-                        onClick={() => setCalendar(true)}
-                      >
-                        <CalendarDays />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant={!calendar ? "secondary" : "ghost"}
-                        aria-label="List view"
-                        aria-pressed={!calendar}
-                        onClick={() => {
-                          setCalendar(false);
-                          setSelected(undefined);
-                        }}
-                      >
-                        <List />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-                {showWeek && (
-                  <section className="border-b px-3 py-3 sm:px-5">
-                    <div className="mb-3 flex flex-wrap items-center gap-1">
-                      <Button
-                        size="icon-sm"
-                        variant="outline"
-                        aria-label="Previous week"
-                        onClick={() => {
-                          setDate(add(date, -7));
-                          setSelected(undefined);
-                        }}
-                      >
-                        <ChevronLeft />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="outline"
-                        aria-label="Next week"
-                        onClick={() => {
-                          setDate(add(date, 7));
-                          setSelected(undefined);
-                        }}
-                      >
-                        <ChevronRight />
-                      </Button>
-                      <Popover open={picking} onOpenChange={setPicking}>
-                        <PopoverTrigger asChild>
-                          <Button aria-label="Jump to date" variant="ghost" size="sm">
-                            {date.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent className="w-auto p-0" align="start">
-                          <Calendar
-                            mode="single"
-                            weekStartsOn={1}
-                            defaultMonth={date}
-                            selected={selected}
-                            onSelect={(d) => {
-                              if (d) {
-                                d.setHours(date.getHours(), date.getMinutes());
-                                setDate(d);
-                              }
-                              setSelected(d);
-                              setPicking(false);
-                            }}
-                          />
-                        </PopoverContent>
-                      </Popover>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setDate(new Date());
-                          setSelected(undefined);
-                        }}
-                      >
-                        Today
-                      </Button>
-                      <small className="ml-auto hidden items-center gap-1 sm:flex">
-                        <Globe2 className="size-3" />
-                        {Intl.DateTimeFormat().resolvedOptions().timeZone}
-                      </small>
-                    </div>
-                    <div className="week">
-                      {week.map((d, i) => {
-                        const today = d.toDateString() === new Date().toDateString(),
-                          chosen = selected?.toDateString() === d.toDateString();
-                        const count = data?.days[i];
-                        return (
-                          <Button
-                            variant="ghost"
-                            key={+d}
-                            aria-label={
-                              d.toLocaleDateString("en-US", { dateStyle: "full" }) +
-                              ", " +
-                              (count ?? "Loading") +
-                              " upcoming"
-                            }
-                            aria-pressed={chosen}
-                            aria-current={today ? "date" : undefined}
-                            onClick={() => setSelected(chosen ? undefined : d)}
-                          >
-                            <small>{d.toLocaleDateString("en-US", { weekday: "short" })}</small>
-                            <b>{d.getDate()}</b>
-                            {!!count && <i />}
-                          </Button>
-                        );
-                      })}
-                    </div>
-                    {selected && (
-                      <div className="mt-2 flex items-center gap-2">
-                        {dateLabel(selected)}
-                        <Button variant="link" onClick={() => setSelected(undefined)}>
-                          Show all
-                        </Button>
-                      </div>
-                    )}
-                  </section>
-                )}
-                {!data ? (
-                  <Skeleton className="m-4 h-12" aria-label="Loading posts" />
-                ) : !data.rows.length ? (
-                  query.trim() ? (
-                    <Empty>
-                      No matching posts.
-                      <Button variant="outline" onClick={() => setQuery("")}>
-                        Clear search
-                      </Button>
-                    </Empty>
-                  ) : (
-                    <Empty className="min-h-[45vh]">
-                      <EmptyHeader>
-                        <Artwork />
-                        <EmptyTitle>
-                          {tab === "Upcoming"
-                            ? selected
-                              ? "No posts on " + dateLabel(selected)
-                              : "No upcoming posts"
-                            : "No " + tab.toLowerCase() + (tab === "Drafts" ? "" : " posts")}
-                        </EmptyTitle>
-                        <EmptyDescription>
-                          {tab === "Upcoming"
-                            ? "Schedule a post to see it here."
-                            : tab === "Drafts"
-                              ? "Save a draft to finish it later."
-                              : tab === "Failed"
-                                ? "Posts with delivery problems will appear here."
-                                : tab === "Cancelled"
-                                  ? "Posts you cancel will appear here."
-                                  : "Posts appear here after the platform confirms delivery."}
-                        </EmptyDescription>
-                      </EmptyHeader>
-                      {(tab === "Upcoming" || tab === "Drafts") && (
-                        <Button disabled={!canPost} onClick={() => compose()}>
-                          <Plus />
-                          Create post
-                        </Button>
-                      )}
-                    </Empty>
-                  )
-                ) : (
-                  <div className="posts">
-                    {data.rows.map((p) => (
-                      <article
-                        key={p.id}
-                        className="flex items-start gap-3 border-b px-4 py-4 hover:bg-muted/40 sm:px-6"
-                      >
-                        <Icon channel={p.channel} />
-                        <div className="min-w-0 flex-1 wrap-anywhere">
-                          <b>
-                            {account(p.accountId)?.name ?? names[p.channel]} · {p.kind}
-                          </b>
-                          <small>
-                            <span className="status" data-state={p.status}>
-                              {unconfirmed(p)
-                                ? "Unconfirmed"
-                                : p.status}
-                            </span>{" "}
-                            {(p.scheduledAt ?? p.updatedAt).toLocaleString()}
-                            {p.remoteId && " · ID " + p.remoteId}
-                            {p.status === "failed" && " · Post " + p.id}
-                          </small>
-                          <p>{p.body}</p>
-                          {p.mediaUrl && <small>{p.mediaUrl}</small>}
-                          {p.automation && p.status === "scheduled" && (
-                            <small>After publication · Reply rule for “{p.automation.keyword}”</small>
-                          )}
-                          {p.retryAt ? (
-                            <small>
-                              {p.error} Retry {p.retryCount} at {p.retryAt.toLocaleString()}
-                            </small>
-                          ) : (
-                            p.error && <p role="alert">{p.error}</p>
-                          )}
-                          {!p.commentId && ["failed", "published", "cancelled"].includes(p.status) && (
-                            <Button variant="outline" size="sm" className="mt-2" disabled={busy || !canPost}
-                              onClick={() => duplicate(p)}>
-                              Copy to draft
-                            </Button>
-                          )}
-                        </div>
-                        {["draft", "scheduled"].includes(p.status) && (
-                          <RowActions
-                            kind="post"
-                            edit={!canPost || p.commentId ? undefined : () => compose(p)}
-                            remove={() => setRemoval({ action: "cancel", id: p.id, revision: p.revision, name: p.body })}
-                          />
-                        )}
-                      </article>
-                    ))}
-                  </div>
-                )}
-                {data && data.total > data.pageSize && (
-                  <nav aria-label="Post pages" className="flex items-center justify-center gap-3 py-4">
-                    <Button
-                      variant="outline" size="sm" disabled={!data.start}
-                      onClick={() => setCursor({ scope, offset: data.start - data.pageSize })}
-                    >
-                      Previous
-                    </Button>
-                    <small>{data.start + 1}–{data.start + data.rows.length} of {data.total}</small>
-                    <Button
-                      variant="outline" size="sm" disabled={data.start + data.rows.length >= data.total}
-                      onClick={() => setCursor({ scope, offset: data.start + data.pageSize })}
-                    >
-                      Next
-                    </Button>
-                  </nav>
-                )}
-              </TabsContent>
-            </Tabs>
-          )}
-          {page === "Accounts" && props.accounts && (
-            <Accounts accounts={accounts} connect={addAccount} remove={setRemoval} />
-          )}
-          {page === "Automations" && rules && (
-            <Automations accounts={accounts} rules={rules} edit={canAutomate ? automate : undefined} remove={setRemoval} />
-          )}
-          {page === "Analytics" && props.accounts && <Analytics accounts={accounts} />}
-          {page === "MCP server" && <AgentSetup base={base} />}
+          <DashboardContext value={{
+            accounts: props.accounts, rules, base, active, busy, planner: plan,
+            addAccount, automate, compose, duplicate, go, setRemoval,
+          }}>
+            {props.children}
+          </DashboardContext>
         </main>
       </Navigation>
 

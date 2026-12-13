@@ -18,12 +18,12 @@ import {
 export async function signIn(_: string, data: FormData) {
   const error = await login(String(data.get("email")), String(data.get("password")));
   if (error) return error;
-  revalidatePath("/");
+  revalidatePath("/(dashboard)", "layout");
   return "";
 }
 export async function signOut() {
   await logout();
-  revalidatePath("/");
+  revalidatePath("/(dashboard)", "layout");
 }
 export async function change(action: string, input: unknown) {
   if (!(await signedIn())) return "Session expired. Reload to sign in.";
@@ -50,7 +50,7 @@ export async function change(action: string, input: unknown) {
       default:
         return "Unknown action.";
     }
-    revalidatePath("/");
+    revalidatePath("/(dashboard)", "layout");
     return "";
   } catch (e) {
     return explain(e);

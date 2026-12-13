@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   CalendarDays,
   ChartColumn,
@@ -49,22 +50,11 @@ import { Badge } from "@/components/ui/badge";
 import { PolicyLinks } from "./policy-links";
 import { Brand, Icon, setTheme } from "./art";
 import { signOut } from "./actions";
+import { pageNames, pageUrl, type Page } from "./dashboard-pages";
 import { channels, type Channel, names } from "../lib/channels";
 import type { Account } from "../lib/schema";
 
 const pages = { Planner: CalendarDays, Automations: Zap, Accounts: UsersRound, Analytics: ChartColumn, "MCP server": Plug };
-export type Page = keyof typeof pages;
-const pageNames = Object.keys(pages) as Page[];
-export function pageFromUrl() {
-  const slug = new URLSearchParams(location.search).get("page");
-  return pageNames.find((p) => slugFor(p) === slug) ?? "Planner";
-}
-function slugFor(page: Page) {
-  return page.toLowerCase().replace(" ", "-");
-}
-export function pageUrl(page: Page) {
-  return page === "Planner" ? "/" : "?page=" + slugFor(page);
-}
 
 export function Navigation({
   page,
@@ -113,14 +103,16 @@ export function Navigation({
     return (
       <SidebarMenuItem key={p}>
         <SidebarMenuButton
+          asChild
           isActive={page === p}
           aria-current={page === p ? "page" : undefined}
           tooltip={p}
           aria-label={p}
-          onClick={() => navigate(p)}
         >
-          <Glyph />
-          <span>{p}</span>
+          <Link href={pageUrl(p)} onNavigate={() => setOpenMobile(false)}>
+            <Glyph />
+            <span>{p}</span>
+          </Link>
         </SidebarMenuButton>
       </SidebarMenuItem>
     );

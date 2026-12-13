@@ -1,5 +1,6 @@
-import { Fragment, useState } from "react";
-import { ChevronDown, Ellipsis, Plus, Search, SquarePen, Trash2, X } from "lucide-react";
+import { useState } from "react";
+import { Ellipsis, Plus, Search, SquarePen, Trash2, X } from "lucide-react";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -134,172 +135,149 @@ export function Accounts({
   remove,
 }: {
   accounts: Account[];
-  connect: (c: Channel) => void;
+  connect: (c?: Channel) => void;
   remove: (r: Removal) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("");
-  const [collapsed, setCollapsed] = useState<Channel[]>([]);
-  const rows = channels
-    .map((c) => {
-      const all = accounts.filter((a) => a.channel === c);
-      const profiles = all.filter(
-        (a) =>
-          (!filter || accountStatus(a) === filter) &&
-          [a.name, a.externalId, names[c]]
-            .join(" ")
-            .toLowerCase()
-            .includes(query.trim().toLowerCase()),
-      );
-      return {
-        c,
-        profiles,
-        empty:
-          !all.length &&
-          (!filter || filter === "Disconnected") &&
-          names[c].toLowerCase().includes(query.trim().toLowerCase()),
-      };
-    })
-    .filter((r) => r.empty || r.profiles.length);
+  const [platform, setPlatform] = useState("all");
+  const [filter, setFilter] = useState("current");
+  if (!accounts.length)
+    return (
+      <Empty className="min-h-[62vh]">
+        <EmptyHeader>
+          <EmptyTitle>No connected accounts yet</EmptyTitle>
+          <EmptyDescription>Add a profile or Telegram chat to start publishing.</EmptyDescription>
+        </EmptyHeader>
+        <Button onClick={() => connect()}>
+          <Plus />
+          Connect your first account
+        </Button>
+      </Empty>
+    );
+  const term = query.trim().toLowerCase();
+  const rows = accounts.filter((a) =>
+    (platform === "all" || a.channel === platform) &&
+    (filter === "current" ? a.connected : accountStatus(a) === filter) &&
+    [a.name, a.externalId, names[a.channel]].join(" ").toLowerCase().includes(term),
+  );
+  const filtered = term || platform !== "all" || filter !== "current";
   return (
     <>
       <div className="tools">
-        <SearchBox
-          placeholder="Search accounts"
-          query={query}
-          change={(v) => {
-            setQuery(v);
-            setCollapsed([]);
-          }}
-        />
-        <Select
-          value={filter || "all"}
-          onValueChange={(value) => {
-            setFilter(value === "all" ? "" : value);
-            setCollapsed([]);
-          }}
-        >
+        <SearchBox placeholder="Search accounts" query={query} change={setQuery} />
+        <Select value={platform} onValueChange={setPlatform}>
+          <SelectTrigger aria-label="Filter by platform">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="start">
+            <SelectGroup>
+              <SelectItem value="all">All platforms</SelectItem>
+              {channels.map((c) => (
+                <SelectItem key={c} value={c}>{names[c]}</SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <Select value={filter} onValueChange={setFilter}>
           <SelectTrigger aria-label="Filter by status">
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" align="start">
             <SelectGroup>
-              <SelectItem value="all">All statuses</SelectItem>
+              <SelectItem value="current">Current accounts</SelectItem>
               {["Connected", "Expired", "Disconnected"].map((status) => (
-                <SelectItem key={status} value={status}>
-                  {status}
-                </SelectItem>
+                <SelectItem key={status} value={status}>{status}</SelectItem>
               ))}
             </SelectGroup>
           </SelectContent>
         </Select>
       </div>
-      <Table className="records">
-        <Columns labels={["Platform", "Profiles", "Status"]} />
-        <TableBody>
-          {rows.map(({ c, profiles }) => {
-            const expanded = !collapsed.includes(c);
-            const count = profiles.filter((a) => accountStatus(a) === "Connected").length;
-            return (
-              <Fragment key={c}>
-                <TableRow className="platform-row">
-                  <TableCell>
-                    {profiles.length ? (
-                      <Button
-                        variant="ghost"
-                        className="-ml-2"
-                        aria-expanded={expanded}
-                        onClick={() =>
-                          setCollapsed(
-                            expanded ? [...collapsed, c] : collapsed.filter((v) => v !== c),
-                          )
-                        }
-                      >
-                        <Icon channel={c} />
-                        {names[c]}
-                        <ChevronDown className={expanded ? "" : "-rotate-90"} />
-                      </Button>
-                    ) : (
-                      <span className="flex items-center gap-2 font-medium">
-                        <Icon channel={c} />
-                        {names[c]}
-                      </span>
-                    )}
+      {!rows.length ? (
+        <Empty>
+          {filtered ? (
+            <>
+              No matching accounts.
+              <Button variant="outline" onClick={() => {
+                setQuery("");
+                setPlatform("all");
+                setFilter("current");
+              }}>
+                Clear filters
+              </Button>
+            </>
+          ) : (
+            <>
+              No connected accounts.
+              <Button variant="outline" onClick={() => setFilter("Disconnected")}>
+                View disconnected accounts
+              </Button>
+            </>
+          )}
+        </Empty>
+      ) : (
+        <Table className="records">
+          <Columns labels={["Account", "Platform", "Status"]} />
+          <TableBody>
+            {rows.map((a) => {
+              const status = accountStatus(a);
+              return (
+                <TableRow key={a.id}>
+                  <TableCell className="max-[700px]:w-full">
+                    <div className="flex items-center gap-3">
+                      <Avatar aria-hidden>
+                        <AvatarFallback>{a.name.replace(/^@/, "").slice(0, 1).toUpperCase()}</AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0">
+                        <strong className="font-medium">{a.name}</strong>
+                        <small className="block font-mono">{a.externalId}</small>
+                      </div>
+                    </div>
                   </TableCell>
                   <TableCell>
-                    {profiles.length}
-                    <span className="sm:hidden">
-                      {" "}
-                      {profiles.length === 1 ? "profile" : "profiles"}
+                    <span className="flex items-center gap-2">
+                      <Icon channel={a.channel} />
+                      {names[a.channel]}
                     </span>
                   </TableCell>
                   <TableCell>
-                    <Badge variant="outline">
-                      {!profiles.length
-                        ? "Not connected"
-                        : count === profiles.length
-                          ? "Connected"
-                          : count + " active"}
-                    </Badge>
+                    <span className="status" data-state={status}>{status}</span>
+                    {a.expiresAt && (
+                      <small className="block">
+                        {status === "Expired" ? "Expired" : "Expires"} {a.expiresAt.toLocaleString()}
+                      </small>
+                    )}
+                    {a.refreshFailedAt && (
+                      <small className="block text-destructive">
+                        Renewal failed {a.refreshFailedAt.toLocaleString()}
+                      </small>
+                    )}
                   </TableCell>
                   <TableCell>
-                    <Button variant="outline" size="sm" onClick={() => connect(c)}>
-                      <Plus />
-                      Connect
-                    </Button>
+                    {(status !== "Connected" || a.refreshFailedAt) && (
+                      <Button variant="outline" size="sm" onClick={() => connect(a.channel)}>
+                        Reconnect
+                      </Button>
+                    )}
+                    {a.connected && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => remove({
+                          action: "disconnect",
+                          id: a.id,
+                          name: [names[a.channel], a.externalId, a.name].join(" · "),
+                        })}
+                      >
+                        Disconnect
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
-                {expanded &&
-                  profiles.map((a) => (
-                    <TableRow key={a.id} className="profile-row">
-                      <TableCell>
-                        <div className="pl-5">
-                          {a.name}
-                          <small className="block font-mono">{a.externalId}</small>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {a.expiresAt && (
-                          <small>
-                            {accountStatus(a) === "Expired" ? "Expired" : "Expires"}{" "}
-                            {a.expiresAt.toLocaleString()}
-                          </small>
-                        )}
-                        {a.refreshFailedAt && (
-                          <small className="block text-destructive">
-                            Renewal failed {a.refreshFailedAt.toLocaleString()}
-                          </small>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <span className="status" data-state={accountStatus(a)}>
-                          {accountStatus(a)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {(accountStatus(a) !== "Connected" || a.refreshFailedAt) && (
-                          <Button variant="outline" size="sm" onClick={() => connect(c)}>
-                            Reconnect
-                          </Button>
-                        )}
-                        {a.connected && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => remove({ action: "disconnect", id: a.id, name: a.name })}
-                          >
-                            Disconnect
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-              </Fragment>
-            );
-          })}
-        </TableBody>
-      </Table>
-      {!rows.length && <Empty>No matching platforms or profiles.</Empty>}
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
     </>
   );
 }

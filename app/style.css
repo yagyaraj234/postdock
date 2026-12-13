@@ -68,9 +68,6 @@
 .records td:last-child {
   @apply text-right;
 }
-.records .profile-row {
-  @apply bg-card;
-}
 .mcp {
   @apply mx-auto grid max-w-3xl gap-3 px-5 py-8;
 }
@@ -187,19 +184,6 @@
 }
 .editor form > [role="alert"] {
   @apply max-h-32 shrink-0 overflow-auto;
-}
-@media (max-width: 700px) {
-  .records .platform-row {
-    display: grid;
-    grid-template-columns: 1fr auto auto;
-  }
-  .records .platform-row td:last-child {
-    grid-column: 3;
-    grid-row: 1/3;
-  }
-  .records .platform-row td:nth-child(3) {
-    grid-column: 1/3;
-  }
 }
 .editor [data-slot="field-group"] > small {
   margin-top: -6px;

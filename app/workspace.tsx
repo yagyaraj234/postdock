@@ -297,7 +297,7 @@ const DashboardContext = createContext<{
   active: Account[];
   busy: boolean;
   planner: ReturnType<typeof usePlanner>;
-  addAccount: (channel: Channel) => void;
+  addAccount: (channel?: Channel) => void;
   automate: (rule?: Rule) => void;
   compose: (post?: Post) => void;
   duplicate: (post: Post) => Promise<void>;
@@ -322,6 +322,10 @@ export function Dashboard(props: Props) {
   const opener = useRef<HTMLElement | null>(null);
   const [removal, setRemoval] = useState<Removal>();
   const [channel, setChannel] = useState<Channel>("instagram");
+  const [importing, setImporting] = useState(false);
+  const [connecting, setConnecting] = useState<Channel>();
+  const edited = useRef(false);
+  const pickingProvider = modal === "account" && channel !== "telegram" && !importing;
   const [editing, setEditing] = useState<Post>();
   const [destinations, setDestinations] = useState<Partial<Record<Channel, string>>>({});
   const [enabled, setEnabled] = useState(false);
@@ -340,20 +344,24 @@ export function Dashboard(props: Props) {
     setError("");
     setModal(null);
     setRemoval(undefined);
-    const flow = page === "Accounts" && new URLSearchParams(location.search).get("connection");
+    const query = new URLSearchParams(location.search);
+    const flow = page === "Accounts" && query.get("connection");
+    const provider = channels.find((c) => c === query.get("channel"));
     if (!flow) {
       setNotice("");
       return;
     }
-    setNotice(
-      flow === "success"
-        ? "Account connected."
-        : flow === "setup"
-          ? "Set the app ID and secret in your server environment, then restart Postdock."
-          : flow === "renewal"
-            ? "LinkedIn did not grant renewal. Your account is unchanged. Disconnect first to remove renewal."
-            : "Connection failed. Check permissions and try again.",
-    );
+    const platform = provider ? names[provider] : "Provider";
+    if (flow === "success") setNotice("Account connected.");
+    else if (flow === "setup")
+      setNotice(`${platform} sign-in isn't configured. Set the app ID and secret on the server, then restart Postdock.`);
+    else if (flow === "denied")
+      setNotice("Authorization cancelled. Use Add account to try again.");
+    else if (flow === "expired")
+      setNotice("Authorization expired or invalid. Start again from Add account.");
+    else if (flow === "renewal")
+      setNotice("LinkedIn did not grant renewal. Your account is unchanged. Disconnect first to remove renewal.");
+    else setNotice(`Connection failed. Check ${platform} permissions and try again.`);
     router.replace(pageUrl("Accounts"));
   }, [page, router]);
   const missing = [
@@ -387,6 +395,7 @@ export function Dashboard(props: Props) {
     setNotice("");
   };
   function show(type: typeof modal) {
+    edited.current = false;
     setError("");
     if (type && !modal) {
       const focused = document.activeElement;
@@ -417,8 +426,18 @@ export function Dashboard(props: Props) {
     setMode("schedule");
     show("post");
   }
-  function addAccount(c: Channel) {
-    choose(c);
+  function addAccount(c?: Channel) {
+    if (busy || connecting) return;
+    if (c && c !== "telegram") {
+      if (modal === "rule" && edited.current &&
+          !window.confirm("Leaving will discard your unsaved rule changes. Continue to Instagram?")) return;
+      setConnecting(c);
+      window.addEventListener("pageshow", () => setConnecting(undefined), { once: true });
+      location.assign("/api/connect/" + c);
+      return;
+    }
+    setImporting(false);
+    choose(c ?? "instagram");
     show("account");
   }
   function automate(r?: Rule) {
@@ -472,7 +491,7 @@ export function Dashboard(props: Props) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const value = (key: string) => String(form.get(key) || "").trim() || undefined;
-    if (busy || uploading || disabled) return;
+    if (busy || uploading || disabled || pickingProvider) return;
     if (modal === "account") {
       if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
         go("Accounts");
@@ -550,6 +569,11 @@ export function Dashboard(props: Props) {
       : removal?.action === "delete"
         ? "Delete rule"
         : "Disconnect";
+  const progress = connecting && (
+    <p role="status" className="flex items-center gap-2 p-4">
+      <Spinner /> Connecting to {names[connecting]}…
+    </p>
+  );
   const retry = missing.length > 0 && (
     <div role="alert" className="flex items-center gap-3 border-b p-4">
       Could not load {missing.join(", ")}.
@@ -577,7 +601,7 @@ export function Dashboard(props: Props) {
         }
         actions={{
           Planner: { label: "New post", disabled: !canPost, run: () => compose() },
-          Accounts: { label: "Add account", disabled: !props.accounts, run: () => addAccount("instagram") },
+          Accounts: { label: "Add account", disabled: !props.accounts, run: () => addAccount() },
           Automations: { label: "New rule", disabled: !canAutomate, run: () => automate() },
         }}
         selectChannel={(c) => {
@@ -587,6 +611,7 @@ export function Dashboard(props: Props) {
         }}
       >
         <main className="min-w-0">
+          {!modal && progress}
           {retry}
           {notice && (
             <p className="border-b p-4" role="status">
@@ -679,20 +704,49 @@ export function Dashboard(props: Props) {
                   ? "Reply to new top-level Instagram comments."
                   : modal === "post"
                     ? "Choose a destination or keep your draft private."
-                    : "Choose the platform you want to connect."}
+                    : pickingProvider
+                      ? "Choose the platform you want to connect."
+                      : "Postdock checks the profile and encrypts the token before saving it."}
               </SheetDescription>
             </SheetHeader>
-            <form onSubmit={submit}>
+            <form onSubmit={submit} onChange={() => { edited.current = true; }}>
+              {progress}
               {disabled && retry}
               <FieldGroup>
-                {modal !== "rule" && (
-                  <div className="platforms">
+                {pickingProvider && (
+                  <>
                     {channels.map((c) => (
+                      <Button
+                        key={c}
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        className="justify-start"
+                        disabled={!!connecting || disabled}
+                        onClick={() => addAccount(c)}
+                      >
+                        <Icon channel={c} />
+                        {names[c]}
+                        <ArrowRight className="ml-auto" />
+                      </Button>
+                    ))}
+                    <div className="mt-2 border-t pt-3">
+                      <small>Advanced</small>
+                      <Button type="button" variant="link" onClick={() => setImporting(true)}>
+                        Use an access token
+                      </Button>
+                    </div>
+                  </>
+                )}
+                {(modal === "post" || (modal === "account" && importing)) && (
+                  <div className="platforms">
+                    {channels.filter((c) => modal === "post" || c !== "telegram").map((c) => (
                       <Button
                         variant="outline"
                         type="button"
                         aria-pressed={channel === c}
                         key={c}
+                        disabled={busy}
                         onClick={channel === c ? undefined : () => choose(c)}
                       >
                         <Icon channel={c} />
@@ -701,19 +755,8 @@ export function Dashboard(props: Props) {
                     ))}
                   </div>
                 )}
-                {modal === "account" && (
+                {modal === "account" && !pickingProvider && (
                   <div key={channel} className="grid gap-4">
-                    {channel !== "telegram" && (
-                      <>
-                        <Button asChild size="lg">
-                          <a href={"/api/connect/" + channel}>
-                            Continue with {names[channel]}
-                            <ArrowRight />
-                          </a>
-                        </Button>
-                        <p>Or use an existing access token.</p>
-                      </>
-                    )}
                     <label>
                       {channel === "telegram" ? "Bot token" : names[channel] + " token"}
                       <Input type="password" name="token" autoComplete="off" required />
@@ -724,7 +767,9 @@ export function Dashboard(props: Props) {
                         <Input required name="chatId" />
                       </label>
                     )}
-                    <p>Postdock checks the profile and encrypts the token before saving it.</p>
+                    <Button type="button" variant="link" disabled={busy} onClick={() => addAccount()}>
+                      Back to platforms
+                    </Button>
                   </div>
                 )}
                 {modal === "rule" && (
@@ -919,7 +964,7 @@ export function Dashboard(props: Props) {
                   </AlertDescription>
                 </Alert>
               )}
-              <footer>
+              {!pickingProvider && <footer>
                 {modal === "post" && (
                   <Button disabled={busy || uploading || disabled || attach} variant="outline" type="submit" value="draft">
                     Save draft
@@ -930,14 +975,14 @@ export function Dashboard(props: Props) {
                   {busy
                     ? "Saving…"
                     : modal === "account"
-                      ? "Connect"
+                      ? importing ? "Import token" : "Connect"
                       : modal === "rule"
                         ? "Save rule"
                         : mode === "publish"
                           ? "Publish now"
                           : "Schedule post"}
                 </Button>
-              </footer>
+              </footer>}
             </form>
           </SheetContent>
         </Sheet>

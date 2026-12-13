@@ -198,7 +198,7 @@ test(
       if (result.status === "rejected") assert.match(result.reason.message, /active account/);
     assert.ok(event.status === "fulfilled" && event.value.ok);
     assert.ok((await listRules()).filter((r) => r.accountId === a.id).every((r) => !r.enabled));
-    assert.ok((await listPosts({ accountId: a.id })).every((p) => p.status !== "sending"));
+    assert.ok((await listPosts({ accountId: a.id })).every((p) => !["preparing", "sending"].includes(p.status)));
     assert.equal((await listPosts({ status: "scheduled" })).length, 0);
     assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
     await assert.rejects(savePost({ ...image, requestId: randomUUID() }), /active account/);
@@ -245,10 +245,10 @@ test(
     try {
       for (let i = 0; i < 50; i++) {
         const current = (await listPosts()).find((row) => row.id === blocked.id)!;
-        if (current.status === "sending") break;
+        if (current.status === "preparing") break;
         await wait(10);
       }
-      assert.equal((await listPosts()).find((row) => row.id === blocked.id)?.status, "sending");
+      assert.equal((await listPosts()).find((row) => row.id === blocked.id)?.status, "preparing");
     } finally {
       gate.resolve();
       await Promise.all([held, removing, delivery]);

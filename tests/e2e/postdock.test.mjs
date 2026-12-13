@@ -1747,17 +1747,20 @@ test("missing OAuth and webhook configuration allows paused rules but blocks act
 test("startup flags interrupted delivery instead of retrying an uncertain send", async () => {
   const account = await telegram("-600");
   const id = randomUUID();
+  const preparing = randomUUID();
   await stop();
   const sql = postgres(target.href);
   try {
     // Model a crash after the claim, before a provider response was recorded.
     await sql`insert into posts(id,account_id,channel,kind,body,status,scheduled_at,updated_at)
-    values(${id},${account.id},'telegram','text','Interrupted','sending',now()-interval '20 minutes',now()-interval '16 minutes')`;
+    values(${id},${account.id},'telegram','text','Interrupted','sending',now()-interval '20 minutes',now()-interval '16 minutes'),
+    (${preparing},${account.id},'telegram','text','Not sent','preparing',now()-interval '20 minutes',now()-interval '16 minutes')`;
   } finally {
     await sql.end();
     await start();
   }
   const failed = await status(id, "failed");
+  assert.match((await status(preparing, "failed")).error, /before publishing/);
   assert.deepEqual(deliveries(), []);
   assert.match(failed.error, /interrupted/i);
   assert.equal(failed.remoteId, null);

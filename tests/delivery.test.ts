@@ -150,6 +150,33 @@ test(
     await Promise.all([deliver(immediate.id), deliver(immediate.id)]);
     assert.equal((await savePost(msg)).id, immediate.id);
     assert.equal(calls.filter((c) => c.url.endsWith("/sendMessage")).length, 1);
+    // Lose the acknowledgement after a real commit with an otherwise idle queue.
+    const transact = db.transaction.bind(db);
+    async function loseCommit(run: () => Promise<unknown>) {
+      await wait(100);
+      const mock = t.mock.method(db, "transaction", async (...args: Parameters<typeof transact>) => {
+        await transact(...args);
+        throw Error("Lost commit acknowledgement");
+      }, { times: 1 });
+      try {
+        await assert.rejects(run, /Lost commit/);
+      } finally {
+        mock.mock.restore();
+      }
+    }
+    const lost = { ...msg, requestId: randomUUID() };
+    await loseCommit(() => savePost(lost));
+    for (let i = 0; i < 100 && calls.length < 4; i++) await wait(20);
+    assert.equal(calls.filter((c) => c.url.endsWith("/sendMessage")).length, 2);
+    await savePost(lost);
+    await loseCommit(() => hook("test", "20", "42", "77"));
+    await hook("test", "20", "42", "77");
+    for (let i = 0; i < 100 && calls.length < 6; i++) await wait(20);
+    assert.equal(calls.filter((c) => c.url.endsWith("/77/replies")).length, 1);
+    assert.equal(calls.filter((c) => c.url.endsWith("/105/messages") &&
+      JSON.parse(c.body).recipient.comment_id === "77").length, 1);
+    assert.equal(calls.filter((c) => c.url.endsWith("/sendMessage")).length, 2);
+
     const linkedin = await connect({ channel: "linkedin", token: "member-token" });
     const threads = await connect({ channel: "threads", token: "threads-token" });
     await savePost({
@@ -173,9 +200,9 @@ test(
       action: "publish",
       requestId: randomUUID(),
     });
-    for (let i = 0; i < 70 && (await listPosts({ status: "published" })).length < 6; i++)
+    for (let i = 0; i < 70 && (await listPosts({ status: "published" })).length < 9; i++)
       await wait(100);
-    assert.equal((await listPosts({ status: "published" })).length, 6);
+    assert.equal((await listPosts({ status: "published" })).length, 9);
     assert.ok(calls.some((c) => c.url.endsWith("/105/media_publish")));
     assert.ok(calls.some((c) => c.url.endsWith("/91/threads_publish")));
     assert.ok(calls.some((c) => c.url.endsWith("/ugcPosts")));

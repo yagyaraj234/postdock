@@ -78,14 +78,15 @@ export async function POST(req: Request) {
         eq(posts.status, "sending"), isNotNull(posts.automation),
       )).limit(1);
     if (pending) return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
-    const queued = await db.transaction(async (tx) => {
+    let queued = false;
+    await db.transaction(async (tx) => {
       // Claim even when nothing matches. A replay must never apply a later rule.
       const claimed = await tx
         .insert(instagramComments)
         .values([...comments.keys()].sort().map((commentId) => ({ profileId: entry.id, commentId })))
         .onConflictDoNothing()
         .returning({ id: instagramComments.commentId });
-      if (!claimed.length) return false;
+      if (!claimed.length) return;
       const [profile] = await tx
         .select({ id: accounts.id })
         .from(accounts)
@@ -97,13 +98,12 @@ export async function POST(req: Request) {
           ),
         )
         .for("share");
-      if (!profile) return false;
+      if (!profile) return;
       const matches = await tx
         .select()
         .from(rules)
         .where(and(eq(rules.accountId, profile.id), eq(rules.enabled, true)))
         .orderBy(desc(rules.createdAt));
-      let added = false;
       for (const { id } of claimed) {
         const c = comments.get(id)!;
         if (c.from.id === entry.id || c.parent_id) continue;
@@ -128,12 +128,13 @@ export async function POST(req: Request) {
         }
         if (jobs.length) {
           await tx.insert(posts).values(jobs).onConflictDoNothing();
-          added = true;
+          queued = true;
         }
       }
-      return added;
+    }).finally(() => {
+      // A replay cannot wake a committed reply once the comment has been claimed.
+      if (queued) wake();
     });
-    if (queued) wake();
   }
   return new Response("ok");
 }

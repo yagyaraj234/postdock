@@ -23,6 +23,8 @@ export const accounts = pgTable(
     name: text().notNull(),
     token: text(),
     refreshToken: text("refresh_token"),
+    initialFollowers: integer("initial_followers"),
+    followersSince: timestamp("followers_since", { withTimezone: true }),
     refreshFailedAt: timestamp("refresh_failed_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
   },

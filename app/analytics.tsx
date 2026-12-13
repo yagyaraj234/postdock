@@ -41,12 +41,12 @@ export function Analytics({ accounts }: { accounts: Account[] }) {
 function InstagramMetrics({ id }: { id: string }) {
   const [mediaId, setMediaId] = useState("");
   const [recent, setRecent] = useState<Awaited<ReturnType<typeof media>>["items"]>();
-  const [metrics, setMetrics] = useState<Awaited<ReturnType<typeof insights>>>();
+  const [report, setReport] = useState<Awaited<ReturnType<typeof insights>>>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   function select(value: string) {
     setMediaId(value);
-    setMetrics(undefined);
+    setReport(undefined);
     setError("");
   }
   async function load(browse: boolean) {
@@ -58,7 +58,7 @@ function InstagramMetrics({ id }: { id: string }) {
         setRecent(result.items);
         if (result.error) setError(result.error);
       } else {
-        setMetrics(await insights(id, mediaId));
+        setReport(await insights(id, mediaId));
       }
     } catch {
       setError("Could not load Instagram data. Check your connection and try again.");
@@ -101,17 +101,22 @@ function InstagramMetrics({ id }: { id: string }) {
       {recent?.length === 0 && <p>No recent posts or Reels found.</p>}
       {busy && <p role="status">Loading Instagram data…</p>}
       {error && <p role="alert">{error}</p>}
-      {metrics && (
+      {report && (
         <>
           <dl className="grid grid-cols-2 gap-4 border-y py-4 sm:grid-cols-3 xl:grid-cols-6">
-            {Object.entries(metrics).map(([name, value]) => name !== "failed" && (
+            {Object.entries(report.metrics).map(([name, value]) => name !== "failed" && (
               <div key={name}>
                 <dt className="text-sm text-muted-foreground">{name}</dt>
                 <dd className="text-2xl font-medium tabular-nums">{value?.toLocaleString() ?? "—"}</dd>
               </div>
             ))}
           </dl>
-          {metrics.failed && <p role="alert">Check the media ID and reconnect with Instagram insights access.</p>}
+          {report.growth && (
+            <p>Follower change since {report.growth.since.toLocaleDateString()} ·{" "}
+              {report.growth.change.toLocaleString(undefined, { signDisplay: "exceptZero" })}
+            </p>
+          )}
+          {report.metrics.failed && <p role="alert">Check the media ID and reconnect with Instagram insights access.</p>}
           <p className="text-sm text-muted-foreground">
             Lifetime post metrics and current profile followers. A dash means data is unavailable.
           </p>

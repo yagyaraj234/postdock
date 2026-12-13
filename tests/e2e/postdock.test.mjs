@@ -1509,6 +1509,15 @@ test("a scheduled Reel activates its rule only on publication and attributes rep
   await page.getByLabel("Post or Reel media ID").fill("701");
   await click(page, "Load insights");
   await page.locator("dd").first().waitFor();
+  await page.getByText(/Follower change since .* · 0/).waitFor();
+  const stats = postgres(target.href);
+  try {
+    await stats`update accounts set initial_followers = 50 where id = ${a.id}`;
+  } finally {
+    await stats.end();
+  }
+  await click(page, "Load insights");
+  await page.getByText(/Follower change since .* · \+6/).waitFor();
   assert.deepEqual(await page.locator("dd").allTextContents(), ["12", "8", "0", "1", "2", "56"]);
 
 });

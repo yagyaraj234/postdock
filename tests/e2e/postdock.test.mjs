@@ -598,7 +598,7 @@ test("dashboard routes support direct loads, history and old bookmarks", async (
   await page.waitForURL(base + "/mcp-server");
   await page.goto(base + "/?connection=denied");
   await page.waitForURL(base + "/accounts");
-  await page.getByText(/Connection failed/).waitFor();
+  await page.getByText(/Authorization cancelled/).waitFor();
 });
 
 test("workspace navigation, command palette, filters and sorting keep the active view", async (t) => {
@@ -786,9 +786,14 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   await click(page, "Toggle Sidebar");
   await navigate(page, "Automations");
   await click(page, "Create rule");
+  await field(page, "keyword").fill("keep me");
+  await page.route(base + "/api/connect/instagram", (route) => route.abort());
+  page.once("dialog", (dialog) => dialog.dismiss());
   await click(page, "Connect Instagram");
-  await page.getByText("Continue with Instagram").waitFor();
-  await click(page, "Close");
+  assert.equal(await field(page, "keyword").inputValue(), "keep me");
+  page.once("dialog", (dialog) => dialog.accept());
+  const destination = await authorize(page, "Instagram", button(page, "Connect Instagram"));
+  assert.equal(destination.hostname, "www.instagram.com");
 });
 
 test("the composer remembers a replacement image only for the current draft", async (t) => {
@@ -827,6 +832,17 @@ test("the composer remembers a replacement image only for the current draft", as
   assert.equal(await field(page, "mediaUrl").inputValue(), "");
 });
 
+// Keep consent local while exercising the real sign-in redirect and state cookie.
+async function authorize(page, channel, trigger) {
+  const url = base + "/api/connect/" + channel.toLowerCase();
+  await page.route(url, async (route) => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    await route.fulfill({ response, status: 200, body: "Simulated consent" });
+  }, { times: 1 });
+  const [redirect] = await Promise.all([page.waitForResponse(url), trigger.click()]);
+  return new URL(redirect.headers().location);
+}
+
 test("OAuth requires a valid state, handles denial and exchanges each supported login exactly once", async (t) => {
   const page = await open(t);
   await login(page);
@@ -838,12 +854,10 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
     ["LinkedIn", "www.linkedin.com", "Taylor"],
   ]) {
     await click(page, "Add account");
-    await page.getByRole("dialog").getByText(channel, { exact: true }).click();
-    const path = await page.getByText("Continue with " + channel).getAttribute("href");
-    assert.equal(path, "/api/connect/" + channel.toLowerCase());
-    const url = base + path;
-    const redirect = await page.request.get(url, { maxRedirects: 0 });
-    const destination = new URL(redirect.headers().location);
+    const dialog = page.getByRole("dialog");
+    assert.equal(await field(dialog, "token").count(), 0);
+    const url = base + "/api/connect/" + channel.toLowerCase();
+    const destination = await authorize(page, channel, button(dialog, channel));
     assert.equal(destination.hostname, host);
     if (channel === "Instagram")
       assert.ok(destination.searchParams.get("scope").split(",").includes("instagram_business_manage_insights"));
@@ -851,18 +865,22 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
     const state = destination.searchParams.get("state");
     assert.ok(state);
     await page.goto(url + "?code=approved&state=wrong");
-    await page.getByText(/Connection failed/).waitFor();
+    await page.getByText(/Authorization expired/).waitFor();
     const callback = url + "?code=approved&state=" + state;
     await page.goto(callback);
     await page.getByText("Account connected.").waitFor();
     await page.waitForURL(base + "/accounts");
     await row(page, identity).waitFor();
     await page.goto(callback);
-    await page.getByText(/Connection failed/).waitFor();
+    await page.getByText(/Authorization expired/).waitFor();
   }
   await page.goto(base + "/api/connect/instagram?error=access_denied");
-  await page.getByText(/Connection failed/).waitFor();
+  await page.getByText(/Authorization cancelled/).waitFor();
   await page.waitForURL(base + "/accounts");
+  await click(page, "Add account");
+  const auth = await authorize(page, "Instagram", button(page.getByRole("dialog"), "Instagram"));
+  await page.goto(base + "/api/connect/instagram?code=invalid&state=" + auth.searchParams.get("state"));
+  await page.getByText(/Connection failed.*permissions/).waitFor();
   const accounts = await call("list_accounts");
   assert.equal(accounts.length, 3);
   assert.ok(accounts.every((a) => a.connected && Date.parse(a.expiresAt) > Date.now()));
@@ -873,9 +891,11 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
     const before = await credentials();
     assert.ok(before.refresh_token && before.refresh_token !== "fixture-refresh");
     await click(page, "Add account");
-    await page.getByRole("dialog").getByText("LinkedIn", { exact: true }).click();
-    await field(page, "token").fill(secret());
-    await click(page.getByRole("dialog"), "Connect");
+    const dialog = page.getByRole("dialog");
+    await click(dialog, "Use an access token");
+    await click(dialog, "LinkedIn");
+    await field(dialog, "token").fill(secret());
+    await click(dialog, "Import token");
     await page.getByText(/LinkedIn renewal is active/).waitFor();
     const retained = await credentials();
     assert.ok(retained.token === before.token && retained.refresh_token === before.refresh_token);
@@ -927,10 +947,11 @@ async function connect(channel, { token = secret(), chatId, externalId = chatId 
     await navigate(page, "Accounts");
     await click(page, "Add account");
     const dialog = page.getByRole("dialog");
+    if (!chatId) await click(dialog, "Use an access token");
     await dialog.getByRole("button", { name: new RegExp("^" + channel + "$", "i") }).click();
     await field(dialog, "token").fill(token);
     if (chatId) await field(dialog, "chatId").fill(chatId);
-    await click(dialog, "Connect");
+    await click(dialog, chatId ? "Connect" : "Import token");
     await dialog.waitFor({ state: "detached" });
     const account = (await call("list_accounts")).find(
       (a) => a.channel === channel && (!externalId || a.externalId === externalId),
@@ -2085,9 +2106,14 @@ test("missing OAuth and webhook configuration allows paused rules but blocks act
   try {
     const page = await open(t);
     await login(page);
-    await click(page, "Connect Instagram");
-    await page.getByText("Continue with Instagram").click();
-    await page.getByText(/Set the app ID and secret/).waitFor();
+    const pending = page.waitForFunction(() => document.body.innerText.includes("Connecting to Instagram…"));
+    await page.route(base + "/api/connect/instagram", async (route) => {
+      await pending;
+      await route.continue();
+    });
+    await Promise.all([pending, click(page, "Connect Instagram")]);
+    await page.getByText(/Instagram.*Set the app ID and secret/).waitFor();
+    await page.waitForURL(base + "/accounts");
     const a = await connect("instagram");
     const paused = await call("save_rule", {
       requestId: randomUUID(),

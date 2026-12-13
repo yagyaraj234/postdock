@@ -149,15 +149,19 @@ function InstagramMetrics({ id }: { id: string }) {
 function ReplyPerformance({ id }: { id: string }) {
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [data, setData] = useState<Awaited<ReturnType<typeof replyStats>> | null>();
+  const [status, setStatus] = useState<"loading" | "failed" | "ready">("loading");
+  const loading = status === "loading";
+  const [data, setData] = useState<Awaited<ReturnType<typeof replyStats>>>();
   useEffect(() => {
     let current = true;
-    setLoading(true);
+    setStatus("loading");
     replyStats(id, page)
-      .then((result) => { if (current) setData(result); })
-      .catch(() => { if (current) setData(null); })
-      .finally(() => { if (current) setLoading(false); });
+      .then((result) => {
+        if (!current) return;
+        setData(result);
+        setStatus("ready");
+      })
+      .catch(() => { if (current) setStatus("failed"); });
     return () => { current = false; };
   }, [id, page, refresh]);
   return (
@@ -169,13 +173,15 @@ function ReplyPerformance({ id }: { id: string }) {
           Refresh
         </Button>
       </div>
-      {data === undefined ? (
+      {status === "failed" && (
+        <p role="alert">Could not load replies. {data && "Showing the previous results. "}Refresh to try again.</p>
+      )}
+      {loading && !data && (
         <div className="grid gap-2">
           {[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}
         </div>
-      ) : data === null ? (
-        <p role="alert">Could not load replies. Refresh to try again.</p>
-      ) : !data.rows.length ? (
+      )}
+      {data && (!data.rows.length ? (
         <p>{page ? "No more results." : "Matched comments will appear here after your first rule triggers."}</p>
       ) : (
         <>
@@ -208,7 +214,7 @@ function ReplyPerformance({ id }: { id: string }) {
             Each matched comment counts once, even if it triggers both replies. Rule names show current keywords.
           </p>
         </>
-      )}
+      ))}
       {(page > 0 || data?.more) && (
         <div className="flex gap-2">
           <Button variant="outline" disabled={loading || !page} onClick={() => { setData(undefined); setPage(page - 1); }}>Previous</Button>

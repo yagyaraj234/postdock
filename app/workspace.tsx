@@ -431,7 +431,7 @@ export function Dashboard(props: Props) {
     if (busy || connecting) return;
     if (c && c !== "telegram") {
       if (modal === "rule" && edited.current &&
-          !window.confirm("Leaving will discard your unsaved rule changes. Continue to Instagram?")) return;
+          !window.confirm("Leaving will discard your unsaved rule changes. Continue to " + names[c] + "?")) return;
       setConnecting(c);
       window.addEventListener("pageshow", () => setConnecting(undefined), { once: true });
       location.assign("/api/connect/" + c);

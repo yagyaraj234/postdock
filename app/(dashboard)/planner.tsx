@@ -14,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingRows } from "../dashboard-loading";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { channels, names, plannerTabs as tabs } from "@/lib/channels";
 import { Artwork, Icon } from "../art";
@@ -29,7 +29,7 @@ export function Planner() {
     query, setQuery, newest, setNewest, calendar, setCalendar, picking, setPicking,
     data, canPost, scope, setCursor,
   } = planner;
-  if (!date || !monday || data === null) return null;
+  if (!date || !monday) return null;
   const week = Array.from({ length: 7 }, (_, i) => add(monday, i));
   const showWeek = tab === "Upcoming" && calendar;
   return (
@@ -47,7 +47,7 @@ export function Planner() {
           {tabs.map((t) => (
             <TabsTrigger key={t} value={t}>
               {t}
-              <small>{data?.counts[t] ?? "…"}</small>
+              <small>{data === null ? "—" : data?.counts[t] ?? "…"}</small>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -199,7 +199,7 @@ export function Planner() {
                     aria-label={
                       d.toLocaleDateString("en-US", { dateStyle: "full" }) +
                       ", " +
-                      (count ?? "Loading") +
+                      (data === null ? "Unknown" : count ?? "Loading") +
                       " upcoming"
                     }
                     aria-pressed={chosen}
@@ -223,14 +223,16 @@ export function Planner() {
             )}
           </section>
         )}
-        {!data ? (
-          <Skeleton className="m-4 h-12" aria-label="Loading posts" />
+        {data === null ? null : !data ? (
+          <div role="status" aria-label="Loading posts">
+            <LoadingRows />
+          </div>
         ) : !data.rows.length ? (
-          query.trim() ? (
+          query.trim() || filter ? (
             <Empty>
               No matching posts.
-              <Button variant="outline" onClick={() => setQuery("")}>
-                Clear search
+              <Button variant="outline" onClick={planner.reset}>
+                Clear filters
               </Button>
             </Empty>
           ) : (

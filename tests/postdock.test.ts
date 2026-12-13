@@ -57,6 +57,17 @@ test("only safe provider failures can be retried", async (t) => {
   );
 });
 
+test("a dropped response body only retries during preparation", async (t) => {
+  const { api, RetryableError } = await import("../lib/providers");
+  const dropped = new TypeError("response stream closed");
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(new ReadableStream({ start: (controller) => controller.error(dropped) })),
+  );
+  const post = { method: "POST" };
+  await assert.rejects(api("https://example.org", undefined, post, "prepare"), RetryableError);
+  await assert.rejects(api("https://example.org", undefined, post), (err) => err === dropped);
+});
+
 test("MCP setup accepts canonical HTTPS and local origins only", () => {
   const local = ["http://localhost:3467", "http://127.0.0.1", "http://[::1]"];
   for (const base of ["https://app.example", ...local]) {

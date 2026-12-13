@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
-import { Icon } from "./art";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
@@ -25,7 +24,7 @@ export function Analytics({ accounts, connect }: { accounts: Account[]; connect:
           <EmptyTitle>Instagram analytics</EmptyTitle>
           <EmptyDescription>Connect a profile to see post performance and reply activity.</EmptyDescription>
         </EmptyHeader>
-        <Button onClick={connect}><Icon channel="instagram" />Connect Instagram</Button>
+        <Button onClick={connect}>Connect Instagram</Button>
       </Empty>
     );
   return (

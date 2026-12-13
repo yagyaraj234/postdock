@@ -330,7 +330,6 @@ export function Automations({
         </EmptyHeader>
         {needsAccount ? (
           <Button onClick={connect}>
-            <Icon channel="instagram" />
             {profiles.length ? "Reconnect" : "Connect"} Instagram
           </Button>
         ) : (

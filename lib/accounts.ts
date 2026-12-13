@@ -159,7 +159,7 @@ async function cancelAccount(id: string) {
     await tx
       .update(posts)
       .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
-      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "sending"])));
+      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "preparing", "sending"])));
     return account;
   });
 }

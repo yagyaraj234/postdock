@@ -15,7 +15,7 @@ const input = z.object({
   offset: z.int().nonnegative(),
 });
 const states: Record<(typeof plannerTabs)[number], Post["status"][]> = {
-  Upcoming: ["scheduled", "sending"],
+  Upcoming: ["scheduled", "preparing", "sending"],
   Drafts: ["draft"],
   Published: ["published"],
   Failed: ["failed"],

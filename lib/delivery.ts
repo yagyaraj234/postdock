@@ -8,6 +8,7 @@ import { InputError } from "./security";
 
 export const scheduled = eq(posts.status, "scheduled");
 export const due = sql`coalesce(${posts.retryAt}, ${posts.scheduledAt})`.mapWith(posts.scheduledAt);
+const inProgress = inArray(posts.status, ["preparing", "sending"]);
 const recoveryWindow = 15 * 60_000;
 const backoff = [30_000, 120_000, 600_000];
 
@@ -15,7 +16,7 @@ async function failDelivery(condition: SQL, error: string) {
   const failed = await db
     .update(posts)
     .set({ status: "failed", error, updatedAt: new Date() })
-    .where(and(eq(posts.status, "sending"), condition))
+    .where(and(inProgress, condition))
     .returning({
       id: posts.id,
       accountId: posts.accountId,
@@ -55,7 +56,7 @@ export async function deliver(id: string) {
   const [post] = await db
     .update(posts)
     .set({
-      status: "sending",
+      status: "preparing",
       revision: sql`${posts.revision} + 1`,
       updatedAt: new Date(),
       retryAt: null,
@@ -64,65 +65,68 @@ export async function deliver(id: string) {
     .where(and(eq(posts.id, id), scheduled, lte(due, new Date().toISOString())))
     .returning();
   if (!post) return;
-  const claim = and(
-    eq(posts.id, id),
-    eq(posts.status, "sending"),
-    eq(posts.revision, post.revision),
-  )!;
+  const revision = and(eq(posts.id, id), eq(posts.revision, post.revision))!;
+  const preparing = and(revision, eq(posts.status, "preparing"))!;
+  const claim = and(revision, inProgress)!;
   const accountId = post.accountId!;
   let preparation;
   try {
     preparation = await withAccountLock(accountId, async () => {
       const account = await activeAccount(accountId, post.channel);
-      const [current] = await db.select({ id: posts.id }).from(posts).where(claim);
+      const [current] = await db.select({ id: posts.id }).from(posts).where(preparing);
       if (current) return { ready: preparePublication(post, account.externalId, account.token) };
     });
     if (!preparation) return;
   } catch (error) {
-    await failDelivery(
-      claim,
-      error instanceof InputError
-        ? error.message
-        : "Could not load account credentials. Check the database and ACCOUNT_KEY or reconnect.",
-    );
-    return;
+    const detail = error instanceof InputError
+      ? error.message
+      : "Could not load account credentials. Check the database and ACCOUNT_KEY or reconnect.";
+    return persistOutcome(id, () => failDelivery(preparing, detail));
   }
+  let dispatched = false;
   let remoteId: string;
   try {
     const send = await preparation.ready;
     const started = await withAccountLock(accountId, async () => {
-      const [current] = await db.select({ id: posts.id }).from(posts).where(claim);
+      const [current] = await db
+        .update(posts)
+        .set({ status: "sending", updatedAt: new Date() })
+        .where(preparing)
+        .returning({ id: posts.id });
       // Start the request inside the lock, release it before waiting for the provider.
       if (current) return { response: send() };
     });
     if (!started) return;
+    dispatched = true;
     remoteId = await started.response;
   } catch (error) {
     if (error instanceof RetryableError && post.retryCount < backoff.length) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
       const retryAt = new Date(Date.now() + delay);
       if (Number.isFinite(+retryAt)) {
-        await db
-          .update(posts)
-          .set({
-            status: "scheduled",
-            retryCount: post.retryCount + 1,
-            retryAt,
-            updatedAt: new Date(),
-            error: error.message,
-          })
-          .where(claim);
-        return;
+        return persistOutcome(id, () =>
+          db
+            .update(posts)
+            .set({
+              status: "scheduled",
+              retryCount: post.retryCount + 1,
+              retryAt,
+              updatedAt: new Date(),
+              error: error.message,
+            })
+            .where(claim),
+        );
       }
     }
     const detail =
       error instanceof InputError
         ? error.message
-        : "Delivery uncertain. Check the platform before reposting.";
-    await failDelivery(claim, detail);
-    return;
+        : dispatched
+          ? "Delivery uncertain. Check the platform before reposting."
+          : "Could not prepare delivery. Check the database and media before retrying.";
+    return persistOutcome(id, () => failDelivery(claim, detail));
   }
-  await persistOutcome(id, () => saveReceipt(id, claim, remoteId));
+  await persistOutcome(id, () => saveReceipt(revision, remoteId));
 }
 
 // Recovery in another Next.js bundle must not race a known outcome waiting on Postgres.
@@ -148,11 +152,11 @@ async function persistOutcome(id: string, write: () => Promise<unknown>) {
   }
 }
 
-async function saveReceipt(id: string, claim: SQL, remoteId: string) {
+async function saveReceipt(revision: SQL, remoteId: string) {
   const [published] = await db
     .update(posts)
     .set({ status: "published", remoteId, updatedAt: new Date() })
-    .where(claim)
+    .where(and(revision, eq(posts.status, "sending")))
     .returning({ id: posts.id });
   // A late receipt helps reconciliation, but cannot reverse recovery or cancellation.
   if (!published)
@@ -161,7 +165,7 @@ async function saveReceipt(id: string, claim: SQL, remoteId: string) {
       .set({ remoteId })
       .where(
         and(
-          eq(posts.id, id),
+          revision,
           inArray(posts.status, ["failed", "cancelled"]),
           isNull(posts.remoteId),
         ),
@@ -171,17 +175,19 @@ async function saveReceipt(id: string, claim: SQL, remoteId: string) {
 export async function recoverStaleDeliveries() {
   // After a crash the provider might already have accepted the request.
   const [oldest] = await db
-    .select({ updatedAt: posts.updatedAt })
+    .select({ updatedAt: posts.updatedAt, status: posts.status })
     .from(posts)
-    .where(and(eq(posts.status, "sending"), notInArray(posts.id, [...pendingWrites])))
+    .where(and(inProgress, notInArray(posts.id, [...pendingWrites])))
     .orderBy(asc(posts.updatedAt))
     .limit(1);
   if (!oldest) return;
   const cutoff = new Date(Date.now() - recoveryWindow);
   if (oldest.updatedAt > cutoff) return +oldest.updatedAt - +cutoff;
   await failDelivery(
-    and(lte(posts.updatedAt, cutoff), notInArray(posts.id, [...pendingWrites]))!,
-    "Delivery interrupted. Check the platform before reposting.",
+    and(eq(posts.status, oldest.status), lte(posts.updatedAt, cutoff), notInArray(posts.id, [...pendingWrites]))!,
+    oldest.status === "preparing"
+      ? "Preparation stopped before publishing. Review the account and media before retrying."
+      : "Delivery interrupted. Check the platform before reposting.",
   );
   return 0;
 }

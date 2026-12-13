@@ -131,6 +131,35 @@ export async function checkQueue(t: TestContext, accountId: string, instagram: s
   assert.equal(sends, 4);
   assert.match((await read(ambiguous)).error!, /Delivery uncertain/);
 
+  function rejectNextWrite() {
+    t.mock.method(db, "update", () => {
+      throw Error("Database unavailable");
+    }, { times: 1 });
+  }
+  const unavailable = await enqueue();
+  t.mock.method(db, "select", () => {
+    rejectNextWrite();
+    throw Error("Account lookup unavailable");
+  }, { times: 1 });
+  await deliver(unavailable);
+  assert.equal(sends, 4);
+  assert.match((await read(unavailable)).error!, /load account credentials/);
+  assert.equal(alerts.filter((text) => text.includes(unavailable)).length, 1);
+
+  const limited = await enqueue();
+  respond = async () => {
+    rejectNextWrite();
+    return Response.json({}, { status: 429 });
+  };
+  await deliver(limited);
+  const retry = await read(limited);
+  assert.equal(sends, 5);
+  assert.equal(retry.status, "scheduled");
+  assert.equal(retry.retryCount, 1);
+  assert.match(retry.error!, /HTTP 429/);
+  assert.ok(retry.retryAt);
+  assert.ok(!alerts.some((text) => text.includes(limited)));
+
   let polling = false;
   let release!: () => void;
   const hold = new Promise<void>((resolve) => {

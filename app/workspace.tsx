@@ -497,6 +497,8 @@ export function Dashboard(props: Props) {
         const original = editing?.scheduledAt;
         // The local input hides seconds and cannot distinguish repeated DST hours.
         const instant = original && time === localDate(original) ? original : new Date(time);
+        if (!Number.isFinite(+instant) || localDate(instant) !== time)
+          return setError("This local time does not exist in your time zone. Choose another time.");
         scheduledAt = instant.toISOString();
       }
       if (

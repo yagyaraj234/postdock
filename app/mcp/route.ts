@@ -60,7 +60,7 @@ export async function POST(req: Request) {
   }
   tool(
     "list_accounts",
-    "List account IDs, channels, connection and expiry. Use the exact target account ID. For onboarding, direct the owner to Accounts → Add account in the dashboard.",
+    "List account IDs, channels, connection and expiry. Use the exact target account ID. For onboarding, direct the owner to Connected accounts → Add account in the dashboard.",
     z.object({}),
     async () => (await listAccounts()).filter((row) => allowed(row.id)),
   );

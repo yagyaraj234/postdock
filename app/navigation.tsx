@@ -55,6 +55,10 @@ import type { Account } from "../lib/schema";
 
 const pages = { Planner: CalendarDays, Automations: Zap, Accounts: UsersRound, Analytics: ChartColumn, "MCP server": Plug };
 
+function pageLabel(page: Page) {
+  return page === "Accounts" ? "Connected accounts" : page;
+}
+
 export function Navigation({
   page,
   go,
@@ -105,12 +109,12 @@ export function Navigation({
           asChild
           isActive={page === p}
           aria-current={page === p ? "page" : undefined}
-          tooltip={p}
-          aria-label={p}
+          tooltip={pageLabel(p)}
+          aria-label={pageLabel(p)}
         >
           <Link href={pageUrl(p)} onNavigate={() => setOpenMobile(false)}>
             <Glyph />
-            <span>{p}</span>
+            <span>{pageLabel(p)}</span>
           </Link>
         </SidebarMenuButton>
       </SidebarMenuItem>
@@ -206,12 +210,12 @@ export function Navigation({
           <Breadcrumb className="min-w-0">
             <BreadcrumbList>
               <BreadcrumbItem className="min-w-0" aria-current="page">
-                <h1 className="truncate font-medium text-foreground">{page}</h1>
+                <h1 className="font-medium text-foreground">{pageLabel(page)}</h1>
               </BreadcrumbItem>
             </BreadcrumbList>
           </Breadcrumb>
           {count !== undefined && (
-            <Badge variant="outline" className="hidden font-mono sm:inline-flex">
+            <Badge variant="outline" className={page === "Accounts" ? "font-mono" : "hidden font-mono sm:inline-flex"}>
               {count}
             </Badge>
           )}
@@ -230,7 +234,7 @@ export function Navigation({
           </Button>
           {action && (
             <Button disabled={action.disabled} onClick={action.run}>
-              <Plus />
+              <Plus className={page === "Accounts" ? "max-sm:hidden" : undefined} />
               {action.label}
             </Button>
           )}
@@ -245,7 +249,7 @@ export function Navigation({
             <CommandGroup heading="Pages">
               {pageNames.map((p) => (
                 <CommandItem key={p} onSelect={() => navigate(p)}>
-                  {p}
+                  {pageLabel(p)}
                 </CommandItem>
               ))}
             </CommandGroup>

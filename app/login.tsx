@@ -34,7 +34,7 @@ const schedule = [
 const faq = [
   [
     "Can I connect multiple accounts?",
-    "Yes. Add each profile in Accounts, then choose the destination for each post. Each Telegram chat counts as a separate destination.",
+    "Yes. Add each profile in Connected accounts, then choose the destination for each post. Each Telegram chat counts as a separate destination.",
   ],
   [
     "When does a draft go live?",

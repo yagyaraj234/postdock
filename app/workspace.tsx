@@ -598,7 +598,7 @@ export function Dashboard(props: Props) {
             : page === "Automations"
               ? rules?.length
               : page === "Accounts"
-                ? props.accounts?.length
+                ? props.accounts && active.length
                 : undefined
         }
         actions={{
@@ -637,7 +637,7 @@ export function Dashboard(props: Props) {
       <AlertDialog
         open={!!removal}
         onOpenChange={(v) => {
-          if (!v) setRemoval(undefined);
+          if (!v && !busy) setRemoval(undefined);
         }}
       >
         <AlertDialogContent>
@@ -647,25 +647,29 @@ export function Dashboard(props: Props) {
               {removal?.name.slice(0, 120)}
               {removal && removal.name.length > 120 ? "…" : ""}
               {removal?.action === "disconnect"
-                ? " — This cancels queued posts and pauses its rules. In-flight posts may still publish."
+                ? " — Disconnecting removes the stored credentials, cancels queued posts and pauses this account’s rules. In-flight posts may still publish."
                 : removal?.action === "delete"
                   ? " — This permanently removes the reply rule."
                   : " — This post will move to Cancelled."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Go back</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>Go back</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={busy || (removal?.action === "cancel" ? !data : removal?.action === "delete" ? !rules : !props.accounts)}
-              onClick={() => {
-                if (removal) void mutate(removal.action, {
-                  id: removal.id,
-                  revision: removal.action === "disconnect" ? undefined : removal.revision,
-                });
+              onClick={async (event) => {
+                if (!removal || busy) return;
+                if (removal.action === "disconnect") {
+                  event.preventDefault();
+                  await mutate("disconnect", { id: removal.id });
+                  setRemoval(undefined);
+                } else {
+                  void mutate(removal.action, { id: removal.id, revision: removal.revision });
+                }
               }}
             >
-              {confirmLabel}
+              {busy && removal?.action === "disconnect" ? <><Spinner aria-hidden /> Disconnecting…</> : confirmLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -837,7 +841,7 @@ export function Dashboard(props: Props) {
                       />
                     ) : (
                       <p>
-                        Connect {names[channel]} in Accounts to publish. You can save a draft now.
+                        Connect {names[channel]} in Connected accounts to publish. You can save a draft now.
                       </p>
                     )}
                     <label>

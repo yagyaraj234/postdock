@@ -6,12 +6,25 @@ import { activeAccount } from "../lib/accounts";
 import { instagramInsights } from "../lib/analytics";
 import { signedIn } from "../lib/auth";
 import { db } from "../lib/db";
-import { posts, rules } from "../lib/schema";
+import { accounts, posts, rules } from "../lib/schema";
 
 export async function insights(accountId: string, mediaId: string) {
   if (!(await signedIn())) throw Error("Session expired.");
   const account = await activeAccount(z.uuid().parse(accountId), "instagram");
-  return instagramInsights(account.token, mediaId);
+  const metrics = await instagramInsights(account.token, mediaId);
+  const current = metrics.Followers;
+  if (current === null) return { metrics, growth: null };
+  const [baseline] = await db.update(accounts)
+    .set({
+      initialFollowers: sql`coalesce(${accounts.initialFollowers}, ${current})`,
+      followersSince: sql`coalesce(${accounts.followersSince}, now())`,
+    })
+    .where(eq(accounts.id, accountId))
+    .returning({ count: accounts.initialFollowers, since: accounts.followersSince });
+  const growth = baseline?.since && baseline.count !== null
+    ? { change: current - baseline.count, since: baseline.since }
+    : null;
+  return { metrics, growth };
 }
 
 export async function replyStats(accountId: string, page: number) {

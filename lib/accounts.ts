@@ -119,7 +119,32 @@ export async function connect(
     );
   return row;
 }
-export async function disconnect(id: string) {
+
+// One Postdock process. Serialize dispatch with disconnect across Next.js bundles.
+const runtime = globalThis as typeof globalThis & {
+  postdockAccountLocks?: Map<string, Promise<void>>;
+};
+const locks = (runtime.postdockAccountLocks ??= new Map<string, Promise<void>>());
+
+export async function withAccountLock<T>(id: string, work: () => Promise<T>) {
+  const key = id.toLowerCase();
+  const previous = locks.get(key);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  locks.set(key, promise);
+  try {
+    await previous;
+    return await work();
+  } finally {
+    resolve();
+    if (locks.get(key) === promise) locks.delete(key);
+  }
+}
+
+export function disconnect(id: string) {
+  return withAccountLock(id, () => cancelAccount(id));
+}
+
+async function cancelAccount(id: string) {
   return db.transaction(async (tx) => {
     const [account] = await tx
       .update(accounts)

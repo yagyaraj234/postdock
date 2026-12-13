@@ -899,6 +899,38 @@ test("readiness times out safely when the queue is unavailable, liveness stays c
   }
 });
 
+test("SIGINT finishes an in-flight webhook before exit", async () => {
+  const { request } = await import("node:http");
+  const body = '{"object":"instagram","entry":[]}';
+  const signature = createHmac("sha256", environment.INSTAGRAM_APP_SECRET).update(body).digest("hex");
+  const req = request(hookURL, {
+    method: "POST",
+    headers: {
+      Expect: "100-continue",
+      Connection: "close",
+      "x-hub-signature-256": "sha256=" + signature,
+    },
+  });
+  try {
+    req.flushHeaders();
+    await once(req, "continue");
+    const exit = once(server, "exit");
+    server.kill("SIGINT");
+    const [[response]] = await Promise.all([
+      once(req, "response"),
+      eventually(() => fetch(base + "/api/live").then(() => false, () => true))
+        .then(() => req.end(body)),
+    ]);
+    response.resume();
+    assert.equal(response.statusCode, 200);
+    assert.equal((await exit)[0], 0);
+  } finally {
+    req.destroy();
+    await stop();
+    await start();
+  }
+});
+
 test("SIGTERM stops claims and drains the active provider call before exit", async () => {
   const account = await telegram("-608");
   const input = { channel: "telegram", kind: "text", accountId: account.id };

@@ -1,3 +1,5 @@
+import type { Server } from "node:http";
+
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { validateConfig } = await import("./lib/security");
@@ -15,18 +17,30 @@ export async function register() {
       refreshAccounts().catch(() => {
         console.warn("Could not check account expiry. Will retry at the next refresh.");
       });
-    let check = refresh().then(recover).catch(wake);
+    let refreshTask = refresh().then(recover).catch(wake);
     const timer = setInterval(() => {
-      check = refresh();
+      refreshTask = refresh();
     }, 12 * 60 * 60_000).unref();
 
     if (process.env.NEXT_MANUAL_SIG_HANDLE) {
+      // Manual signal handling also disables Next's HTTP drain.
+      const { channel } = await import("node:diagnostics_channel");
+      const requests = channel("http.server.request.start");
+      let server: Server | undefined;
+      function captureServer(message: unknown) {
+        server = (message as { server: Server }).server;
+        requests.unsubscribe(captureServer);
+      }
+      requests.subscribe(captureServer);
+
       async function shutdown() {
         if (isStopping()) return;
         clearInterval(timer);
         // Unfinished claims stay in sending for recovery, never automatically republish.
         setTimeout(() => process.exit(1), 25_000).unref();
-        await Promise.allSettled([drain(), check]);
+        await Promise.allSettled([drain(), refreshTask]);
+        requests.unsubscribe(captureServer);
+        await server?.[Symbol.asyncDispose]();
         process.exit(0);
       }
       process.on("SIGTERM", shutdown);

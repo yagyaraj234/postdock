@@ -1701,6 +1701,15 @@ test("a scheduled Reel activates its rule only on publication and attributes rep
   await table.getByText("701", { exact: true }).waitFor();
   assert.deepEqual(await table.locator("tbody td").allTextContents().then((cells) => cells.slice(2)),
     ["1", "1", "1", "0", "0"]);
+  await page.route(base + "/analytics", (route) => route.abort(), { times: 1 });
+  await click(page, "Refresh");
+  const refreshError = page.getByText(/Could not load replies/);
+  await refreshError.waitFor();
+  assert.ok(await table.getByText("701", { exact: true }).isVisible());
+  await click(page, "Refresh");
+  await refreshError.waitFor({ state: "hidden" });
+  await button(page, "Refresh").and(page.locator(":enabled")).waitFor();
+  await table.getByText("701", { exact: true }).waitFor();
   await page.getByLabel("Post or Reel media ID").fill("701");
   await click(page, "Load insights");
   await page.locator("dd").first().waitFor();

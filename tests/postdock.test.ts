@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { appOrigin } from "../lib/origin";
+import type { Post } from "../lib/schema";
 import { credentialIdentity, seal, open } from "../lib/security";
 
 test("sealed tokens are bound to the account", () => {
@@ -66,6 +67,19 @@ test("a dropped response body only retries during preparation", async (t) => {
   const post = { method: "POST" };
   await assert.rejects(api("https://example.org", undefined, post, "prepare"), RetryableError);
   await assert.rejects(api("https://example.org", undefined, post), (err) => err === dropped);
+});
+
+test("a successful HTTP response still requires a usable receipt", async (t) => {
+  const { preparePublication } = await import("../lib/providers");
+  const post = { channel: "telegram", kind: "text", body: "Hello" } as Post;
+  const send = await preparePublication(post, "-123", "fixture");
+  assert.ok(send);
+  let id: unknown;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ result: { message_id: id } }));
+  for (id of [undefined, "", "  \t", 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+    await assert.rejects(send(), /Missing receipt/);
+  id = 42;
+  assert.equal(await send(), "42");
 });
 
 test("MCP setup accepts canonical HTTPS and local origins only", () => {

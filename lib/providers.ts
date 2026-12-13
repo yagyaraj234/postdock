@@ -88,9 +88,9 @@ export async function api(
   }
 }
 function result(id: unknown) {
-  if (!id || !["number", "string"].includes(typeof id))
-    throw new InputError("Missing receipt. Check the platform before reposting.");
-  return String(id);
+  if (typeof id === "string" && id.trim()) return id.trim();
+  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return String(id);
+  throw new InputError("Missing receipt. Check the platform before reposting.");
 }
 async function sendDirect(post: Post, user: string, token: string) {
   const { channel, kind, body, mediaUrl, commentId } = post;

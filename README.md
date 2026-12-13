@@ -36,7 +36,7 @@ The planner loads up to 100 posts per page. Search, filters, totals and local ca
 
 ## Connect accounts
 
-Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
+Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. In the single Node process, disconnect and the start of each publish request take turns for that account. Media preparation and provider responses do not hold up disconnect. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
 
 The dashboard and MCP return the Postdock account ID (`id`), platform destination ID (`externalId`), channel, display name, connection status and expiry. For Telegram, `externalId` is the chat ID. Use it to distinguish chats that share a bot, then supply the Postdock `id` as `accountId`. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
 

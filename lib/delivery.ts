@@ -2,8 +2,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, inArray, notInArray, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
-import { activeAccount } from "./accounts";
-import { api, json, publish, RetryableError, telegram } from "./providers";
+import { activeAccount, withAccountLock } from "./accounts";
+import { api, json, preparePublication, RetryableError, telegram } from "./providers";
 import { InputError } from "./security";
 
 export const scheduled = eq(posts.status, "scheduled");
@@ -69,9 +69,15 @@ export async function deliver(id: string) {
     eq(posts.status, "sending"),
     eq(posts.revision, post.revision),
   )!;
-  let account;
+  const accountId = post.accountId!;
+  let preparation;
   try {
-    account = await activeAccount(post.accountId!, post.channel);
+    preparation = await withAccountLock(accountId, async () => {
+      const account = await activeAccount(accountId, post.channel);
+      const [current] = await db.select({ id: posts.id }).from(posts).where(claim);
+      if (current) return { ready: preparePublication(post, account.externalId, account.token) };
+    });
+    if (!preparation) return;
   } catch (error) {
     await failDelivery(
       claim,
@@ -81,16 +87,16 @@ export async function deliver(id: string) {
     );
     return;
   }
-  // Disconnect can cancel the claim during credential lookup or media preparation.
-  async function stillClaimed() {
-    const [current] = await db.select({ id: posts.id }).from(posts).where(claim);
-    return !!current;
-  }
-  if (!(await stillClaimed())) return;
-  let remoteId: string | undefined;
+  let remoteId: string;
   try {
-    remoteId = await publish(post, account.externalId, account.token, stillClaimed);
-    if (!remoteId) return;
+    const send = await preparation.ready;
+    const started = await withAccountLock(accountId, async () => {
+      const [current] = await db.select({ id: posts.id }).from(posts).where(claim);
+      // Start the request inside the lock, release it before waiting for the provider.
+      if (current) return { response: send() };
+    });
+    if (!started) return;
+    remoteId = await started.response;
   } catch (error) {
     if (error instanceof RetryableError && post.retryCount < backoff.length) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
@@ -116,8 +122,7 @@ export async function deliver(id: string) {
     await failDelivery(claim, detail);
     return;
   }
-  const receipt = remoteId;
-  await persistOutcome(id, () => saveReceipt(id, claim, receipt));
+  await persistOutcome(id, () => saveReceipt(id, claim, remoteId));
 }
 
 // Recovery in another Next.js bundle must not race a known outcome waiting on Postgres.

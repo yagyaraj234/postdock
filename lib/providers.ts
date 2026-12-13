@@ -86,12 +86,7 @@ function result(id: unknown) {
     throw new InputError("Missing receipt. Check the platform before reposting.");
   return String(id);
 }
-export async function publish(
-  post: Post,
-  user: string,
-  token: string,
-  stillClaimed: () => Promise<boolean>,
-) {
+async function sendDirect(post: Post, user: string, token: string) {
   const { channel, kind, body, mediaUrl, commentId } = post;
   if (channel === "telegram") {
     const method = kind === "image" ? "sendPhoto" : kind === "video" ? "sendVideo" : "sendMessage";
@@ -127,16 +122,19 @@ export async function publish(
     return result(
       (await api(instagram + "/" + commentId + "/replies", token, json({ message: body }))).id,
     );
-  if (kind === "private")
-    return result(
-      (
-        await api(
-          instagram + "/" + user + "/messages",
-          token,
-          json({ recipient: { comment_id: commentId }, message: { text: body } }),
-        )
-      ).message_id,
-    );
+  const data = await api(
+    instagram + "/" + user + "/messages",
+    token,
+    json({ recipient: { comment_id: commentId }, message: { text: body } }),
+  );
+  return result(data.message_id);
+}
+
+export async function preparePublication(post: Post, user: string, token: string) {
+  const { channel, kind, body, mediaUrl } = post;
+  if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
+    return () => sendDirect(post, user, token);
+
   const ig = channel === "instagram";
   const base = ig ? instagram : threads;
   const endpoint = base + "/" + user + (ig ? "/media" : "/threads");
@@ -156,15 +154,13 @@ export async function publish(
       field
     ];
     if (status === "FINISHED") {
-      if (!(await stillClaimed())) return;
-      return result(
-        (
-          await api(endpoint + "_publish", token, {
-            method: "POST",
-            body: new URLSearchParams({ creation_id }),
-          })
-        ).id,
-      );
+      return async () => {
+        const data = await api(endpoint + "_publish", token, {
+          method: "POST",
+          body: new URLSearchParams({ creation_id }),
+        });
+        return result(data.id);
+      };
     }
     if (status !== "IN_PROGRESS")
       throw new InputError("Container not ready. Check media format and public access.");

@@ -103,7 +103,7 @@ export async function POST(req: Request) {
     );
     tool(
       "save_rule",
-      "Create or replace an Instagram rule. Edits require id and revision from list_rules. New top-level comments only. Keyword substring or * for all. Supply reply, dm or both. To enable, provide mediaId for one post or profileWide: true for all posts and Reels. Never send both.",
+      "Create or replace an Instagram rule. Use a fresh requestId UUID to create. Reuse only for identical retries. For edits omit requestId and supply id and revision from list_rules. New top-level comments only. Keyword substring or * for all. Supply reply, dm or both. To enable, provide mediaId for one post or profileWide: true for all posts and Reels. Never send both.",
       ruleInput,
       saveRule,
     );

@@ -76,6 +76,12 @@ export const instagramComments = pgTable(
   },
   (t) => [primaryKey({ columns: [t.profileId, t.commentId] })],
 );
+// Retain the creation key after deletion so a delayed retry cannot restore a rule.
+export const ruleRequests = pgTable("rule_requests", {
+  requestId: uuid("request_id").primaryKey(),
+  requestHash: text("request_hash").notNull(),
+  ruleId: uuid("rule_id").defaultRandom().notNull(),
+});
 export const rules = pgTable("rules", {
   id: uuid().defaultRandom().primaryKey(),
   accountId: uuid("account_id")

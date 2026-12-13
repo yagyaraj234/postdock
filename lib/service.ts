@@ -3,7 +3,7 @@ import { z } from "zod";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
-import { posts, rules, type Rule } from "./schema";
+import { posts, rules, ruleRequests, type Rule } from "./schema";
 import { channels, postLimit, statuses } from "./channels";
 import { requireAccount } from "./accounts";
 import { InputError } from "./security";
@@ -170,14 +170,15 @@ export async function cancelPost({ id, revision }: z.infer<typeof reviewed>) {
 export const ruleInput = z.strictObject({
   revision,
   id: z.uuid().optional(),
-  accountId: z.uuid(),
+  requestId: z.uuid().toLowerCase().optional().describe("Fresh UUID on creation. Reuse for identical retries. Omit on edits."),
+  accountId: z.uuid().toLowerCase(),
   ...messages,
   mediaId: z.string().regex(/^\d+$/).max(50).optional(),
   profileWide: z.boolean().optional().describe("Set true to target all posts and Reels. Omit mediaId."),
   enabled: z.boolean(),
 });
 export async function saveRule(input: z.infer<typeof ruleInput>) {
-  const { id, revision, accountId, keyword, mediaId, profileWide, reply, dm, enabled } =
+  const { id, revision, requestId, accountId, keyword, mediaId, profileWide, reply, dm, enabled } =
     ruleInput.parse(input);
   const edit = editTarget(id, revision, "list_rules");
   if (mediaId && profileWide) throw new InputError("Choose either mediaId or profileWide.");
@@ -193,14 +194,28 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
     enabled,
   };
   const [rule] = await db.transaction(async (tx) => {
-    await requireAccount(accountId, "instagram", tx, { allowInactive: !!edit && !enabled });
-    return edit
-      ? tx
-          .update(rules)
-          .set({ ...data, revision: edit.nextRevision })
-          .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision)))
-          .returning()
-      : tx.insert(rules).values(data).returning();
+    if (edit) {
+      if (requestId) throw new InputError("Omit requestId when editing a rule.");
+      await requireAccount(accountId, "instagram", tx, { allowInactive: !enabled });
+      return tx
+        .update(rules)
+        .set({ ...data, revision: edit.nextRevision })
+        .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision)))
+        .returning();
+    }
+    if (!requestId) throw new InputError("Provide a fresh requestId UUID for a new rule.");
+    const requestHash = createHash("sha256").update(JSON.stringify(data)).digest("hex");
+    const [created] = await tx.insert(ruleRequests).values({ requestId, requestHash })
+      .onConflictDoNothing().returning();
+    if (!created) {
+      const [original] = await tx.select().from(ruleRequests)
+        .where(eq(ruleRequests.requestId, requestId));
+      if (original?.requestHash !== requestHash)
+        throw new InputError("This request ID belongs to a different rule. Check list_rules.");
+      return tx.select().from(rules).where(eq(rules.id, original.ruleId));
+    }
+    await requireAccount(accountId, "instagram", tx);
+    return tx.insert(rules).values({ ...data, id: created.ruleId }).returning();
   });
   if (!rule) throw new InputError("Rule changed or no longer exists. Refresh the list.");
   return rule;

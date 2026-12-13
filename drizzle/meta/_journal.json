@@ -57,6 +57,13 @@
       "when": 1797147025844,
       "tag": "0007_follower_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797147251022,
+      "tag": "0008_rule_creation_requests",
+      "breakpoints": true
     }
   ]
 }

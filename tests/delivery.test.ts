@@ -74,6 +74,7 @@ test(
       });
       assert.equal(draft.status, "draft");
       const paused = await saveRule({
+        requestId: randomUUID(),
         accountId: profiles[1].id,
         keyword: "paused",
         reply: "test",
@@ -92,6 +93,7 @@ test(
     await assert.rejects(savePost({ ...image, id: post.id, revision: post.revision }));
     for (const account of [profiles[0], a])
       await saveRule({
+        requestId: randomUUID(),
         accountId: account.id,
         keyword: "link",
         mediaId: "20",
@@ -211,6 +213,7 @@ test(
       disconnect(a.id),
       savePost({ ...image, requestId: randomUUID() }),
       saveRule({
+        requestId: randomUUID(),
         accountId: a.id,
         keyword: "*",
         reply: "Concurrent",

@@ -133,6 +133,7 @@ async function call(name, args = {}) {
         "externalId",
         "id",
         "name",
+        "refreshFailedAt",
       ]);
     }
   }

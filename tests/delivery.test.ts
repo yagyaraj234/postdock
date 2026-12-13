@@ -50,7 +50,7 @@ test(
     assert.equal((await connect({ channel: "instagram", token: "replacement-105" })).id, a.id);
     const listed = await listAccounts();
     assert.equal(listed.length, 6);
-    const publicFields = ["channel", "connected", "expiresAt", "externalId", "id", "name"];
+    const publicFields = ["channel", "connected", "expiresAt", "externalId", "id", "name", "refreshFailedAt"];
     for (const profile of [...profiles, ...listed])
       assert.deepEqual(Object.keys(profile).sort(), publicFields);
     const image = {

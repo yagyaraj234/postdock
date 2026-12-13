@@ -10,6 +10,7 @@ import {
   index,
   unique,
   integer,
+  jsonb,
 } from "drizzle-orm/pg-core";
 
 import { channels, kinds, statuses } from "./channels";
@@ -22,6 +23,7 @@ export const accounts = pgTable(
     name: text().notNull(),
     token: text(),
     refreshToken: text("refresh_token"),
+    refreshFailedAt: timestamp("refresh_failed_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
   (t) => [unique().on(t.channel, t.externalId)],
@@ -32,6 +34,7 @@ export const accountFields = {
   externalId: accounts.externalId,
   name: accounts.name,
   expiresAt: accounts.expiresAt,
+  refreshFailedAt: accounts.refreshFailedAt,
   connected: sql<boolean>`${accounts.token} is not null`,
 };
 export type Account = SelectResultFields<typeof accountFields>;
@@ -52,6 +55,10 @@ export const posts = pgTable(
     updatedAt: time("updated_at").defaultNow().notNull(),
     remoteId: text("remote_id"),
     commentId: text("comment_id"),
+    // Preserve attribution when a rule is edited or deleted.
+    sourceMediaId: text("source_media_id"),
+    ruleId: uuid("rule_id"),
+    automation: jsonb().$type<{ keyword: string; reply?: string; dm?: string }>(),
     requestId: text("request_id").unique(),
     requestHash: text("request_hash"),
     revision: integer().default(1).notNull(),

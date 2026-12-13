@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { and, eq, desc } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
+import { matchRule } from "../../../lib/service";
 import { equal } from "../../../lib/security";
 import { accounts, instagramComments, posts, rules } from "../../../lib/schema";
 import { db } from "../../../lib/db";
@@ -97,13 +98,7 @@ export async function POST(req: Request) {
       for (const { id } of claimed) {
         const c = comments.get(id)!;
         if (c.from.id === entry.id || c.parent_id) continue;
-        const text = c.text.toLowerCase();
-        const eligible = matches.filter(
-          (rule) => rule.keyword === "*" || text.includes(rule.keyword.toLowerCase()),
-        );
-        const rule =
-          eligible.find((rule) => rule.mediaId === c.media.id) ??
-          eligible.find((rule) => !rule.mediaId);
+        const rule = matchRule(matches, c.media.id, c.text);
         if (!rule) continue;
         const jobs = [];
         for (const kind of ["reply", "private"] as const) {

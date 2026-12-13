@@ -15,7 +15,7 @@ test(
     process.env.INSTAGRAM_APP_SECRET = "test";
     process.env.INSTAGRAM_VERIFY_TOKEN = "verify";
     const { db } = await import("../lib/db");
-    const { connect, disconnect, listAccounts } = await import("../lib/accounts");
+    const { connect, disconnect, listAccounts, withAccountLock } = await import("../lib/accounts");
     const { listRules, listPosts, savePost, saveRule, cancelPost } = await import("../lib/service");
     const { POST } = await import("../app/api/instagram/route");
     const { deliver } = await import("../lib/queue");
@@ -183,7 +183,13 @@ test(
     const [removed, concurrentPost, concurrentRule, event] = await Promise.allSettled([
       disconnect(a.id),
       savePost({ ...image, requestId: randomUUID() }),
-      saveRule({ accountId: a.id, keyword: "*", reply: "Concurrent", enabled: true }),
+      saveRule({
+        accountId: a.id,
+        keyword: "*",
+        reply: "Concurrent",
+        profileWide: true,
+        enabled: true,
+      }),
       hook("test", "20", "42", "36"),
     ]);
     if (removed.status === "rejected") throw removed.reason;
@@ -192,7 +198,7 @@ test(
       if (result.status === "rejected") assert.match(result.reason.message, /active account/);
     assert.ok(event.status === "fulfilled" && event.value.ok);
     assert.ok((await listRules()).filter((r) => r.accountId === a.id).every((r) => !r.enabled));
-    assert.ok((await listPosts({ accountId: a.id })).every((p) => p.status !== "sending"));
+    assert.ok((await listPosts({ accountId: a.id })).every((p) => !["preparing", "sending"].includes(p.status)));
     assert.equal((await listPosts({ status: "scheduled" })).length, 0);
     assert.equal((await listRules()).find((r) => r.accountId === a.id)?.enabled, false);
     await assert.rejects(savePost({ ...image, requestId: randomUUID() }), /active account/);
@@ -229,6 +235,27 @@ test(
       assert.equal(cancelled.remoteId, null);
     }
     const reconnect = () => connect({ channel: "telegram" as const, token: "123:token", chatId: "-123" });
+    // Hold disconnect just before its transaction and let a direct delivery claim the row.
+    const gate = Promise.withResolvers<void>();
+    const held = withAccountLock(telegram.id, () => gate.promise);
+    const blocked = await savePost({ ...msg, requestId: randomUUID() });
+    const removing = disconnect(telegram.id.toUpperCase());
+    const before = calls.length;
+    const delivery = deliver(blocked.id);
+    try {
+      for (let i = 0; i < 50; i++) {
+        const current = (await listPosts()).find((row) => row.id === blocked.id)!;
+        if (current.status === "preparing") break;
+        await wait(10);
+      }
+      assert.equal((await listPosts()).find((row) => row.id === blocked.id)?.status, "preparing");
+    } finally {
+      gate.resolve();
+      await Promise.all([held, removing, delivery]);
+    }
+    assert.equal(calls.length, before);
+    assert.equal((await listPosts()).find((row) => row.id === blocked.id)?.status, "cancelled");
+    await reconnect();
     for (const beforeResponse of [true, false]) {
       let sends = 0;
       const delayed = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {

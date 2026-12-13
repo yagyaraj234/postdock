@@ -10,6 +10,7 @@ const limits = { instagram: 2200, linkedin: 3000, telegram: 4096, threads: 500 }
 export const statuses = [
   "draft",
   "scheduled",
+  "preparing",
   "sending",
   "published",
   "failed",

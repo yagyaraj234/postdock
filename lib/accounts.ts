@@ -22,25 +22,26 @@ function accountCondition(id: string, channel: Channel, allowInactive = false) {
     allowInactive ? undefined : activeCredential(),
   );
 }
+const inactiveAccount = "Connect an active account for this channel first.";
 export async function requireAccount(
   id: string,
   channel: Channel,
   tx: Pick<typeof db, "select">,
-  allowInactive = false,
+  { allowInactive = false }: { allowInactive?: boolean } = {},
 ) {
   const [account] = await tx
     .select({ id: accounts.id })
     .from(accounts)
     .where(accountCondition(id, channel, allowInactive))
     .for("share");
-  if (!account) throw new InputError("Connect an active account for this channel first.");
+  if (!account) throw new InputError(inactiveAccount);
 }
 export async function activeAccount(id: string, channel: Channel) {
   const [account] = await db
     .select({ externalId: accounts.externalId, token: accounts.token })
     .from(accounts)
     .where(accountCondition(id, channel));
-  if (!account?.token) throw new InputError("Connect an active account for this channel first.");
+  if (!account?.token) throw new InputError(inactiveAccount);
   return {
     externalId: account.externalId,
     token: open(account.token, credentialIdentity(channel, account.externalId).access),
@@ -118,7 +119,32 @@ export async function connect(
     );
   return row;
 }
-export async function disconnect(id: string) {
+
+// One Postdock process. Serialize dispatch with disconnect across Next.js bundles.
+const runtime = globalThis as typeof globalThis & {
+  postdockAccountLocks?: Map<string, Promise<void>>;
+};
+const locks = (runtime.postdockAccountLocks ??= new Map<string, Promise<void>>());
+
+export async function withAccountLock<T>(id: string, work: () => Promise<T>) {
+  const key = id.toLowerCase();
+  const previous = locks.get(key);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  locks.set(key, promise);
+  try {
+    await previous;
+    return await work();
+  } finally {
+    resolve();
+    if (locks.get(key) === promise) locks.delete(key);
+  }
+}
+
+export function disconnect(id: string) {
+  return withAccountLock(id, () => cancelAccount(id));
+}
+
+async function cancelAccount(id: string) {
   return db.transaction(async (tx) => {
     const [account] = await tx
       .update(accounts)
@@ -133,7 +159,7 @@ export async function disconnect(id: string) {
     await tx
       .update(posts)
       .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
-      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "sending"])));
+      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "preparing", "sending"])));
     return account;
   });
 }

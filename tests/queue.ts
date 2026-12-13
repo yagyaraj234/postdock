@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "../lib/db";
 import { posts } from "../lib/schema";
-import { deliver, recover, wake } from "../lib/queue";
+import { deliver, drain, recover, wake } from "../lib/queue";
 
 export async function checkQueue(t: TestContext, accountId: string, instagram: string) {
   process.env.TELEGRAM_ALERT_BOT_TOKEN = "91001:test";
@@ -61,18 +61,27 @@ export async function checkQueue(t: TestContext, accountId: string, instagram: s
   assert.equal(sends, 2);
 
   const accepted = await enqueue();
+  const rejectedWrite = Promise.withResolvers<void>();
+  const afterPreparation = Date.now() + 16 * 60_000;
+  const slowClock = t.mock.method(Date, "now", Date.now);
   respond = async () => {
+    slowClock.mock.mockImplementation(() => afterPreparation);
     t.mock.method(
       db,
       "update",
       () => {
+        rejectedWrite.resolve();
         throw Error("Write unavailable");
       },
       { times: 1 },
     );
     return Response.json({ result: { message_id: 56 } });
   };
-  await deliver(accepted);
+  const writing = deliver(accepted);
+  await rejectedWrite.promise;
+  await recover();
+  await writing;
+  slowClock.mock.restore();
   assert.equal((await read(accepted)).status, "published");
   assert.equal((await read(accepted)).remoteId, "56");
   assert.equal(sends, 3);
@@ -121,6 +130,35 @@ export async function checkQueue(t: TestContext, accountId: string, instagram: s
   await deliver(ambiguous);
   assert.equal(sends, 4);
   assert.match((await read(ambiguous)).error!, /Delivery uncertain/);
+
+  function rejectNextWrite() {
+    t.mock.method(db, "update", () => {
+      throw Error("Database unavailable");
+    }, { times: 1 });
+  }
+  const unavailable = await enqueue();
+  t.mock.method(db, "select", () => {
+    rejectNextWrite();
+    throw Error("Account lookup unavailable");
+  }, { times: 1 });
+  await deliver(unavailable);
+  assert.equal(sends, 4);
+  assert.match((await read(unavailable)).error!, /load account credentials/);
+  assert.equal(alerts.filter((text) => text.includes(unavailable)).length, 1);
+
+  const limited = await enqueue();
+  respond = async () => {
+    rejectNextWrite();
+    return Response.json({}, { status: 429 });
+  };
+  await deliver(limited);
+  const retry = await read(limited);
+  assert.equal(sends, 5);
+  assert.equal(retry.status, "scheduled");
+  assert.equal(retry.retryCount, 1);
+  assert.match(retry.error!, /HTTP 429/);
+  assert.ok(retry.retryAt);
+  assert.ok(!alerts.some((text) => text.includes(limited)));
 
   let polling = false;
   let release!: () => void;
@@ -190,4 +228,16 @@ export async function checkQueue(t: TestContext, accountId: string, instagram: s
   assert.equal(published, 7);
   assert.deepEqual(sent.sort(), ["0", "1", "2", "3", "4", "5", "image"]);
   await wait(100);
+
+  // A failed claim leaves scheduled work for the next scan, not a task to drain.
+  const unclaimed = await enqueue();
+  const update = t.mock.method(db, "update", () => {
+    throw Error("Database unavailable");
+  }, { times: 1 });
+  wake();
+  for (let i = 0; i < 40 && !update.mock.callCount(); i++) await wait(25);
+  assert.equal(update.mock.callCount(), 1);
+  await wait(50);
+  assert.equal(await Promise.race([drain().then(() => true), wait(500, false)]), true);
+  assert.equal((await read(unclaimed)).status, "scheduled");
 }

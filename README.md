@@ -24,9 +24,9 @@ Use one always-on Linux web service with Node 22.13+ and HTTPS. The scheduler ru
 4. Start with `npm start`. It reads the host’s `PORT` and defaults to 3467. Probe `/api/live` for process liveness and `/api/ready` for traffic readiness. Both return 204 when healthy. Readiness checks the posts table with a two-second deadline and returns 503 on failure or during shutdown. Allow more than two seconds for the probe. Frequent readiness checks keep Neon awake.
 5. Sign in and save a LinkedIn text draft. Refresh and open **Drafts** to verify persistence without sending a post. Update provider callbacks and the Instagram webhook below when changing domains.
 
-Before replacing a release, remove it from traffic and let HTTP requests finish. Send SIGTERM or SIGINT to the Node process and give it at least 30 seconds before forcing termination. `npm start` enables manual signal handling. If starting Next directly, set `NEXT_MANUAL_SIG_HANDLE=true` in the launch command. Postdock stops taking new jobs and waits up to 25 seconds for deliveries and credential refresh to finish. If the deadline expires, the process exits with code 1. A forced stop can leave a delivery in Sending. Check the platform before reposting.
+Before replacing a release, remove it from traffic and let HTTP requests finish. Send SIGTERM or SIGINT to the Node process and give it at least 30 seconds before forcing termination. `npm start` enables manual signal handling. If starting Next directly, set `NEXT_MANUAL_SIG_HANDLE=true` in the launch command. Postdock stops taking new jobs, drains deliveries and credential refresh, then closes the HTTP listener and waits for outstanding responses. These steps share a 25-second deadline. If the deadline expires, the process exits with code 1. A forced stop can leave a delivery in Preparing or Sending. Check the platform before repeating an uncertain send.
 
-Wait for the old process to exit before starting its replacement. Confirm readiness and verify the queue resumes. If rollback is needed, stop the new process the same way and start the previous build against a compatible schema. Keep existing delivery records to avoid replaying completed work.
+Wait for the old process to exit before starting its replacement. Confirm readiness and verify the queue resumes. If rollback is needed, stop the new process the same way and start the previous build against a compatible schema. Keep existing delivery records to avoid replaying completed work. Before rolling back to a build that predates the `preparing` status, allow this build to finish or recover any Preparing rows.
 
 The public page contains illustrative examples. Only the signed-in workspace reads your accounts, posts and rules.
 
@@ -36,9 +36,9 @@ The planner loads up to 100 posts per page. Search, filters, totals and local ca
 
 ## Connect accounts
 
-Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
+Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. In the single Node process, disconnect and the start of each publish request take turns for that account. Media preparation and provider responses do not hold up disconnect. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
 
-The dashboard and MCP return only account IDs, channel, display name, connection status and expiry. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
+The dashboard and MCP return the Postdock account ID (`id`), platform destination ID (`externalId`), channel, display name, connection status and expiry. For Telegram, `externalId` is the chat ID. Use it to distinguish chats that share a bot, then supply the Postdock `id` as `accountId`. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
 
 For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. You can also import a provider access token in Accounts. The server checks credentials at startup and every 12 hours. It renews eligible tokens within seven days of expiry. A failed refresh leaves the existing credential in place for the next check.
 
@@ -71,7 +71,9 @@ Run one persistent Node process. Use `npm start -- -H 127.0.0.1` locally behind 
 
 The browser displays local time. Postgres stores instants. Editing a caption preserves the exact delivery instant unless you change the local time field. The server wakes at the next deadline and resumes overdue work on startup. A sleeping computer or stopped process delays delivery. Avoid hosts that freeze between requests. Rate limits, connection failures before transmission and temporary media preparation errors get up to three retries after 30 seconds, 2 minutes and 10 minutes. A longer provider wait takes precedence. The planner and MCP show the next attempt in `retryAt` and preserve `scheduledAt`. Editing a post resets the retry count.
 
-After a successful send, Postdock retries a failed receipt write without sending again. An interrupted delivery can stay in Sending until 15 minutes after its claim, or longer while the database is unavailable. The scheduler then moves unresolved sends to Failed. An ambiguous final response or missing receipt also goes to Failed. Wait for recovery and check the platform before creating another post. A late receipt may be recorded on the original failed or cancelled post.
+After a successful send, Postdock keeps retrying the receipt write while the process runs. It never sends the post again. Time spent preparing media does not reduce the retry period. If the process stops before the receipt is saved, only the claim survives. Postdock also retries writes for known failures and retry schedules without repeating the provider request.
+
+The planner and MCP show `preparing` during account lookup and media preparation. The post moves to `sending` immediately before the publish request starts. After a restart, the scheduler moves unresolved claims to Failed once their current phase is 15 minutes old and the database is available. A stopped preparation means no publish request started. A stopped send may have reached the provider. An ambiguous final response or missing receipt also goes to Failed. Wait for recovery and check the platform before creating another post. A late receipt may be recorded on the original failed or cancelled post.
 
 ## Private Telegram failure alerts
 
@@ -112,6 +114,8 @@ Verify with `list_accounts`. To test without sending, call `save_post` with the 
 ```
 
 For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Both new delivery actions require a fresh `requestId`. A draft can omit it. On a lost response, retry with the same UUID, action, destination, content and scheduled instant. UUIDs are case-insensitive. This returns the original row in its current state, even after editing. A conflicting request or a key predating request fingerprints is rejected. Check `list_posts` before doing anything else.
+
+For every enabled `save_rule` request, including edits, send a numeric `mediaId` string for one post or Reel, or set `profileWide: true` for all media. Sending both or neither is rejected. A disabled rule can omit both.
 
 To replace a draft, scheduled post or Instagram rule, send both `id` and `revision` from the record you reviewed in `list_posts` or `list_rules`, plus all desired fields. Omit `requestId` on edits. On conflict, review the latest record before applying any changes. A stale save cannot overwrite a more recent edit.
 

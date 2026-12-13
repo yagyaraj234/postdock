@@ -53,7 +53,7 @@
 .status:is([data-state="failed"], [data-state="Expired"])::before {
   background: var(--brand);
 }
-.status:is([data-state="scheduled"], [data-state="sending"])::before {
+.status:is([data-state="scheduled"], [data-state="preparing"], [data-state="sending"])::before {
   background: light-dark(#306ac6, #90bafd);
 }
 .records th {

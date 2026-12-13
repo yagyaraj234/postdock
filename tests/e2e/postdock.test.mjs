@@ -899,6 +899,38 @@ test("readiness times out safely when the queue is unavailable, liveness stays c
   }
 });
 
+test("SIGINT finishes an in-flight webhook before exit", async () => {
+  const { request } = await import("node:http");
+  const body = '{"object":"instagram","entry":[]}';
+  const signature = createHmac("sha256", environment.INSTAGRAM_APP_SECRET).update(body).digest("hex");
+  const req = request(hookURL, {
+    method: "POST",
+    headers: {
+      Expect: "100-continue",
+      Connection: "close",
+      "x-hub-signature-256": "sha256=" + signature,
+    },
+  });
+  try {
+    req.flushHeaders();
+    await once(req, "continue");
+    const exit = once(server, "exit");
+    server.kill("SIGINT");
+    const [[response]] = await Promise.all([
+      once(req, "response"),
+      eventually(() => fetch(base + "/api/live").then(() => false, () => true))
+        .then(() => req.end(body)),
+    ]);
+    response.resume();
+    assert.equal(response.statusCode, 200);
+    assert.equal((await exit)[0], 0);
+  } finally {
+    req.destroy();
+    await stop();
+    await start();
+  }
+});
+
 test("SIGTERM stops claims and drains the active provider call before exit", async () => {
   const account = await telegram("-608");
   const input = { channel: "telegram", kind: "text", accountId: account.id };
@@ -1265,6 +1297,12 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   const [all] = await call("list_rules");
   assert.equal(all.mediaId, null);
   assert.equal(all.enabled, false);
+  await chooseAction(page, "Edit rule");
+  await page.getByText(/Enabling this rule covers all posts and Reels/).waitFor();
+  await enabled.click();
+  await click(page, "Save rule");
+  await row(page, "All posts and Reels").getByText("Active", { exact: true }).waitFor();
+  assert.equal((await call("list_rules"))[0].enabled, true);
   await chooseAction(page, "Delete rule");
   await click(page.getByRole("alertdialog"), "Delete rule");
   await page.getByText("No reply rules yet").waitFor();
@@ -1310,6 +1348,24 @@ function event(profile, ...comments) {
     ],
   });
 }
+test("MCP requires an explicit profile-wide target on enabled creates and replacements", async () => {
+  const { id: accountId } = await connect("instagram");
+  const input = { accountId, keyword: "*", reply: "Sent", enabled: true };
+  await assert.rejects(call("save_rule", input), /profileWide/);
+  const reel = await call("save_rule", { ...input, mediaId: "10177" });
+  const edit = { ...input, id: reel.id, revision: reel.revision };
+  await assert.rejects(call("save_rule", edit), /profileWide/);
+  await assert.rejects(
+    call("save_rule", { ...edit, mediaId: reel.mediaId, profileWide: true }),
+    /profileWide/,
+  );
+  assert.deepEqual(await call("list_rules"), [reel]);
+  const all = await call("save_rule", { ...edit, profileWide: true });
+  assert.equal(all.mediaId, null);
+  assert.equal(all.enabled, true);
+  assert.equal(all.revision, reel.revision + 1);
+});
+
 test("overlapping Instagram rules target one profile, prefer specific media and deduplicate simultaneous replays", async () => {
   const [a, b] = await instagramPair();
   const [media] = await call("list_instagram_media", { accountId: a.id });
@@ -1323,7 +1379,13 @@ test("overlapping Instagram rules target one profile, prefer specific media and 
   };
   await call("save_rule", { ...rule, accountId: a.id });
   await call("save_rule", { ...rule, accountId: b.id, reply: "Other account" });
-  await call("save_rule", { accountId: a.id, keyword: "*", reply: "Fallback", enabled: true });
+  await call("save_rule", {
+    accountId: a.id,
+    keyword: "*",
+    reply: "Fallback",
+    profileWide: true,
+    enabled: true,
+  });
   const body = event(
     a,
     { id: "88" },
@@ -1367,7 +1429,13 @@ test("overlapping Instagram rules target one profile, prefer specific media and 
 
 test("Instagram never applies a changed rule to a replayed comment", async () => {
   const [a, b] = await instagramPair();
-  const input = { accountId: a.id, keyword: "link", reply: "Public", enabled: false };
+  const input = {
+    accountId: a.id,
+    keyword: "link",
+    reply: "Public",
+    profileWide: true,
+    enabled: false,
+  };
   const paused = await call("save_rule", input);
   const first = event(a, { id: "80" });
   await Promise.all([webhook(first), webhook(first)]);
@@ -1401,7 +1469,7 @@ test("Instagram never applies a changed rule to a replayed comment", async () =>
 
 test("expired Instagram profiles cannot queue jobs but allow dashboard and MCP pauses", async (t) => {
   const [a, b] = await instagramPair();
-  const rule = { keyword: "link", reply: "Sent", enabled: true };
+  const rule = { keyword: "link", reply: "Sent", profileWide: true, enabled: true };
   const first = await call("save_rule", { ...rule, accountId: a.id });
   await call("save_rule", { ...rule, accountId: b.id });
   const sql = postgres(target.href);
@@ -1465,7 +1533,7 @@ test("an open editor cannot undo an MCP pause or a change of destination", async
   const ig = await connect("instagram");
   const a = await telegram("-444");
   const b = await telegram("-445");
-  const rule = { accountId: ig.id, keyword: "hi", reply: "Hello", enabled: true };
+  const rule = { accountId: ig.id, keyword: "hi", reply: "Hello", profileWide: true, enabled: true };
   const savedRule = await call("save_rule", rule);
   const post = {
     channel: "telegram",
@@ -1659,6 +1727,7 @@ test("missing OAuth and webhook configuration allows paused rules but blocks act
         accountId: a.id,
         keyword: "*",
         dm: "Hello",
+        profileWide: true,
         enabled: true,
       }),
       /Set up Instagram webhooks/,
@@ -1678,17 +1747,20 @@ test("missing OAuth and webhook configuration allows paused rules but blocks act
 test("startup flags interrupted delivery instead of retrying an uncertain send", async () => {
   const account = await telegram("-600");
   const id = randomUUID();
+  const preparing = randomUUID();
   await stop();
   const sql = postgres(target.href);
   try {
     // Model a crash after the claim, before a provider response was recorded.
     await sql`insert into posts(id,account_id,channel,kind,body,status,scheduled_at,updated_at)
-    values(${id},${account.id},'telegram','text','Interrupted','sending',now()-interval '20 minutes',now()-interval '16 minutes')`;
+    values(${id},${account.id},'telegram','text','Interrupted','sending',now()-interval '20 minutes',now()-interval '16 minutes'),
+    (${preparing},${account.id},'telegram','text','Not sent','preparing',now()-interval '20 minutes',now()-interval '16 minutes')`;
   } finally {
     await sql.end();
     await start();
   }
   const failed = await status(id, "failed");
+  assert.match((await status(preparing, "failed")).error, /before publishing/);
   assert.deepEqual(deliveries(), []);
   assert.match(failed.error, /interrupted/i);
   assert.equal(failed.remoteId, null);

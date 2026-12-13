@@ -4,6 +4,6 @@ import { Analytics } from "../../analytics";
 import { useDashboard } from "../../workspace";
 
 export default function AnalyticsPage() {
-  const { accounts } = useDashboard();
-  return accounts && <Analytics accounts={accounts} />;
+  const { accounts, addAccount } = useDashboard();
+  return accounts && <Analytics accounts={accounts} connect={() => addAccount("instagram")} />;
 }

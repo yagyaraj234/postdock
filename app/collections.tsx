@@ -307,15 +307,19 @@ export function Accounts({
 export function Automations({
   accounts,
   rules,
+  connect,
   edit,
   remove,
 }: {
   accounts: Account[];
   rules: Rule[];
+  connect?: () => void;
   edit?: (rule?: Rule) => void;
   remove: (r: Removal) => void;
 }) {
   const [query, setQuery] = useState("");
+  const profiles = accounts.filter((a) => a.channel === "instagram");
+  const needsAccount = connect && !profiles.some((a) => accountStatus(a) === "Connected");
   if (!rules.length)
     return (
       <Empty className="min-h-[62vh]">
@@ -324,10 +328,17 @@ export function Automations({
           <EmptyTitle>No reply rules yet</EmptyTitle>
           <EmptyDescription>Reply to new Instagram comments by keyword.</EmptyDescription>
         </EmptyHeader>
-        <Button disabled={!edit} onClick={() => edit?.()}>
-          <Plus />
-          Create rule
-        </Button>
+        {needsAccount ? (
+          <Button onClick={connect}>
+            <Icon channel="instagram" />
+            {profiles.length ? "Reconnect" : "Connect"} Instagram
+          </Button>
+        ) : (
+          <Button disabled={!edit} onClick={() => edit?.()}>
+            <Plus />
+            Create rule
+          </Button>
+        )}
       </Empty>
     );
   const rows = rules
@@ -345,6 +356,7 @@ export function Automations({
     <>
       <div className="tools">
         <SearchBox placeholder="Search rules" query={query} change={setQuery} />
+        {needsAccount && <Button onClick={connect}>Reconnect Instagram</Button>}
         <small>
           {rows.length} of {rules.length}
         </small>

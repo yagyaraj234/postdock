@@ -2,6 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyHeader, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import { Icon } from "./art";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -10,12 +14,20 @@ import { media } from "./actions";
 import { insights, replyStats } from "./analytics-actions";
 import { accountStatus } from "./collections";
 
-export function Analytics({ accounts }: { accounts: Account[] }) {
+export function Analytics({ accounts, connect }: { accounts: Account[]; connect: () => void }) {
   const profiles = accounts.filter((a) => a.channel === "instagram");
   const [selected, setSelected] = useState("");
   const account = profiles.find((a) => a.id === selected) ?? profiles[0];
   if (!account)
-    return <p className="p-5">Connect Instagram in Accounts to see post and reply performance.</p>;
+    return (
+      <Empty className="min-h-[62vh]">
+        <EmptyHeader>
+          <EmptyTitle>Instagram analytics</EmptyTitle>
+          <EmptyDescription>Connect a profile to see post performance and reply activity.</EmptyDescription>
+        </EmptyHeader>
+        <Button onClick={connect}><Icon channel="instagram" />Connect Instagram</Button>
+      </Empty>
+    );
   return (
     <>
       <div className="tools">
@@ -31,7 +43,7 @@ export function Analytics({ accounts }: { accounts: Account[] }) {
       <div className="grid min-w-0 gap-8 p-4 sm:p-6" key={account.id}>
         {accountStatus(account) === "Connected"
           ? <InstagramMetrics id={account.id} />
-          : <p>Reconnect this profile in Accounts to load Instagram insights.</p>}
+          : <Button className="justify-self-start" onClick={connect}>Reconnect Instagram</Button>}
         <ReplyPerformance id={account.id} />
       </div>
     </>
@@ -42,7 +54,8 @@ function InstagramMetrics({ id }: { id: string }) {
   const [mediaId, setMediaId] = useState("");
   const [recent, setRecent] = useState<Awaited<ReturnType<typeof media>>["items"]>();
   const [report, setReport] = useState<Awaited<ReturnType<typeof insights>>>();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"recent" | "insights">();
+  const busy = !!pending;
   const [error, setError] = useState("");
   function select(value: string) {
     setMediaId(value);
@@ -50,7 +63,7 @@ function InstagramMetrics({ id }: { id: string }) {
     setError("");
   }
   async function load(browse: boolean) {
-    setBusy(true);
+    setPending(browse ? "recent" : "insights");
     setError("");
     try {
       if (browse) {
@@ -63,7 +76,7 @@ function InstagramMetrics({ id }: { id: string }) {
     } catch {
       setError("Could not load Instagram data. Check your connection and try again.");
     } finally {
-      setBusy(false);
+      setPending(undefined);
     }
   }
   return (
@@ -91,15 +104,23 @@ function InstagramMetrics({ id }: { id: string }) {
             </SelectContent>
           </Select>
         ) : (
-          <Button variant="outline" disabled={busy} onClick={() => load(true)}>Browse recent posts</Button>
+          <Button variant="outline" disabled={busy} onClick={() => load(true)} aria-label="Browse recent posts">
+            {pending === "recent" && <Spinner aria-label="Loading recent posts" />}
+            Browse recent posts
+          </Button>
         )}
-        <Button disabled={busy || !/^\d{1,50}$/.test(mediaId)} onClick={() => load(false)}>
+        <Button disabled={busy || !/^\d{1,50}$/.test(mediaId)} onClick={() => load(false)} aria-label="Load insights">
+          {pending === "insights" && <Spinner aria-label="Loading insights" />}
           Load insights
         </Button>
       </div>
       {mediaId && !/^\d{1,50}$/.test(mediaId) && <p role="alert">Enter a numeric media ID.</p>}
       {recent?.length === 0 && <p>No recent posts or Reels found.</p>}
-      {busy && <p role="status">Loading Instagram data…</p>}
+      {pending === "insights" && !report && (
+        <div className="grid grid-cols-2 gap-4 border-y py-4 sm:grid-cols-3 xl:grid-cols-6">
+          {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-14" />)}
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
       {report && (
         <>
@@ -129,24 +150,31 @@ function InstagramMetrics({ id }: { id: string }) {
 function ReplyPerformance({ id }: { id: string }) {
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [data, setData] = useState<Awaited<ReturnType<typeof replyStats>> | null>();
   useEffect(() => {
     let current = true;
-    setData(undefined);
+    setLoading(true);
     replyStats(id, page)
       .then((result) => { if (current) setData(result); })
-      .catch(() => { if (current) setData(null); });
+      .catch(() => { if (current) setData(null); })
+      .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [id, page, refresh]);
   return (
     <section className="grid min-w-0 gap-3">
       <div className="flex items-center justify-between">
         <h2 className="font-semibold">Comment automation</h2>
-        <Button variant="outline" disabled={data === undefined} onClick={() => setRefresh(refresh + 1)}>
+        <Button variant="outline" aria-label="Refresh" disabled={loading} onClick={() => setRefresh(refresh + 1)}>
+          {loading && <Spinner aria-label="Loading reply activity" />}
           Refresh
         </Button>
       </div>
-      {data === undefined ? <p role="status">Loading reply activity…</p> : data === null ? (
+      {data === undefined ? (
+        <div className="grid gap-2">
+          {[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}
+        </div>
+      ) : data === null ? (
         <p role="alert">Could not load replies. Refresh to try again.</p>
       ) : !data.rows.length ? (
         <p>{page ? "No more results." : "Matched comments will appear here after your first rule triggers."}</p>
@@ -184,8 +212,8 @@ function ReplyPerformance({ id }: { id: string }) {
       )}
       {(page > 0 || data?.more) && (
         <div className="flex gap-2">
-          <Button variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>Previous</Button>
-          <Button variant="outline" disabled={!data?.more} onClick={() => setPage(page + 1)}>Next</Button>
+          <Button variant="outline" disabled={loading || !page} onClick={() => { setData(undefined); setPage(page - 1); }}>Previous</Button>
+          <Button variant="outline" disabled={loading || !data?.more} onClick={() => { setData(undefined); setPage(page + 1); }}>Next</Button>
         </div>
       )}
     </section>

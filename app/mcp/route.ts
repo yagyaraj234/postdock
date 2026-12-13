@@ -5,6 +5,7 @@ import { equal, InputError } from "../../lib/security";
 import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
 import {
   byId,
+  reviewed,
   postInput,
   filters,
   savePost,
@@ -94,8 +95,11 @@ export async function POST(req: Request) {
       postInput,
       savePost,
     );
-    tool("cancel_post", "Cancel a scheduled post or discard a draft.", byId, ({ id }) =>
-      cancelPost(id),
+    tool(
+      "cancel_post",
+      "Cancel a scheduled post or discard a draft using id and revision from list_posts.",
+      reviewed,
+      cancelPost,
     );
     tool(
       "save_rule",
@@ -103,7 +107,7 @@ export async function POST(req: Request) {
       ruleInput,
       saveRule,
     );
-    tool("delete_rule", "Remove an Instagram automation.", byId, ({ id }) => deleteRule(id));
+    tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
     const { requestId, channel, body, kind, mediaUrl, scheduledAt } = postInput.shape;
     const action =

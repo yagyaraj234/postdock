@@ -866,7 +866,7 @@ export function Dashboard(props: Props) {
                           <RowActions
                             kind="post"
                             edit={!canPost || p.commentId ? undefined : () => compose(p)}
-                            remove={() => setRemoval({ action: "cancel", id: p.id, name: p.body })}
+                            remove={() => setRemoval({ action: "cancel", id: p.id, revision: p.revision, name: p.body })}
                           />
                         )}
                       </article>
@@ -929,7 +929,10 @@ export function Dashboard(props: Props) {
               variant="destructive"
               disabled={busy || (removal?.action === "cancel" ? !data : removal?.action === "delete" ? !rules : !props.accounts)}
               onClick={() => {
-                if (removal) void mutate(removal.action, { id: removal.id });
+                if (removal) void mutate(removal.action, {
+                  id: removal.id,
+                  revision: removal.action === "disconnect" ? undefined : removal.revision,
+                });
               }}
             >
               {confirmLabel}

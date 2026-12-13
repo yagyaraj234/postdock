@@ -5,6 +5,7 @@ import { login, logout, signedIn } from "../lib/auth";
 import { connect, disconnect, connection, recentMedia } from "../lib/accounts";
 import {
   byId,
+  reviewed,
   postInput,
   ruleInput,
   savePost,
@@ -38,13 +39,13 @@ export async function change(action: string, input: unknown) {
         await savePost(postInput.parse(input));
         break;
       case "cancel":
-        await cancelPost(byId.parse(input).id);
+        await cancelPost(reviewed.parse(input));
         break;
       case "rule":
         await saveRule(ruleInput.parse(input));
         break;
       case "delete":
-        await deleteRule(byId.parse(input).id);
+        await deleteRule(reviewed.parse(input));
         break;
       default:
         return "Unknown action.";

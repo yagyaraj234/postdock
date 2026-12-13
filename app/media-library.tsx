@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Images, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 
 type Item = { url: string; uploaded: number };
@@ -30,8 +32,8 @@ export function MediaLibrary({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const current = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<"upload" | "browse">();
+  const [error, setError] = useState<{ message: string; retryOffset?: number }>();
   const [page, setPage] = useState<Page>();
   const [offset, setOffset] = useState(0);
   const [preview, setPreview] = useState("");
@@ -47,7 +49,7 @@ export function MediaLibrary({
 
   function select(url: string) {
     onChange(url);
-    setError("");
+    setError(undefined);
     setFailed("");
     setPreview(url);
     setPage(undefined);
@@ -56,13 +58,13 @@ export function MediaLibrary({
   async function load(file?: File, start = 0) {
     if (current.current) return;
     if (file && !accept[kind].split(",").includes(file.type)) {
-      setError(kind === "image" ? "Choose a JPEG or PNG image." : "Choose an MP4 or MOV video.");
+      setError({ message: kind === "image" ? "Choose a JPEG or PNG image." : "Choose an MP4 or MOV video." });
       return;
     }
     const controller = new AbortController();
     current.current = controller;
-    setBusy(file ? "Uploading…" : "Loading media…");
-    setError("");
+    setBusy(file ? "upload" : "browse");
+    setError(undefined);
     onBusy(true);
     try {
       if (file) {
@@ -78,11 +80,14 @@ export function MediaLibrary({
       }
     } catch (e) {
       if (!controller.signal.aborted)
-        setError(e instanceof Error ? e.message : "Media unavailable. Try again.");
+        setError({
+          message: e instanceof Error ? e.message : "Media unavailable. Try again.",
+          retryOffset: file ? undefined : start,
+        });
     } finally {
       if (!controller.signal.aborted) {
         current.current = null;
-        setBusy("");
+        setBusy(undefined);
         onBusy(false);
       }
     }
@@ -108,28 +113,47 @@ export function MediaLibrary({
           disabled={!!busy}
           onClick={() => input.current?.click()}
         >
-          <Upload /> Upload {kind}
+          {busy === "upload" ? <Spinner aria-label="Uploading" /> : <Upload />} Upload {kind}
         </Button>
         <Button
           type="button"
           variant="outline"
           disabled={!!busy}
+          aria-label="Media library"
           aria-expanded={!!page}
           onClick={() => (page ? setPage(undefined) : void load())}
         >
-          <Images /> Media library
+          {busy === "browse" ? <Spinner aria-label="Loading media" /> : <Images />} Media library
         </Button>
       </div>
       <small>
         {kind === "image" ? "JPEG or PNG" : "MP4 or MOV"}, up to 100 MiB. Anyone with the upload
         link can view the file.
       </small>
-      {busy && <small role="status">{busy}</small>}
-      {error && <small role="alert">{error}</small>}
+      {busy === "browse" && !page && (
+        <div className="grid grid-cols-2 gap-2 rounded-lg border p-2 sm:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-24" />)}
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="flex items-center gap-2">
+          <small>{error.message}</small>
+          {error.retryOffset !== undefined && (
+            <Button type="button" variant="outline" size="sm" onClick={() => load(undefined, error.retryOffset)}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
       {page && (
         <div className="grid grid-cols-2 gap-2 rounded-lg border p-2 sm:grid-cols-3">
           {!page.items.length && (
-            <small className="col-span-full">No {kind} uploads yet. Choose a file above.</small>
+            <div className="col-span-full grid justify-items-center gap-2 py-4">
+              <span>No {kind} uploads yet.</span>
+              <Button type="button" variant="outline" disabled={!!busy} onClick={() => input.current?.click()}>
+                Upload your first {kind}
+              </Button>
+            </div>
           )}
           {page.items.map(({ uploaded, url }) => (
             <Button

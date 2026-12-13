@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "next dev -p 3467",
     "build": "next build",
+    "deploy:prod": "bash scripts/deploy-prod.sh",
     "start": "NEXT_MANUAL_SIG_HANDLE=true next start -p ${PORT:-3467}",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",

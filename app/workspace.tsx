@@ -153,7 +153,7 @@ function RuleTarget({
       const response = await media(id);
       if (chosen.current === id) setResult(response);
     } catch {
-      setResult({ error: "Could not load Instagram posts." });
+      if (chosen.current === id) setResult({ error: "Could not load Instagram posts. Try again." });
     } finally {
       setLoading(false);
     }
@@ -194,8 +194,9 @@ function RuleTarget({
       )}
       {inactive && <small>You can pause this rule. Reconnect the account to enable it.</small>}
       {id && !inactive && !result?.items && (
-        <Button type="button" variant="link" disabled={loading} onClick={load}>
-          {loading ? "Loading…" : "Browse recent posts and Reels"}
+        <Button type="button" variant="link" aria-label="Browse recent posts and Reels" disabled={loading} onClick={load}>
+          {loading && <Spinner aria-label="Loading recent posts" />}
+          Browse recent posts and Reels
         </Button>
       )}
       {result?.error && <p role="alert">{result.error}</p>}

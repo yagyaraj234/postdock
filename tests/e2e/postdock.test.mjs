@@ -671,6 +671,28 @@ test("workspace navigation, command palette, filters and sorting keep the active
   assert.equal(await page.locator("html").getAttribute("data-theme"), null);
 });
 
+test("media library retries a failed load and offers the first upload without losing the draft", async (t) => {
+  const page = await open(t);
+  await login(page);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await click(page, "New post");
+  const dialog = page.getByRole("dialog");
+  await field(dialog, "body").fill("Keep this");
+  const url = base + "/api/media?kind=image&offset=0";
+  await page.route(url, (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await checkPending(page, url, button(dialog, "Media library"), "Loading media");
+  await dialog.getByRole("alert").filter({ hasText: /Cannot load media/ }).waitFor();
+  await click(dialog, "Retry");
+  await dialog.getByText("No image uploads yet.").waitFor();
+  assert.equal(await field(dialog, "body").inputValue(), "Keep this");
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    click(dialog, "Upload your first image"),
+  ]);
+  await chooser.setFiles([]);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
 test("upload requires an owner session and origin, then previews and saves a reusable draft", async (t) => {
   const page = await open(t);
   const url = base + "/api/media";
@@ -785,7 +807,7 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   );
   await click(page, "Toggle Sidebar");
   await navigate(page, "Automations");
-  await click(page, "Create rule");
+  await click(page, "New rule");
   await field(page, "keyword").fill("keep me");
   await page.route(base + "/api/connect/instagram", (route) => route.abort());
   page.once("dialog", (dialog) => dialog.dismiss());
@@ -1480,6 +1502,67 @@ const instagramPair = async () => [
   await connect("instagram"),
   await connect("instagram", { token: secret() + "-202", externalId: "202" }),
 ];
+async function checkPending(page, url, action, status) {
+  const gate = Promise.withResolvers();
+  await page.route(url, async (route) => {
+    await gate.promise;
+    await route.fallback();
+  }, { times: 1 });
+  try {
+    await action.click();
+    await page.getByRole("status", { name: status }).waitFor();
+    assert.ok(await action.isDisabled());
+  } finally {
+    gate.resolve();
+  }
+}
+
+test("empty Automations and Analytics offer Instagram sign-in and reconnection", async (t) => {
+  const page = await open(t);
+  await login(page);
+  for (const label of ["Connect Instagram", "Reconnect Instagram"]) {
+    for (const path of ["/automations", "/analytics"]) {
+      await page.goto(base + path);
+      const signIn = button(page.locator("main"), label);
+      await signIn.waitFor();
+      if (path === "/analytics" && label === "Reconnect Instagram")
+        await page.getByText(/Matched comments will appear/).waitFor();
+      assert.equal((await authorize(page, "Instagram", signIn)).hostname, "www.instagram.com");
+    }
+    if (label === "Connect Instagram") {
+      const account = await connect("instagram");
+      await page.goto(base + "/automations");
+      await button(page, "Create rule").waitFor();
+      await call("disconnect_account", { id: account.id });
+    }
+  }
+});
+
+test("Analytics shows each pending action and distinguishes unavailable data from zero", async (t) => {
+  await connect("instagram");
+  const page = await open(t);
+  await login(page);
+  await page.setViewportSize({ width: 375, height: 800 });
+  const url = base + "/analytics";
+  await page.goto(url);
+  await page.getByText(/Matched comments will appear/).waitFor();
+  await checkPending(page, url, button(page, "Refresh"), "Loading reply activity");
+  await button(page, "Refresh").and(page.locator(":enabled")).waitFor();
+  await page.getByText(/Matched comments will appear/).waitFor();
+  await checkPending(page, url, button(page, "Browse recent posts"), "Loading recent posts");
+  await pick(page, "Recent media", /10177$/);
+  const mediaId = page.getByLabel("Post or Reel media ID");
+  await checkPending(page, url, button(page, "Load insights"), "Loading insights");
+  await page.getByText(/Check the media ID/).waitFor();
+  assert.equal(await mediaId.inputValue(), "10177");
+  assert.deepEqual(await page.locator("dd").allTextContents(), ["—", "—", "—", "—", "—", "56"]);
+  await mediaId.fill("701");
+  await click(page, "Load insights");
+  await page.getByText(/Follower change since/).waitFor();
+  assert.deepEqual(await page.locator("dd").allTextContents(), ["12", "8", "0", "1", "2", "56"]);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
 test("Instagram rule lifecycle keeps a manual media ID distinct from all posts when browsing", async (t) => {
   const [one, two] = await instagramPair();
   const page = await open(t);
@@ -1494,7 +1577,7 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   await page.getByText("Write a public reply or a private message.").waitFor();
   await field(page, "reply").fill("Sent");
   await field(page, "dm").fill("Private details");
-  await click(page, "Browse recent posts and Reels");
+  await checkPending(page, base + "/automations", button(page, "Browse recent posts and Reels"), "Loading recent posts");
   const recent = page.getByRole("combobox", { name: "Recent Instagram media" });
   await pick(page, "Recent Instagram media", /10177$/);
   await pick(page, "Account", two.name + " · " + two.externalId);
@@ -1503,6 +1586,12 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   await pick(page, "Recent Instagram media", /20277$/);
   await click(page, "Save rule");
   await row(page, "20277").waitFor();
+  const search = page.getByLabel("Search rules");
+  await search.fill("no-match");
+  assert.equal(await row(page, "20277").count(), 0);
+  await click(page, "Clear search");
+  await row(page, "20277").waitFor();
+  assert.equal(await search.inputValue(), "");
   const [rule] = await call("list_rules");
   assert.equal(rule.accountId, two.id);
   assert.equal(rule.enabled, false);
@@ -1685,6 +1774,15 @@ test("a scheduled Reel activates its rule only on publication and attributes rep
   await table.getByText("701", { exact: true }).waitFor();
   assert.deepEqual(await table.locator("tbody td").allTextContents().then((cells) => cells.slice(2)),
     ["1", "1", "1", "0", "0"]);
+  await page.route(base + "/analytics", (route) => route.abort(), { times: 1 });
+  await click(page, "Refresh");
+  const refreshError = page.getByText(/Could not load replies/);
+  await refreshError.waitFor();
+  assert.ok(await table.getByText("701", { exact: true }).isVisible());
+  await click(page, "Refresh");
+  await refreshError.waitFor({ state: "hidden" });
+  await button(page, "Refresh").and(page.locator(":enabled")).waitFor();
+  await table.getByText("701", { exact: true }).waitFor();
   await page.getByLabel("Post or Reel media ID").fill("701");
   await click(page, "Load insights");
   await page.locator("dd").first().waitFor();

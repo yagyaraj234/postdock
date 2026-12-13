@@ -801,6 +801,9 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
     await page.goto(callback);
     await page.getByText(/Authorization expired/).waitFor();
   }
+  await page.goto(base + "/api/connect/instagram?error=temporarily_unavailable&error_description=private-detail");
+  await page.getByText(/Connection failed.*try again/).waitFor();
+  assert.doesNotMatch(await page.locator("main").innerText(), /temporarily_unavailable|private-detail/);
   await page.goto(base + "/api/connect/instagram?error=access_denied");
   await page.getByText(/Authorization cancelled/).waitFor();
   await page.waitForURL(base + "/accounts");

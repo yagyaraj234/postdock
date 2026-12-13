@@ -11,7 +11,7 @@ Use the caveman skill at full intensity during research and repository explorati
 
 ## Change the app
 
-- Keep account, post and rule mutations shared by the UI and MCP. Return only public account fields. Keep provider credentials, authorization headers and the environment file out of logs, fixtures and chat.
+- Connect and reconnect accounts only through the signed-in dashboard. Never accept provider credentials over MCP. Share account listing, disconnect, post and rule operations between the UI and MCP. Return only public account fields. Keep provider credentials, authorization headers and the environment file out of logs, fixtures and chat.
 - For scheduling changes, preserve the conditional database claim and startup recovery. Test two simultaneous attempts and a restart with an overdue row. Only one external request may publish each post.
 - For comment changes, verify the raw signature before parsing. Use two accounts with overlapping keywords and replay the same event. Only the intended account may queue each reply kind once.
 - For provider setup, MCP client configuration, migrations or test database isolation, follow [README.md](README.md). Run type checking, a production build and the relevant tests. Distinguish simulated receipts from live verification. Keep tests off the owner's social accounts.

@@ -38,7 +38,7 @@ The planner loads up to 100 posts per page. Search, filters, totals and local ca
 
 Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
 
-The dashboard and MCP return only account IDs, channel, display name, connection status and expiry. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
+The dashboard and MCP return the Postdock account ID (`id`), platform destination ID (`externalId`), channel, display name, connection status and expiry. For Telegram, `externalId` is the chat ID. Use it to distinguish chats that share a bot, then supply the Postdock `id` as `accountId`. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
 
 For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. You can also import a provider access token in Accounts. The server checks credentials at startup and every 12 hours. It renews eligible tokens within seven days of expiry. A failed refresh leaves the existing credential in place for the next check.
 

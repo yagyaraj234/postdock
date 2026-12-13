@@ -120,6 +120,12 @@ export function accountStatus(a: Account) {
       ? "Expired"
       : "Connected";
 }
+function ruleStatus(rule: Rule, account?: Account) {
+  if (!rule.enabled) return "Paused";
+  if (!account) return "Account unavailable";
+  if (accountStatus(account) !== "Connected") return "Reconnect required";
+  return account.refreshFailedAt ? "Active · Renewal failed" : "Active";
+}
 export function Accounts({
   accounts,
   connect,
@@ -251,7 +257,17 @@ export function Accounts({
                         </div>
                       </TableCell>
                       <TableCell>
-                        {a.expiresAt && <small>Expires {a.expiresAt.toLocaleDateString()}</small>}
+                        {a.expiresAt && (
+                          <small>
+                            {accountStatus(a) === "Expired" ? "Expired" : "Expires"}{" "}
+                            {a.expiresAt.toLocaleString()}
+                          </small>
+                        )}
+                        {a.refreshFailedAt && (
+                          <small className="block text-destructive">
+                            Renewal failed {a.refreshFailedAt.toLocaleString()}
+                          </small>
+                        )}
                       </TableCell>
                       <TableCell>
                         <span className="status" data-state={accountStatus(a)}>
@@ -259,7 +275,7 @@ export function Accounts({
                         </span>
                       </TableCell>
                       <TableCell>
-                        {accountStatus(a) !== "Connected" && (
+                        {(accountStatus(a) !== "Connected" || a.refreshFailedAt) && (
                           <Button variant="outline" size="sm" onClick={() => connect(c)}>
                             Reconnect
                           </Button>
@@ -313,7 +329,10 @@ export function Automations({
       </Empty>
     );
   const rows = rules
-    .map((rule) => ({ rule, name: accounts.find((a) => a.id === rule.accountId)?.name ?? rule.accountId }))
+    .map((rule) => {
+      const account = accounts.find((a) => a.id === rule.accountId);
+      return { rule, name: account?.name ?? rule.accountId, status: ruleStatus(rule, account) };
+    })
     .filter(({ rule: r, name }) =>
       [name, r.keyword, r.mediaId || "All posts and Reels", r.dm, r.reply]
         .join(" ")
@@ -331,7 +350,7 @@ export function Automations({
       <Table className="records">
         <Columns labels={["Account", "Keyword", "Target", "Replies", "Status"]} />
         <TableBody>
-          {rows.map(({ rule: r, name }) => (
+          {rows.map(({ rule: r, name, status }) => (
             <TableRow key={r.id}>
               <TableCell>
                 <span className="flex items-center gap-2">
@@ -360,8 +379,8 @@ export function Automations({
                 )}
               </TableCell>
               <TableCell>
-                <span className="status" data-state={r.enabled ? "Active" : "Paused"}>
-                  {r.enabled ? "Active" : "Paused"}
+                <span className="status" data-state={status}>
+                  {status}
                 </span>
               </TableCell>
               <TableCell>

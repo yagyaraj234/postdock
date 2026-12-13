@@ -1,6 +1,7 @@
 import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
+import { sendAlert } from "./health-alert";
 import { api, linkedinTokenUrl } from "./providers";
 import { accounts } from "./schema";
 import { credentialIdentity, open, seal } from "./security";
@@ -18,7 +19,8 @@ async function renew(account: typeof accounts.$inferSelect) {
   let response;
   if (channel === "linkedin") {
     const { LINKEDIN_APP_ID: client_id, LINKEDIN_APP_SECRET: client_secret } = process.env;
-    if (!refreshToken || !client_id || !client_secret) return;
+    if (!refreshToken && !expiresAt) return;
+    if (!refreshToken || !client_id || !client_secret) throw Error("LinkedIn renewal unavailable");
     response = await api(linkedinTokenUrl, undefined, {
       method: "POST",
       body: new URLSearchParams({
@@ -29,7 +31,7 @@ async function renew(account: typeof accounts.$inferSelect) {
       }),
     });
   } else {
-    if (expiresAt && expiresAt <= new Date()) return;
+    if (expiresAt && expiresAt <= new Date()) throw Error("Account expired");
     const ig = channel === "instagram";
     const url = new URL(
       "/refresh_access_token",
@@ -52,6 +54,7 @@ async function renew(account: typeof accounts.$inferSelect) {
           ? seal(data.refresh_token, identity.refresh)
           : refreshToken,
       expiresAt: new Date(Date.now() + data.expires_in * 1000),
+      refreshFailedAt: null,
     })
     .where(and(eq(accounts.id, account.id), eq(accounts.token, token)));
 }
@@ -72,9 +75,36 @@ export async function refreshAccounts() {
       try {
         await renew(account);
       } catch {
+        if (!account.token || account.refreshFailedAt) return;
+        // Only the first failure for the current credential should notify the owner.
+        const [failed] = await db
+          .update(accounts)
+          .set({ refreshFailedAt: new Date() })
+          .where(
+            and(
+              eq(accounts.id, account.id),
+              eq(accounts.token, account.token),
+              isNull(accounts.refreshFailedAt),
+            ),
+          )
+          .returning({ id: accounts.id })
+          .catch(() => {
+            console.warn("Could not record credential failure for account %s.", account.id);
+            return [];
+          });
+        if (!failed) return;
         console.warn(
           "Credential refresh failed for account %s. Existing token retained.",
           account.id,
+        );
+        await sendAlert(
+          [
+            "Postdock could not renew access · " + account.channel,
+            "Account " + account.id,
+            account.expiresAt && "Expiry · " + account.expiresAt.toISOString(),
+            "Reconnect in Accounts to keep publishing and automations working.",
+          ].filter(Boolean).join("\n"),
+          "account " + account.id,
         );
       }
     }),

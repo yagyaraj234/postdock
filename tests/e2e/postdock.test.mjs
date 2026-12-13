@@ -172,6 +172,10 @@ const field = (page, name) =>
 const tab = (page, name) =>
   page.getByRole("tablist", { name: "Post status" }).getByText(name).click();
 const row = (page, text) => page.locator("main article, main tbody tr").filter({ hasText: text });
+async function navigate(page, name) {
+  await page.getByRole("link", { name, exact: true }).click();
+  await page.getByRole("heading", { name, level: 1, exact: true }).waitFor();
+}
 async function pick(page, label, option) {
   const trigger = page.getByRole("combobox", { name: label, exact: true });
   assert.equal(await trigger.getAttribute("data-slot"), "select-trigger");
@@ -207,12 +211,12 @@ async function open(t, timezoneId = "Asia/Kolkata") {
   await page.goto(base);
   return page;
 }
-async function login(page) {
+async function login(page, destination = "Planner") {
   await click(page, "Open workspace");
   await field(page, "email").fill(environment.OWNER_EMAIL);
   await field(page, "password").fill(environment.OWNER_PASSWORD);
   await click(page.getByRole("dialog"), "Sign in");
-  await page.getByRole("heading", { name: "Planner" }).waitFor();
+  await page.getByRole("heading", { name: destination, level: 1, exact: true }).waitFor();
 }
 
 test("privacy and terms are public and linked from sign-in and the workspace", async (t) => {
@@ -265,7 +269,7 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
   await page.getByText("Check your email and password.").waitFor();
   await page.keyboard.press("Escape");
   await login(page);
-  await click(page, "MCP server");
+  await navigate(page, "MCP server");
   await page.locator("pre").filter({ hasText: "mcp_servers.postdock" }).waitFor();
   await click(page, "Copy URL");
   await button(page, "Copied").waitFor();
@@ -290,7 +294,7 @@ test("agent setup copies client settings without secrets and offers a manual fal
   assert.equal(await response.text(), readFileSync("public" + skill, "utf8"));
 
   await login(page);
-  await click(page, "MCP server");
+  await navigate(page, "MCP server");
   await page.addInitScript(() => {
     delete URL.parse;
   });
@@ -341,7 +345,7 @@ test("planner and MCP tabs keep AA contrast and visible keyboard focus", async (
   const page = await open(t);
   await login(page);
   for (const name of ["Post status", "AI agent"]) {
-    if (name === "AI agent") await click(page, "MCP server");
+    if (name === "AI agent") await navigate(page, "MCP server");
     const tabs = page.getByRole("tablist", { name }).getByRole("tab");
     for (const width of [360, 1280]) {
       await page.setViewportSize({ width, height: 800 });
@@ -417,12 +421,12 @@ test("dashboard keeps independent reads and recovers each failed query", async (
       try {
         await page.goto(base);
         await page.getByText("Could not load " + table + ".").waitFor();
-        await click(page, section);
+        await navigate(page, section);
         assert.ok(await button(page, action).isDisabled());
         assert.doesNotMatch(await page.locator("main").innerText(), /select |column |does not exist|no (upcoming posts|reply rules)/i);
-        await click(page, "MCP server");
+        await navigate(page, "MCP server");
         await page.getByRole("link", { name: "Download SKILL.md" }).waitFor();
-        await click(page, table === "accounts" ? "Planner" : "Accounts");
+        await navigate(page, table === "accounts" ? "Planner" : "Accounts");
         await page.getByLabel(table === "accounts" ? "Search posts" : "Search accounts").waitFor();
         if (table === "accounts") {
           await tab(page, "Drafts");
@@ -430,7 +434,7 @@ test("dashboard keeps independent reads and recovers each failed query", async (
           await row(page, "Outage draft").waitFor();
           assert.equal(await row(page, "Other draft").count(), 0);
         }
-        await click(page, section);
+        await navigate(page, section);
         await button(page, "Retry").waitFor();
       } finally {
         await sql`alter table ${sql(table)} rename column unavailable to ${sql(column)}`;
@@ -502,6 +506,42 @@ test("planner pages history and searches and counts every matching local date", 
   await row(page, "Delivered").waitFor();
 });
 
+test("dashboard routes support direct loads, history and old bookmarks", async (t) => {
+  const page = await open(t);
+  await page.goto(base + "/accounts");
+  await login(page, "Accounts");
+  await page.waitForURL(base + "/accounts");
+  for (const [name, path] of [
+    ["Automations", "/automations"],
+    ["Analytics", "/analytics"],
+    ["MCP server", "/mcp-server"],
+    ["Accounts", "/accounts"],
+    ["Planner", "/"],
+  ]) {
+    await navigate(page, name);
+    await page.waitForURL(base + path);
+    await page.reload();
+    await page.getByRole("heading", { name, level: 1, exact: true }).waitFor();
+    const current = page.locator('a[aria-current="page"]');
+    assert.equal(await current.getAttribute("href"), path);
+  }
+  await page.goto(base + "/?page=accounts");
+  await page.waitForURL(base + "/accounts");
+  await page.getByLabel("Search accounts").waitFor();
+  await navigate(page, "Planner");
+  await page.goBack();
+  await page.getByLabel("Search accounts").waitFor();
+  await page.goForward();
+  await page.getByLabel("Search posts").waitFor();
+  await page.context().clearCookies();
+  await page.goto(base + "/?page=mcp-server");
+  await login(page, "MCP server");
+  await page.waitForURL(base + "/mcp-server");
+  await page.goto(base + "/?connection=denied");
+  await page.waitForURL(base + "/accounts");
+  await page.getByText(/Connection failed/).waitFor();
+});
+
 test("workspace navigation, command palette, filters and sorting keep the active view", async (t) => {
   const page = await open(t);
   for (const body of ["First sample", "Second sample"]) {
@@ -549,14 +589,14 @@ test("workspace navigation, command palette, filters and sorting keep the active
   await page.keyboard.press("Control+k");
   await page.getByRole("option", { name: "Accounts" }).click();
   await page.getByRole("heading", { name: "Accounts" }).waitFor();
-  assert.equal(new URL(page.url()).search, "?page=accounts");
+  await page.waitForURL(base + "/accounts");
   await page.reload();
   await pick(page, "Filter by status", "Connected");
   await page.getByText("No matching platforms or profiles.").waitFor();
   await pick(page, "Filter by status", "All statuses");
   await page.getByLabel("Search accounts").fill("tele");
   assert.equal(await page.locator("main tbody tr").count(), 1);
-  await click(page, "Automations");
+  await navigate(page, "Automations");
   await page.goBack();
   await page.getByRole("heading", { name: "Accounts" }).waitFor();
   await click(page, "Search workspace");
@@ -671,7 +711,7 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
     "video",
   );
   await click(page, "Toggle Sidebar");
-  await click(page, "Automations");
+  await navigate(page, "Automations");
   await click(page, "Create rule");
   await click(page, "Connect Instagram");
   await page.getByText("Continue with Instagram").waitFor();
@@ -718,7 +758,7 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
   const page = await open(t);
   await login(page);
   assert.equal((await page.request.get(base + "/api/connect/telegram")).status(), 404);
-  await click(page, "Accounts");
+  await navigate(page, "Accounts");
   for (const [channel, host, identity] of [
     ["Instagram", "www.instagram.com", "@studio101"],
     ["Threads", "threads.net", "@threadstudio"],
@@ -742,12 +782,14 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
     const callback = url + "?code=approved&state=" + state;
     await page.goto(callback);
     await page.getByText("Account connected.").waitFor();
+    await page.waitForURL(base + "/accounts");
     await row(page, identity).waitFor();
     await page.goto(callback);
     await page.getByText(/Connection failed/).waitFor();
   }
   await page.goto(base + "/api/connect/instagram?error=access_denied");
   await page.getByText(/Connection failed/).waitFor();
+  await page.waitForURL(base + "/accounts");
   const accounts = await call("list_accounts");
   assert.equal(accounts.length, 3);
   assert.ok(accounts.every((a) => a.connected && Date.parse(a.expiresAt) > Date.now()));
@@ -809,7 +851,7 @@ async function connect(channel, { token = secret(), chatId, externalId = chatId 
   const page = await open();
   try {
     await login(page);
-    await click(page, "Accounts");
+    await navigate(page, "Accounts");
     await click(page, "Add account");
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: new RegExp("^" + channel + "$", "i") }).click();
@@ -889,7 +931,7 @@ test("two Telegram chats share one bot; schedule in local time, reschedule, disc
   const token = bot();
   const other = await telegram("-100", token);
   await login(page);
-  await click(page, "Accounts");
+  await navigate(page, "Accounts");
   await click(row(page, "Telegram"), "Connect");
   await field(page, "token").fill(token);
   await field(page, "chatId").fill("missing");
@@ -903,6 +945,8 @@ test("two Telegram chats share one bot; schedule in local time, reschedule, disc
   assert.notEqual(account.id, other.id);
   assert.equal(accounts.length, 2);
   await click(page, "Filter by Telegram");
+  await page.waitForURL(base + "/");
+  await page.getByRole("combobox", { name: "Filter by account" }).getByText("All Telegram").waitFor();
   await pick(page, "Filter by account", account.name + " · " + account.externalId);
   await click(page, "New post");
   assert.equal(await field(page, "accountId").inputValue(), account.id);
@@ -931,7 +975,7 @@ test("two Telegram chats share one bot; schedule in local time, reschedule, disc
   const [edited] = await call("list_posts", { status: "scheduled" });
   assert.equal(edited.id, post.id);
   assert.equal(edited.scheduledAt, "2035-10-03T06:30:00.000Z");
-  await click(page, "Accounts");
+  await navigate(page, "Accounts");
   await click(row(page, "Chat -200"), "Disconnect");
   await click(page.getByRole("alertdialog"), "Disconnect");
   await row(page, "Chat -200").getByText("Disconnected", { exact: true }).waitFor();
@@ -1346,7 +1390,7 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   const [one, two] = await instagramPair();
   const page = await open(t);
   await login(page);
-  await click(page, "Automations");
+  await navigate(page, "Automations");
   await click(page, "New rule");
   const enabled = field(page, "enabled");
   assert.equal(await enabled.isChecked(), false);
@@ -1542,7 +1586,7 @@ test("a scheduled Reel activates its rule only on publication and attributes rep
   assert.equal(deliveries().filter((d) => d.account).length, 2);
   const page = await open(t);
   await login(page);
-  await click(page, "Analytics");
+  await navigate(page, "Analytics");
   const table = page.getByRole("table", { name: "Instagram automation activity" });
   await table.getByText("701", { exact: true }).waitFor();
   assert.deepEqual(await table.locator("tbody td").allTextContents().then((cells) => cells.slice(2)),
@@ -1711,7 +1755,7 @@ test("expired Instagram profiles cannot queue jobs but allow dashboard and MCP p
 
   const page = await open(t);
   await login(page);
-  await click(page, "Automations");
+  await navigate(page, "Automations");
   await row(page, b.name).getByText("Reconnect required").waitFor();
   await click(row(page, b.name), "Rule actions");
   await page.getByRole("menuitem", { name: "Edit rule" }).click();
@@ -1738,7 +1782,7 @@ test("moving an enabled Reel rule to another profile cannot silently enable it o
   });
   const page = await open(t);
   await login(page);
-  await click(page, "Automations");
+  await navigate(page, "Automations");
   await chooseAction(page, "Edit rule");
   assert.equal(await field(page, "enabled").isChecked(), true);
   await pick(page, "Account", b.name + " · " + b.externalId);
@@ -1772,7 +1816,7 @@ test("stale confirmations cannot cancel or delete a newer revision", async (t) =
   await page.getByText(/Post changed/).waitFor();
   assert.deepEqual(await call("list_posts"), [edited]);
 
-  await click(page, "Automations");
+  await navigate(page, "Automations");
   await chooseAction(page, "Delete rule");
   await dialog.getByText(/old/).waitFor();
   const target = { id: savedRule.id, revision: savedRule.revision };
@@ -1817,7 +1861,7 @@ test("an open editor cannot undo an MCP pause or a change of destination", async
   assert.deepEqual(await call("list_posts"), [moved]);
 
   await page.keyboard.press("Escape");
-  await click(page, "Automations");
+  await navigate(page, "Automations");
   await chooseAction(page, "Edit rule");
   const pause = { ...rule, id: savedRule.id, enabled: false };
   await assert.rejects(call("save_rule", pause), /revision/);

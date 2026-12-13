@@ -79,7 +79,7 @@ export async function POST(req: Request) {
   tool("list_rules", "List Instagram comment automations.", z.object({}), listRules);
   tool(
     "save_rule",
-    "Create or replace an Instagram rule. Edits require id and revision from list_rules. New top-level comments only. Keyword substring or * for all. Optional mediaId limits to one post. Supply reply, dm or both. Set enabled to activate.",
+    "Create or replace an Instagram rule. Edits require id and revision from list_rules. New top-level comments only. Keyword substring or * for all. Supply reply, dm or both. To enable, provide mediaId for one post or profileWide: true for all posts and Reels. Never send both.",
     ruleInput,
     saveRule,
   );

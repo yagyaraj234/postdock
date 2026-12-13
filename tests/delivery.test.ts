@@ -183,7 +183,13 @@ test(
     const [removed, concurrentPost, concurrentRule, event] = await Promise.allSettled([
       disconnect(a.id),
       savePost({ ...image, requestId: randomUUID() }),
-      saveRule({ accountId: a.id, keyword: "*", reply: "Concurrent", enabled: true }),
+      saveRule({
+        accountId: a.id,
+        keyword: "*",
+        reply: "Concurrent",
+        profileWide: true,
+        enabled: true,
+      }),
       hook("test", "20", "42", "36"),
     ]);
     if (removed.status === "rejected") throw removed.reason;

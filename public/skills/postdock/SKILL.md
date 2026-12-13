@@ -19,7 +19,7 @@ Call `list_accounts` to match the platform and profile. Use the connected accoun
 
 ## Instagram automations
 
-1. For a specific post or Reel, call `list_instagram_media` with `accountId` and match the permalink. If absent, obtain the numeric media ID before saving. Omit `mediaId` only for an explicitly requested profile-wide rule.
+1. For a specific post or Reel, call `list_instagram_media` with `accountId` and match the permalink. If absent, obtain the numeric media ID before saving. Only when the user explicitly requests all posts and Reels, omit `mediaId` and pass `profileWide: true` on every enabled save, including edits.
 2. Check `list_rules` before creating or replacing a rule. Use `save_rule` with `accountId`, `keyword` and the intended `mediaId` as a string. Supply a public `reply`, a private `dm` or both. Include the existing `id` and `revision` from `list_rules` when editing. Review conflicts with the user before saving again. Keep `enabled` false until the user authorizes activation.
 3. Verify account, media scope, keyword, messages and enabled state with `list_rules`. Only new top-level comments qualify. Keywords match case-insensitive substrings, and `*` matches all. A matching media-specific rule takes priority over a profile-wide rule.
 

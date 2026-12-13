@@ -101,6 +101,7 @@ export async function connect(
         ? seal(refreshToken, identity.refresh)
         : null,
     expiresAt: ttl ? new Date(Date.now() + ttl * 1000) : null,
+    refreshFailedAt: null,
   };
   const [row] = await db
     .insert(accounts)
@@ -148,7 +149,7 @@ async function cancelAccount(id: string) {
   return db.transaction(async (tx) => {
     const [account] = await tx
       .update(accounts)
-      .set({ token: null, refreshToken: null, expiresAt: null })
+      .set({ token: null, refreshToken: null, expiresAt: null, refreshFailedAt: null })
       .where(eq(accounts.id, id))
       .returning(accountFields);
     if (!account) throw new InputError("Unknown account.");

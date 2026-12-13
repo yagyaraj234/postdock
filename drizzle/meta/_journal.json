@@ -43,6 +43,13 @@
       "when": 1797100605920,
       "tag": "0005_editor_revisions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797146732114,
+      "tag": "0006_post_automations_and_health",
+      "breakpoints": true
     }
   ]
 }

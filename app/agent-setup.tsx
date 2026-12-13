@@ -114,7 +114,14 @@ Verify only by calling postdock's list_accounts. Report success only after a suc
         <p>
           Set <code>POSTDOCK_MCP_TOKEN</code> in the environment that launches {client.name} using
           the server’s <code>MCP_TOKEN</code>. Restart {client.name} after setting it. Keep the
-          token out of chat. It grants full access to every connected profile.
+          token out of chat. By default it grants full access to every profile.
+        </p>
+        <p>
+          To limit access, set <code>MCP_SCOPE</code> on the server to <code>read</code>,{" "}
+          <code>draft</code> or <code>schedule</code>. To limit profiles, set{" "}
+          <code>MCP_ACCOUNT_IDS</code> to comma-separated Postdock account IDs. Restart Postdock
+          and refresh the client’s tools. Restricted clients can’t edit, cancel, manage rules
+          or disconnect accounts.
         </p>
       </div>
       <article>
@@ -140,7 +147,7 @@ Verify only by calling postdock's list_accounts. Report success only after a suc
         </p>
       </div>
       <div>
-        <h2>Try a draft</h2>
+        <h2>Try a draft with write access</h2>
         <p>“Save a private LinkedIn draft about our launch. Leave it unpublished.”</p>
       </div>
     </>

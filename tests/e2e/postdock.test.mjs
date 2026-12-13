@@ -34,6 +34,7 @@ const environment = {
   MCP_TOKEN: secret(),
   INSTAGRAM_VERIFY_TOKEN: secret(),
   INSTAGRAM_APP_ID: "instagram",
+  INSTAGRAM_INSIGHTS: "true",
   INSTAGRAM_APP_SECRET: secret(),
   INSTAGRAM_API_VERSION: "v25.0",
   LINKEDIN_APP_ID: "linkedin",
@@ -69,24 +70,18 @@ async function start(overrides = {}) {
     { env: { ...environment, ...overrides }, stdio: ["ignore", "pipe", "pipe"] },
   );
   server.stderr.resume();
-  let ready = false;
-  server.stdout.on("data", (chunk) => {
-    if (chunk.toString().includes("Ready")) ready = true;
-  });
+  server.stdout.resume();
   await eventually(async () => {
     assert.equal(
       server.exitCode,
       null,
       "Test server exited. Check the production build and port 3487.",
     );
-    return (
-      ready &&
-      fetch(base).then(
-        (r) => r.ok,
-        () => false,
-      )
+    return fetch(base + "/api/ready", { signal: AbortSignal.timeout(3000) }).then(
+      (r) => r.status === 204,
+      () => false,
     );
-  });
+  }, 20000);
   client = new Client({ name: "e2e", version: "1" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL("/mcp", base), {
@@ -577,6 +572,63 @@ test("workspace navigation, command palette, filters and sorting keep the active
   assert.equal(await page.locator("html").getAttribute("data-theme"), null);
 });
 
+test("upload requires an owner session and origin, then previews and saves a reusable draft", async (t) => {
+  const page = await open(t);
+  const url = base + "/api/media";
+  assert.equal((await fetch(url + "?kind=image")).status, 401);
+  assert.equal((await fetch(url, { method: "POST" })).status, 401);
+  await login(page);
+  const foreign = await page.request.post(url, { headers: { Origin: "https://other.test" } });
+  assert.equal(foreign.status(), 403);
+  await click(page, "New post");
+  const dialog = page.getByRole("dialog");
+  await field(dialog, "body").fill("Local image");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  await dialog.locator("input[type=file]").setInputFiles({ name: "image.png", mimeType: "image/png", buffer: png });
+  await dialog.getByAltText("Image preview").waitFor();
+  const link = await field(dialog, "mediaUrl").inputValue();
+  assert.ok(link.startsWith(url + "/"));
+  const partial = await fetch(link, { headers: { Range: "bytes=0-7" } });
+  assert.equal(partial.status, 206);
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()), png.subarray(0, 8));
+  await field(dialog, "mediaUrl").fill("");
+  await click(dialog, "Media library");
+  await dialog.locator('button img').first().click();
+  assert.equal(await field(dialog, "mediaUrl").inputValue(), link);
+  await click(dialog, "Save draft");
+  await row(page, "Local image").waitFor();
+  assert.equal((await call("list_posts", { status: "draft" }))[0].mediaUrl, link);
+});
+
+test("reviewed bulk schedules retain independent destinations, times and request IDs", async (t) => {
+  const a = await telegram("-101");
+  const b = await telegram("-102");
+  const page = await open(t);
+  await login(page);
+  await click(page, "Bulk schedule");
+  const dialog = page.getByRole("dialog");
+  await pick(page, "Account", /Chat -101/);
+  await dialog.getByLabel("Post content").fill("Morning");
+  await dialog.getByLabel("Local time").fill("2035-01-10T09:00");
+  await click(dialog, "Duplicate");
+  await click(dialog, "Review posts");
+  await dialog.getByText(/Duplicate delivery/).waitFor();
+  await dialog.getByLabel("Account", { exact: true }).last().click();
+  await page.getByRole("option", { name: /Chat -102/ }).click();
+  await dialog.getByLabel("Post content").last().fill("Evening");
+  await dialog.getByLabel("Local time").last().fill("2035-01-10T19:00");
+  await click(dialog, "Review posts");
+  assert.deepEqual(await call("list_posts"), []);
+  await click(dialog, "Schedule 2 posts");
+  await dialog.waitFor({ state: "detached" });
+  const rows = await call("list_posts", { status: "scheduled" });
+  assert.equal(new Set(rows.map((r) => r.requestId)).size, 2);
+  assert.deepEqual(rows.map((r) => [r.body, r.accountId, r.scheduledAt]).sort(), [
+    ["Evening", b.id, "2035-01-10T13:30:00.000Z"], ["Morning", a.id, "2035-01-10T03:30:00.000Z"],
+  ]);
+  assert.deepEqual(deliveries(), []);
+});
+
 test("mobile composer saves private drafts, edits, filters and cancels across reloads", async (t) => {
   const page = await open(t);
   await page.setViewportSize({ width: 320, height: 720 });
@@ -678,6 +730,8 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
     const redirect = await page.request.get(url, { maxRedirects: 0 });
     const destination = new URL(redirect.headers().location);
     assert.equal(destination.hostname, host);
+    if (channel === "Instagram")
+      assert.ok(destination.searchParams.get("scope").split(",").includes("instagram_business_manage_insights"));
     assert.equal(destination.searchParams.get("redirect_uri"), url);
     const state = destination.searchParams.get("state");
     assert.ok(state);
@@ -1234,6 +1288,14 @@ test("publish now distinguishes a receipt from a rejected or uncertain send", as
     await assert.rejects(call("cancel_post", { id: saved.id }), /Only drafts/);
     assert.equal(deliveries().filter((d) => d.chat_id === "-42" && d.text === body).length, 1);
   }
+  await row(page, "No receipt").getByText("Unconfirmed", { exact: true }).waitFor();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await click(row(page, "No receipt"), "Copy to draft");
+  assert.deepEqual(await call("list_posts", { status: "draft" }), []);
+  await click(row(page, "Provider failure"), "Copy to draft");
+  await row(page, "Provider failure").getByText("draft", { exact: true }).waitFor();
+  assert.equal((await call("list_posts", { status: "draft" }))[0].accountId, account.id);
+  assert.equal(deliveries().filter((d) => d.chat_id === "-42").length, 4);
 });
 
 const instagramPair = async () => [
@@ -1369,7 +1431,35 @@ test("MCP requires an explicit profile-wide target on enabled creates and replac
   assert.equal(all.revision, reel.revision + 1);
 });
 
-test("a scheduled Reel activates its rule only on publication and attributes replayed replies", async () => {
+test("the composer keeps pending replies on edits and cancelling prevents activation", async (t) => {
+  const profile = await connect("instagram");
+  const page = await open(t);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await login(page);
+  await click(page, "New post");
+  await click(page, "Reel");
+  await field(page, "body").fill("My Reel");
+  await field(page, "mediaUrl").fill("https://example.test/video.mp4");
+  await page.getByRole("switch", { name: "Enable replies when this post publishes" }).click();
+  await field(page, "keyword").fill("link");
+  await field(page, "dm").fill("Private link");
+  await click(page, "Schedule post");
+  await row(page, "My Reel").waitFor();
+  const [post] = await call("list_posts");
+  assert.equal(post.accountId, profile.id);
+  assert.equal(post.automation.dm, "Private link");
+  await chooseAction(page, "Edit post");
+  assert.equal(await field(page, "dm").inputValue(), "Private link");
+  await field(page, "body").fill("Updated Reel");
+  await click(page, "Schedule post");
+  await row(page, "Updated Reel").waitFor();
+  assert.equal((await call("list_posts"))[0].automation.keyword, "link");
+  await call("cancel_post", { id: post.id });
+  assert.deepEqual(await call("list_rules"), []);
+  assert.deepEqual(deliveries(), []);
+});
+
+test("a scheduled Reel activates its rule only on publication and attributes replayed replies", async (t) => {
   const [a, b] = await instagramPair();
   const automation = { keyword: "link", reply: "Sent", dm: "Reel link", enabled: true };
   const input = {
@@ -1409,6 +1499,18 @@ test("a scheduled Reel activates its rule only on publication and attributes rep
   assert.deepEqual(replies.map((r) => r.kind).sort(), ["private", "reply"]);
   assert.ok(replies.every((r) => r.accountId === a.id && r.ruleId === rule.id && r.sourceMediaId === "701"));
   assert.equal(deliveries().filter((d) => d.account).length, 2);
+  const page = await open(t);
+  await login(page);
+  await click(page, "Analytics");
+  const table = page.getByRole("table", { name: "Instagram automation activity" });
+  await table.getByText("701", { exact: true }).waitFor();
+  assert.deepEqual(await table.locator("tbody td").allTextContents().then((cells) => cells.slice(2)),
+    ["1", "1", "1", "0", "0"]);
+  await page.getByLabel("Post or Reel media ID").fill("701");
+  await click(page, "Load insights");
+  await page.locator("dd").first().waitFor();
+  assert.deepEqual(await page.locator("dd").allTextContents(), ["12", "8", "0", "1", "2", "56"]);
+
 });
 
 test("overlapping Instagram rules target one profile, prefer specific media and deduplicate simultaneous replays", async () => {
@@ -1535,6 +1637,7 @@ test("expired Instagram profiles cannot queue jobs but allow dashboard and MCP p
   const page = await open(t);
   await login(page);
   await click(page, "Automations");
+  await row(page, b.name).getByText("Reconnect required").waitFor();
   await click(row(page, b.name), "Rule actions");
   await page.getByRole("menuitem", { name: "Edit rule" }).click();
   assert.equal(await field(page, "accountId").inputValue(), b.id);

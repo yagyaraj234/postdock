@@ -44,6 +44,7 @@ export async function api(
 ) {
   const headers = new Headers(options.headers);
   if (token) headers.set("Authorization", "Bearer " + token);
+  const deadline = AbortSignal.timeout(20000);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -51,7 +52,7 @@ export async function api(
       headers,
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(20000),
+      signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
     });
   } catch (error) {
     const code = (error as { cause?: { code?: string } })?.cause?.code;
@@ -130,11 +131,35 @@ async function sendDirect(post: Post, user: string, token: string) {
   return result(data.message_id);
 }
 
+// Disconnect and delivery can run in separate Next.js bundles in the same process.
+const runtime = globalThis as typeof globalThis & {
+  postdockPreparations?: Map<AbortController, Post["accountId"]>;
+};
+const preparations = (runtime.postdockPreparations ??= new Map());
+
+export function cancelPreparations(id: string) {
+  for (const [controller, accountId] of preparations)
+    if (accountId === id) controller.abort();
+}
+
 export async function preparePublication(post: Post, user: string, token: string) {
-  const { channel, kind, body, mediaUrl } = post;
+  const { channel, kind } = post;
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
     return () => sendDirect(post, user, token);
 
+  const controller = new AbortController();
+  preparations.set(controller, post.accountId);
+  try {
+    return await prepareMedia(post, user, token, controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  } finally {
+    preparations.delete(controller);
+  }
+}
+
+async function prepareMedia(post: Post, user: string, token: string, signal: AbortSignal) {
+  const { channel, kind, body, mediaUrl } = post;
   const ig = channel === "instagram";
   const base = ig ? instagram : threads;
   const endpoint = base + "/" + user + (ig ? "/media" : "/threads");
@@ -143,16 +168,13 @@ export async function preparePublication(post: Post, user: string, token: string
     : { text: body, media_type: kind.toUpperCase() };
   if (ig && kind === "video") params.media_type = "REELS";
   if (mediaUrl) params[kind + "_url"] = mediaUrl;
-  const creation_id = result(
-    (await api(endpoint, token, { method: "POST", body: new URLSearchParams(params) }, "prepare"))
-      .id,
-  );
+  const create = { method: "POST", body: new URLSearchParams(params), signal };
+  const creation_id = result((await api(endpoint, token, create, "prepare")).id);
   const field = ig ? "status_code" : "status";
   for (let i = 0; i < 30; i++) {
-    await wait(i === 0 ? 1500 : 5000);
-    const status = (await api(base + "/" + creation_id + "?fields=" + field, token, {}, "prepare"))[
-      field
-    ];
+    await wait(i === 0 ? 1500 : 5000, undefined, { signal });
+    const url = base + "/" + creation_id + "?fields=" + field;
+    const status = (await api(url, token, { signal }, "prepare"))[field];
     if (status === "FINISHED") {
       return async () => {
         const data = await api(endpoint + "_publish", token, {

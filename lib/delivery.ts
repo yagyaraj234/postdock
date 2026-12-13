@@ -72,6 +72,7 @@ export async function deliver(id: string) {
   let remoteId: string;
   try {
     const send = await preparation.ready;
+    if (!send) return;
     const started = await withAccountLock(accountId, async () => {
       const [current] = await db
         .update(posts)

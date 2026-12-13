@@ -3,7 +3,7 @@ import { z } from "zod";
 import { accounts, accountFields, rules, posts } from "./schema";
 import { db } from "./db";
 import { credentialIdentity, InputError, seal, open } from "./security";
-import { api, instagram, threads, telegram, json } from "./providers";
+import { api, cancelPreparations, instagram, threads, telegram, json } from "./providers";
 import { channels, type Channel } from "./channels";
 
 export function listAccounts() {
@@ -142,7 +142,11 @@ export async function withAccountLock<T>(id: string, work: () => Promise<T>) {
 }
 
 export function disconnect(id: string) {
-  return withAccountLock(id, () => cancelAccount(id));
+  return withAccountLock(id, async () => {
+    const account = await cancelAccount(id);
+    cancelPreparations(account.id);
+    return account;
+  });
 }
 
 async function cancelAccount(id: string) {

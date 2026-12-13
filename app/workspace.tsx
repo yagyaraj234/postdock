@@ -992,7 +992,7 @@ export function Dashboard(props: Props) {
                         type="button"
                         aria-pressed={channel === c}
                         key={c}
-                        onClick={() => choose(c)}
+                        onClick={channel === c ? undefined : () => choose(c)}
                       >
                         <Icon channel={c} />
                         {names[c]}

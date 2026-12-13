@@ -1,5 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { and, eq, inArray, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, notInArray, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
 import { activeAccount } from "./accounts";
@@ -116,17 +116,30 @@ export async function deliver(id: string) {
     await failDelivery(claim, detail);
     return;
   }
-  // Only repeat the database write. Publishing again could duplicate a successful send.
-  let delay = 1000;
-  for (;;) {
-    try {
-      await saveReceipt(id, claim, remoteId);
-      return;
-    } catch (error) {
-      if (Date.now() - +post.updatedAt >= recoveryWindow) throw error;
-      await wait(delay);
-      delay = 30_000;
+  const receipt = remoteId;
+  await persistOutcome(id, () => saveReceipt(id, claim, receipt));
+}
+
+// Recovery in another Next.js bundle must not race a known outcome waiting on Postgres.
+const runtime = globalThis as typeof globalThis & { postdockWrites?: Set<string> };
+const pendingWrites = (runtime.postdockWrites ??= new Set<string>());
+
+async function persistOutcome(id: string, write: () => Promise<unknown>) {
+  pendingWrites.add(id);
+  try {
+    let delay = 1000;
+    for (;;) {
+      try {
+        await write();
+        return;
+      } catch {
+        if (delay === 1000) console.warn("Retrying delivery outcome for post %s.", id);
+        await wait(delay);
+        delay = Math.min(delay * 2, 5000);
+      }
     }
+  } finally {
+    pendingWrites.delete(id);
   }
 }
 
@@ -155,14 +168,14 @@ export async function recoverStaleDeliveries() {
   const [oldest] = await db
     .select({ updatedAt: posts.updatedAt })
     .from(posts)
-    .where(eq(posts.status, "sending"))
+    .where(and(eq(posts.status, "sending"), notInArray(posts.id, [...pendingWrites])))
     .orderBy(asc(posts.updatedAt))
     .limit(1);
   if (!oldest) return;
   const cutoff = new Date(Date.now() - recoveryWindow);
   if (oldest.updatedAt > cutoff) return +oldest.updatedAt - +cutoff;
   await failDelivery(
-    lte(posts.updatedAt, cutoff),
+    and(lte(posts.updatedAt, cutoff), notInArray(posts.id, [...pendingWrites]))!,
     "Delivery interrupted. Check the platform before reposting.",
   );
   return 0;

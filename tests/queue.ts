@@ -61,18 +61,27 @@ export async function checkQueue(t: TestContext, accountId: string, instagram: s
   assert.equal(sends, 2);
 
   const accepted = await enqueue();
+  const rejectedWrite = Promise.withResolvers<void>();
+  const afterPreparation = Date.now() + 16 * 60_000;
+  const slowClock = t.mock.method(Date, "now", Date.now);
   respond = async () => {
+    slowClock.mock.mockImplementation(() => afterPreparation);
     t.mock.method(
       db,
       "update",
       () => {
+        rejectedWrite.resolve();
         throw Error("Write unavailable");
       },
       { times: 1 },
     );
     return Response.json({ result: { message_id: 56 } });
   };
-  await deliver(accepted);
+  const writing = deliver(accepted);
+  await rejectedWrite.promise;
+  await recover();
+  await writing;
+  slowClock.mock.restore();
   assert.equal((await read(accepted)).status, "published");
   assert.equal((await read(accepted)).remoteId, "56");
   assert.equal(sends, 3);

@@ -75,7 +75,7 @@ export function Navigation({
   selectedChannel: string;
   selectChannel: (channel: Channel) => void;
   email: string;
-  actions: Record<Exclude<Page, "MCP server" | "Analytics">, { label: string; run: () => void; disabled: boolean }>;
+  actions?: Record<Exclude<Page, "MCP server" | "Analytics">, { label: string; run: () => void; disabled: boolean }>;
   count?: number;
   blocked: boolean;
 }) {
@@ -117,7 +117,7 @@ export function Navigation({
       </SidebarMenuItem>
     );
   }
-  const action = page === "MCP server" || page === "Analytics" ? undefined : actions[page];
+  const action = page === "MCP server" || page === "Analytics" ? undefined : actions?.[page];
   return (
     <>
       <Sidebar>
@@ -252,7 +252,7 @@ export function Navigation({
               ))}
             </CommandGroup>
             <CommandGroup heading="Actions">
-              {Object.values(actions).map((a) => (
+              {Object.values(actions ?? {}).map((a) => (
                 <CommandItem
                   key={a.label}
                   disabled={a.disabled}

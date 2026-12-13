@@ -45,7 +45,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { DashboardLoading } from "./dashboard-loading";
 import { MediaLibrary } from "./media-library";
 import { Icon } from "./art";
 import { Navigation } from "./navigation";
@@ -333,7 +333,8 @@ export function Dashboard(props: Props) {
   const [attach, setAttach] = useState(false);
   const [mode, setMode] = useState("schedule");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState("");
+  const busy = !!pending;
   const [notice, setNotice] = useState("");
   const [requestId, setRequestId] = useState("");
   useEffect(() => {
@@ -377,7 +378,7 @@ export function Dashboard(props: Props) {
       window.removeEventListener("focus", refresh);
     };
   }, [data, next, router]);
-  if (!plan.date) return <Skeleton className="m-4 h-12" aria-label="Opening Postdock" />;
+  if (!plan.date) return <DashboardLoading email={email} />;
   const active = accounts.filter((a) => accountStatus(a) === "Connected");
   const account = (id: string | null) => accounts.find((a) => a.id === id);
   const go = (value: Page) => {
@@ -428,8 +429,8 @@ export function Dashboard(props: Props) {
     show("rule");
   }
   const disabled = !props.accounts || (modal === "post" && !canPost) || (modal === "rule" && !canAutomate);
-  async function mutate(action: string, data: unknown) {
-    setBusy(true);
+  async function mutate(action: string, data: unknown, intent = action) {
+    setPending(intent);
     setError("");
     setNotice("");
     try {
@@ -449,7 +450,7 @@ export function Dashboard(props: Props) {
       setError("Could not confirm this change. Reload to check its status.");
       return false;
     } finally {
-      setBusy(false);
+      setPending("");
     }
   }
   async function duplicate(p: Post) {
@@ -522,7 +523,7 @@ export function Dashboard(props: Props) {
             : undefined,
           action: draft ? "draft" : mode,
           scheduledAt,
-        })
+        }, draft ? "draft" : mode)
       ) {
         toast.success(
           draft
@@ -922,12 +923,13 @@ export function Dashboard(props: Props) {
               <footer>
                 {modal === "post" && (
                   <Button disabled={busy || uploading || disabled || attach} variant="outline" type="submit" value="draft">
-                    Save draft
+                    {pending === "draft" && <Spinner aria-hidden />}
+                    {pending === "draft" ? "Saving draft…" : "Save draft"}
                   </Button>
                 )}
                 <Button type="submit" disabled={busy || uploading || disabled || (modal === "post" && !connected.length)}>
-                  {busy && <Spinner />}
-                  {busy
+                  {busy && pending !== "draft" && <Spinner aria-hidden />}
+                  {busy && pending !== "draft"
                     ? "Saving…"
                     : modal === "account"
                       ? "Connect"

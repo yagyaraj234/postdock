@@ -405,6 +405,59 @@ test("existing sessions and appearance survive the rename until logout", async (
   await button(page, "Open workspace").waitFor();
 });
 
+test("dashboard keeps navigation visible while waiting for workspace data", async (t) => {
+  const page = await open(t);
+  await login(page);
+  const sql = postgres(target.href);
+  try {
+    for (const [path, label] of [["/", "Planner"], ["/accounts", "Accounts"], ["/automations", "Automations"]]) {
+      await sql.begin(async (tx) => {
+        await tx`lock table accounts in access exclusive mode`;
+        await page.goto(base + path, { waitUntil: "commit" });
+        await page.getByRole("status", { name: "Loading " + label }).waitFor();
+        await page.getByRole("link", { name: "Planner" }).waitFor();
+      });
+      await page.waitForLoadState();
+      await page.getByRole("status", { name: "Loading " + label }).waitFor({ state: "hidden" });
+    }
+  } finally {
+    await sql.end();
+  }
+});
+
+test("Planner keeps search available while loading and after a failed read", async (t) => {
+  const page = await open(t);
+  await login(page);
+  await button(page, "Create post").waitFor();
+  const search = page.getByLabel("Search posts");
+  const loading = page.getByRole("status", { name: "Loading posts" });
+  const sql = postgres(target.href);
+  try {
+    await sql.begin(async (tx) => {
+      await tx`lock table posts in access exclusive mode`;
+      await search.fill("first");
+      await loading.waitFor();
+      assert.ok(await search.evaluate((el) => el === document.activeElement));
+      await search.fill("latest");
+    });
+    await page.getByText("No matching posts.").waitFor();
+    await sql`alter table posts rename column body to unavailable`;
+    try {
+      await search.fill("outage");
+      await page.getByText("Could not load posts.").waitFor();
+      assert.ok(await search.evaluate((el) => el === document.activeElement));
+      assert.equal(await loading.count(), 0);
+    } finally {
+      await sql`alter table posts rename column unavailable to body`;
+    }
+    await click(page, "Retry");
+    await page.getByText("No matching posts.").waitFor();
+    assert.equal(await search.inputValue(), "outage");
+  } finally {
+    await sql.end();
+  }
+});
+
 test("dashboard keeps independent reads and recovers each failed query", async (t) => {
   const page = await open(t);
   await login(page);
@@ -685,7 +738,18 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   await click(page, "Save draft");
   await page.getByRole("dialog").getByRole("alert").waitFor();
   await field(page, "mediaUrl").fill("https://example.test/movie.mp4");
-  await click(page, "Save draft");
+  const sql = postgres(target.href);
+  try {
+    await sql.begin(async (tx) => {
+      await tx`lock table posts in share mode`;
+      await click(page, "Save draft");
+      assert.ok(await button(page, "Saving draft…").isDisabled());
+      assert.ok(await button(page, "Schedule post").isDisabled());
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    });
+  } finally {
+    await sql.end();
+  }
   await row(page, "First draft").waitFor();
   await chooseAction(page, "Edit post");
   assert.equal(await field(page, "mediaUrl").inputValue(), "https://example.test/movie.mp4");
@@ -695,7 +759,9 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   await page.reload();
   await tab(page, "Drafts");
   await pick(page, "Filter by account", "All LinkedIn");
-  await page.getByText("No drafts", { exact: true }).waitFor();
+  await page.getByText("No matching posts.").waitFor();
+  await click(page, "Clear filters");
+  await row(page, "Final draft").waitFor();
   await pick(page, "Filter by account", "All Instagram");
   await row(page, "Final draft").waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -703,6 +769,7 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   await click(page, "Go back");
   await chooseAction(page, "Cancel post");
   await click(page.getByRole("alertdialog"), "Cancel post");
+  await click(page, "Clear filters");
   await page.getByText("No drafts", { exact: true }).waitFor();
   await tab(page, "Cancelled");
   await row(page, "Final draft").waitFor();

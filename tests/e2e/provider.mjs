@@ -97,6 +97,11 @@ globalThis.fetch = async (input, options = {}) => {
     if (path.endsWith("_publish") && body.get("creation_id") === "700") return json({ id: "701" });
   }
   if (host === "graph.instagram.com") {
+    if (path.endsWith("/701/insights"))
+      return json({ data: ["views", "reach", "likes", "shares", "saved"].map((name, i) =>
+        ({ name, values: [{ value: [12, 8, 0, 1, 2][i] }] })) });
+    if (path.endsWith("/me") && url.searchParams.get("fields") === "followers_count")
+      return json({ followers_count: 56 });
     if (path.endsWith("/media")) {
       const user = path.split("/").at(-2);
       return json({

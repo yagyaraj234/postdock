@@ -1074,6 +1074,22 @@ test("SIGKILL during a send leaves a claim for recovery without another send", a
   assert.equal(deliveries().length, 1);
 });
 
+test("the composer rejects a skipped local hour before scheduling", async (t) => {
+  await telegram("-324");
+  const page = await open(t, "America/New_York");
+  await login(page);
+  await click(page, "New post");
+  await field(page, "body").fill("Spring forward");
+  await field(page, "time").fill("2035-03-11T02:30");
+  await click(page, "Schedule post");
+  await page.getByRole("alert").filter({ hasText: "This local time does not exist" }).waitFor();
+  assert.deepEqual(await call("list_posts"), []);
+  await field(page, "time").fill("2035-03-11T03:45");
+  await click(page, "Schedule post");
+  await row(page, "Spring forward").waitFor();
+  assert.equal((await call("list_posts"))[0].scheduledAt, "2035-03-11T07:45:00.000Z");
+});
+
 test("caption edits preserve the exact instant in the second occurrence of a local hour", async (t) => {
   const account = await telegram("-322");
   const scheduledAt = "2035-11-04T06:30:59.987Z";

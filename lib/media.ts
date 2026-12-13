@@ -31,7 +31,7 @@ export async function uploadMedia(req: Request) {
     return new Response("Use JPEG, PNG, MP4 or MOV.", { status: 415 });
   if (Number(req.headers.get("content-length")) > max) return tooLarge();
   const id = Date.now() + "-" + randomBytes(24).toString("hex") + "." + ext;
-  const path = join(directory(), id);
+  const path = join(/* turbopackIgnore: true */ directory(), id);
   const tmp = path + ".part";
   const reader = req.body.getReader();
   const header = Buffer.alloc(16);
@@ -70,7 +70,7 @@ export async function listMedia(req: Request) {
     return new Response("Invalid library filter.", { status: 400 });
   try {
     await mkdir(directory(), { recursive: true, mode: 0o700 });
-    const names = (await readdir(directory(), { withFileTypes: true }))
+    const names = (await readdir(/* turbopackIgnore: true */ directory(), { withFileTypes: true }))
       .filter((entry) => entry.isFile() && mediaType(entry.name)?.startsWith(kind))
       .map((entry) => entry.name)
       .sort()
@@ -93,7 +93,7 @@ export async function listMedia(req: Request) {
 export async function serveMedia(req: Request, id: string) {
   const type = mediaType(id);
   if (!type) return new Response(null, { status: 404 });
-  const path = join(directory(), id);
+  const path = join(/* turbopackIgnore: true */ directory(), id);
   try {
     if (!(await lstat(path)).isFile()) return new Response(null, { status: 404 });
     const file = await openAsBlob(path);

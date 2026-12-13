@@ -57,6 +57,9 @@ import {
 } from "@/components/ui/select";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { MediaLibrary } from "./media-library";
+import { Batch } from "./batch";
+import { Analytics } from "./analytics";
 import { AgentSetup } from "./agent-setup";
 import { Artwork, Icon } from "./art";
 import { Navigation, pageFromUrl, pageUrl, type Page } from "./navigation";
@@ -84,6 +87,10 @@ function add(d: Date, n: number) {
   day.setDate(day.getDate() + n);
   return day;
 }
+function unconfirmed(p: Post) {
+  return p.status === "failed" && /uncertain|interrupted|missing receipt/i.test(p.error ?? "");
+}
+
 function AccountOption({ account }: { account: Account }) {
   return (
     <SelectItem value={account.id}>
@@ -266,6 +273,8 @@ export function Dashboard(props: Props) {
   const [kind, setKind] = useState<Post["kind"]>("text");
   const [body, setBody] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [attach, setAttach] = useState(false);
   const [mode, setMode] = useState("schedule");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -342,7 +351,9 @@ export function Dashboard(props: Props) {
     !rules && "rules",
   ].filter(Boolean);
   const canPost = !!props.accounts && (scope ? !!data : result?.data !== null);
-  const next = data?.next ?? Infinity;
+  const next = accounts.reduce((time, a) =>
+    a.connected && a.expiresAt && +a.expiresAt > Date.now()
+      ? Math.min(time, +a.expiresAt) : time, data?.next ?? Infinity);
   useEffect(() => {
     function refresh() {
       if (document.visibilityState === "visible") router.refresh();
@@ -380,6 +391,7 @@ export function Dashboard(props: Props) {
   }
   function choose(c: Channel) {
     setChannel(c);
+    setAttach(false);
     setKind(c === "instagram" ? "image" : "text");
   }
   function compose(p?: Post) {
@@ -394,6 +406,7 @@ export function Dashboard(props: Props) {
     setBody(p?.body ?? "");
     setMediaUrl(p?.mediaUrl ?? "");
     setEditing(p);
+    setAttach(!!p?.automation);
     setRequestId(crypto.randomUUID());
     setMode("schedule");
     show("post");
@@ -432,11 +445,27 @@ export function Dashboard(props: Props) {
       setBusy(false);
     }
   }
+  async function duplicate(p: Post) {
+    if (unconfirmed(p) && !window.confirm(
+      "This post may already be live. Have you checked the platform? Continuing creates a private draft only."
+    )) return;
+    const saved = await mutate("post", {
+      channel: p.channel, kind: p.kind, body: p.body, mediaUrl: p.mediaUrl ?? undefined,
+      accountId: active.find((a) => a.id === p.accountId)?.id,
+      action: "draft", requestId: crypto.randomUUID(),
+    });
+    if (saved) {
+      toast.success("Copied to drafts");
+      go("Planner");
+      setNewest(true);
+      setTab("Drafts");
+    }
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const value = (key: string) => String(form.get(key) || "").trim() || undefined;
-    if (busy || disabled) return;
+    if (busy || uploading || disabled) return;
     if (modal === "account") {
       if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
         go("Accounts");
@@ -478,6 +507,9 @@ export function Dashboard(props: Props) {
           body,
           kind,
           mediaUrl: value("mediaUrl"),
+          automation: attach && !draft && channel === "instagram"
+            ? { keyword: value("keyword"), reply: value("reply"), dm: value("dm"), enabled: true }
+            : undefined,
           action: draft ? "draft" : mode,
           scheduledAt,
         })
@@ -618,6 +650,11 @@ export function Dashboard(props: Props) {
                       </SelectGroup>
                     </SelectContent>
                   </Select>
+                  <Batch accounts={active} onDone={() => {
+                    go("Planner");
+                    setTab("Upcoming");
+                    setNewest(false);
+                  }} />
                   {tab === "Upcoming" && (
                     <div className="ml-auto flex gap-1">
                       <Button
@@ -798,7 +835,7 @@ export function Dashboard(props: Props) {
                           </b>
                           <small>
                             <span className="status" data-state={p.status}>
-                              {p.status === "failed" && /uncertain|interrupted/i.test(p.error ?? "")
+                              {unconfirmed(p)
                                 ? "Unconfirmed"
                                 : p.status}
                             </span>{" "}
@@ -808,12 +845,21 @@ export function Dashboard(props: Props) {
                           </small>
                           <p>{p.body}</p>
                           {p.mediaUrl && <small>{p.mediaUrl}</small>}
+                          {p.automation && p.status === "scheduled" && (
+                            <small>After publication · Reply rule for “{p.automation.keyword}”</small>
+                          )}
                           {p.retryAt ? (
                             <small>
                               {p.error} Retry {p.retryCount} at {p.retryAt.toLocaleString()}
                             </small>
                           ) : (
                             p.error && <p role="alert">{p.error}</p>
+                          )}
+                          {!p.commentId && ["failed", "published", "cancelled"].includes(p.status) && (
+                            <Button variant="outline" size="sm" className="mt-2" disabled={busy || !canPost}
+                              onClick={() => duplicate(p)}>
+                              Copy to draft
+                            </Button>
                           )}
                         </div>
                         {["draft", "scheduled"].includes(p.status) && (
@@ -853,6 +899,7 @@ export function Dashboard(props: Props) {
           {page === "Automations" && rules && (
             <Automations accounts={accounts} rules={rules} edit={canAutomate ? automate : undefined} remove={setRemoval} />
           )}
+          {page === "Analytics" && props.accounts && <Analytics accounts={accounts} />}
           {page === "MCP server" && <AgentSetup base={base} />}
         </main>
       </Navigation>
@@ -1026,6 +1073,7 @@ export function Dashboard(props: Props) {
                       <AccountPicker
                         key={channel}
                         profiles={connected}
+                        onChange={() => setAttach(false)}
                         initial={
                           preferredAccount || (connected.length === 1 ? connected[0].id : "")
                         }
@@ -1071,12 +1119,42 @@ export function Dashboard(props: Props) {
                         Public {kind} URL
                         <Input
                           name="mediaUrl"
+                          disabled={uploading}
                           type="url"
                           placeholder="https://"
                           value={mediaUrl}
                           onChange={(e) => setMediaUrl(e.target.value)}
                         />
                       </label>
+                    )}
+                    {(kind === "image" || kind === "video") && (
+                      <MediaLibrary key={kind} kind={kind} mediaUrl={mediaUrl}
+                        onChange={setMediaUrl} onBusy={setUploading} />
+                    )}
+                    {channel === "instagram" && (
+                      <>
+                        <Field orientation="horizontal">
+                          <Switch id="attach" checked={attach} onCheckedChange={setAttach} />
+                          <FieldLabel htmlFor="attach">Enable replies when this post publishes</FieldLabel>
+                        </Field>
+                        {attach && (
+                          <div className="grid gap-3 rounded-lg border p-3">
+                            <small>Turn off replies to save as a draft. Only new top-level comments on this post. Enter * for every comment. Add a reply, a DM or both.</small>
+                            <label>
+                              Comment keyword
+                              <Input name="keyword" required maxLength={100} defaultValue={editing?.automation?.keyword} />
+                            </label>
+                            <label>
+                              Public reply
+                              <Textarea name="reply" maxLength={1000} defaultValue={editing?.automation?.reply} />
+                            </label>
+                            <label>
+                              Private message
+                              <Textarea name="dm" maxLength={1000} defaultValue={editing?.automation?.dm} />
+                            </label>
+                          </div>
+                        )}
+                      </>
                     )}
                     {body.trim() && (
                       <details className="rounded-lg border p-3">
@@ -1133,11 +1211,11 @@ export function Dashboard(props: Props) {
               )}
               <footer>
                 {modal === "post" && (
-                  <Button disabled={busy || disabled} variant="outline" type="submit" value="draft">
+                  <Button disabled={busy || uploading || disabled || attach} variant="outline" type="submit" value="draft">
                     Save draft
                   </Button>
                 )}
-                <Button type="submit" disabled={busy || disabled || (modal === "post" && !connected.length)}>
+                <Button type="submit" disabled={busy || uploading || disabled || (modal === "post" && !connected.length)}>
                   {busy && <Spinner />}
                   {busy
                     ? "Saving…"

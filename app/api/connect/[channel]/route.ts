@@ -55,7 +55,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
       redirect_uri,
       client_id,
       response_type: "code",
-      scope,
+      scope: channel === "instagram" && process.env.INSTAGRAM_INSIGHTS === "true"
+        ? scope + ",instagram_business_manage_insights"
+        : scope,
     }).toString();
     if (channel === "instagram") {
       url.searchParams.set("force_authentication", "1");

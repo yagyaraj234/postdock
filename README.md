@@ -28,6 +28,10 @@ Before replacing a release, remove it from traffic and let HTTP requests finish.
 
 Wait for the old process to exit before starting its replacement. Confirm readiness and verify the queue resumes. If rollback is needed, stop the new process the same way and start the previous build against a compatible schema. Keep existing delivery records to avoid replaying completed work. Before rolling back to a build that predates the `preparing` status, allow this build to finish or recover any Preparing rows.
 
+For outage alerts, configure an external uptime monitor to check `/api/scheduler` every minute and notify you after three consecutive timeouts or non-204 responses. It returns 503 before the first successful scan, on scan errors, during shutdown, after a two-minute missed deadline or queue backlog, and for tasks running at least 15 minutes. It reads in-memory state and does not wake the database. Keep this separate from automatic restart checks. A stopped process cannot send its own alerts.
+
+Migrations `0006` and `0007` add nullable fields for account health, post automation, attribution and follower growth. Apply them before deploying. Before rolling back to an older build, let scheduled posts with attached automations finish or move them to drafts with replies turned off. Older workers cannot create the attached rules. Keep the new columns and uploaded files during rollback.
+
 The public page contains illustrative examples. Only the signed-in workspace reads your accounts, posts and rules.
 
 If a dashboard read fails, a banner names the unavailable data. Other sections remain accessible, including MCP setup. Use **Retry** after the database recovers. Controls that need the missing data stay disabled until it returns.
@@ -38,9 +42,9 @@ The planner loads up to 100 posts per page. Search, filters, totals and local ca
 
 Open **Accounts → Add account** for each identity. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. In the single Node process, disconnect and the start of each publish request take turns for that account. Media preparation and provider responses do not hold up disconnect. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
 
-The dashboard and MCP return the Postdock account ID (`id`), platform destination ID (`externalId`), channel, display name, connection status and expiry. For Telegram, `externalId` is the chat ID. Use it to distinguish chats that share a bot, then supply the Postdock `id` as `accountId`. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
+The dashboard and MCP return the Postdock account ID (`id`), platform destination ID (`externalId`), channel, display name, connection status, expiry and first renewal failure time (`refreshFailedAt`). For Telegram, `externalId` is the chat ID. Use it to distinguish chats that share a bot, then supply the Postdock `id` as `accountId`. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
 
-For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. You can also import a provider access token in Accounts. The server checks credentials at startup and every 12 hours. It renews eligible tokens within seven days of expiry. A failed refresh leaves the existing credential in place for the next check.
+For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. You can also import a provider access token in Accounts. The server checks credentials at startup and every 12 hours. It renews eligible tokens within seven days of expiry. A failed refresh leaves the existing credential in place for the next check. Accounts shows when renewal failed. The first failure for a credential makes one private Telegram alert attempt if configured. Successful renewal, reconnect or disconnect clears the warning. Expired profiles show **Reconnect required** on their enabled rules.
 
 - [Instagram](https://developers.facebook.com/docs/instagram-platform/reference/refresh_access_token/) and [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) need valid long-lived tokens. Imported tokens without an expiry are tried at the next check. Reconnect expired, revoked or short-lived tokens.
 - [LinkedIn](https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens) refresh works only when the OAuth app receives a refresh token. If renewal is active, Postdock rejects access-only imports and reconnects that lack a new refresh token. Reconnect through LinkedIn with a new refresh token to replace the pair. To give up renewal, disconnect first. This also cancels queued posts. Tokens are encrypted with `ACCOUNT_KEY` and removed on disconnect.
@@ -55,11 +59,25 @@ For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Reg
 
 Provider app roles and approvals can limit which profiles authorize. The app has no per-platform account cap. Each delivery targets one profile. Use a publicly fetchable HTTPS media URL that stays valid until publishing completes. Files are fetched by the provider. Switching formats keeps the edited media URL while the composer is open. Saving as text clears it.
 
+## Upload and schedule
+
+Choose **New post** and an image or video format to upload JPEG, PNG, MP4 or MOV files up to 100 MiB each. **Media library** reuses prior uploads. Postdock checks the file signature and size. Providers still decide which encodings, dimensions and durations they accept. Loopback HTTP uploads work for previews and drafts. Delivery requires a public HTTPS origin.
+
+Set `MEDIA_DIR` to a private, persistent writable volume outside `public`. It defaults to `.postdock-media` under the working directory. Allow uploads through your proxy, monitor disk space and back up the directory alongside the database. Anyone with an exact file URL can read that file without signing in. Keep media paths out of access logs. Files remain after post cancellation or account disconnection. Remove unused files from storage only after checking scheduled posts and drafts. Changing `APP_URL` does not rewrite previously saved URLs.
+
+**Bulk schedule** accepts up to 50 future posts. Upload multiple files or add rows. Choose a profile, caption and local time per row. Duplicate a row for another account, then review all destinations before confirming. Each row has its own request ID. On a partial failure, correct the remaining rows. On a lost response, retry the unchanged batch before closing it or check the planner.
+
+**Copy to draft** creates a private copy of a failed, cancelled or published post. It leaves the original receipt and status intact and excludes automations. Check the platform before copying an unconfirmed delivery. Automated replies cannot be copied into standalone posts.
+
 ## Instagram automation
 
 Configure the Instagram app's comments webhook at `{APP_URL}/api/instagram` with the value of `INSTAGRAM_VERIFY_TOKEN`. Set `INSTAGRAM_APP_SECRET` before connecting profiles so the app subscribes each one to comments. Reconnect profiles added before webhook setup.
 
 Enabling a rule requires both `INSTAGRAM_APP_SECRET` and `INSTAGRAM_VERIFY_TOKEN` and a connected, unexpired account. Expired accounts queue no new replies. You can still pause their rules in the dashboard or via MCP. Reconnecting leaves paused rules off.
+
+In the Instagram composer, turn on **Enable replies when this post publishes** to attach a keyword, public reply or DM to the resulting media only. Turning it off removes the attachment when saved. The rule appears under Automations when Postdock records a successful publish receipt. During the brief interval between sending and storing the receipt, comment webhooks for this profile return 503 to request redelivery. Recovery of those events depends on provider retries. Check Instagram manually if the publication is unconfirmed.
+
+**Analytics** shows matched comments and delivery outcomes by Instagram account, media and rule. Older rows without attribution are grouped together. For optional on-demand views, reach, likes, shares and saves, enable [Instagram insights](https://developers.facebook.com/documentation/instagram-platform/insights) in the provider app, set `INSTAGRAM_INSIGHTS=true`, restart and reconnect with `instagram_business_manage_insights`. Follower change compares the current profile count with the first successful insights read for that profile.
 
 Under **Automations → New rule**, choose a profile. Select a recent post or Reel or enter its numeric media ID. Leave that field empty for all media. Enter a case-insensitive substring or `*` for all comments. Supply a public reply, a private message or both. Changing the profile or media in the editor unchecks **Enable for new comments**. Review the new target before enabling.
 
@@ -85,7 +103,9 @@ Postdock makes one alert attempt when a post or automated reply enters Failed, i
 
 ## MCP
 
-Use Streamable HTTP at `{APP_URL}/mcp`. Set the client's bearer token to the value of `MCP_TOKEN`. This token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients. Browser sessions cannot authenticate MCP.
+Use Streamable HTTP at `{APP_URL}/mcp`. Set the client's bearer token to the value of `MCP_TOKEN`. By default this token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients. Browser sessions cannot authenticate MCP.
+
+Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. Only `full` without an account list allows edits, cancellation, automation changes or disconnect. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes. All clients using this token share these settings.
 
 The `connect_account` MCP tool has been removed. For new or expired connections, use **Accounts → Add account** in the signed-in dashboard to authorize with OAuth or import a token privately. Refresh tool discovery in existing clients and replace onboarding calls with `list_accounts` to verify the connection. Never put provider credentials in tool arguments or chat.
 
@@ -114,6 +134,8 @@ Verify with `list_accounts`. To test without sending, call `save_post` with the 
 ```
 
 For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Both new delivery actions require a fresh `requestId`. A draft can omit it. On a lost response, retry with the same UUID, action, destination, content and scheduled instant. UUIDs are case-insensitive. This returns the original row in its current state, even after editing. A conflicting request or a key predating request fingerprints is rejected. Check `list_posts` before doing anything else.
+
+With explicit approval, `save_post` can include `"automation":{"keyword":"link","dm":"Here is the link","enabled":true}` on Instagram schedule or publish requests. Include it again on edits to keep it. This creates a media-specific rule only after the matching receipt. The field is unavailable for restricted clients and drafts.
 
 For every enabled `save_rule` request, including edits, send a numeric `mediaId` string for one post or Reel, or set `profileWide: true` for all media. Sending both or neither is rejected. A disabled rule can omit both.
 

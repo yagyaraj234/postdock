@@ -102,6 +102,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
       throw new InputError(
         "This request ID belongs to a different post. Check the original before retrying.",
       );
+    if (existing?.status === "scheduled") wake();
     return existing;
   }
   const existing = await existingRequest();
@@ -129,13 +130,15 @@ export async function savePost(input: z.infer<typeof postInput>) {
           .values({ ...data, requestId, requestHash })
           .onConflictDoNothing()
           .returning();
+  }).finally(() => {
+    // Postgres may have committed even if its acknowledgement never reached us.
+    if (!draft) wake();
   });
   if (!post) {
     const existing = await existingRequest();
     if (existing) return existing;
     throw new InputError("Post changed or already queued. Refresh the list.");
   }
-  if (!draft) wake();
   return post;
 }
 export const filters = z.object({

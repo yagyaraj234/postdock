@@ -268,6 +268,7 @@ export function Dashboard(props: Props) {
   const [picking, setPicking] = useState(false);
   const [channel, setChannel] = useState<Channel>("instagram");
   const [editing, setEditing] = useState<Post>();
+  const [destinations, setDestinations] = useState<Partial<Record<Channel, string>>>({});
   const [enabled, setEnabled] = useState(false);
   const [rule, setRule] = useState<Rule>();
   const [kind, setKind] = useState<Post["kind"]>("text");
@@ -407,6 +408,7 @@ export function Dashboard(props: Props) {
     setMediaUrl(p?.mediaUrl ?? "");
     setEditing(p);
     setAttach(!!p?.automation);
+    setDestinations({});
     setRequestId(crypto.randomUUID());
     setMode("schedule");
     show("post");
@@ -1076,10 +1078,14 @@ export function Dashboard(props: Props) {
                       <AccountPicker
                         key={channel}
                         profiles={connected}
-                        onChange={() => setAttach(false)}
                         initial={
-                          preferredAccount || (connected.length === 1 ? connected[0].id : "")
+                          destinations[channel] ??
+                          (preferredAccount || (connected.length === 1 ? connected[0].id : ""))
                         }
+                        onChange={(id) => {
+                          setAttach(false);
+                          setDestinations({ ...destinations, [channel]: id });
+                        }}
                       />
                     ) : (
                       <p>

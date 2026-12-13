@@ -827,6 +827,28 @@ async function connect(channel, { token = secret(), chatId, externalId = chatId 
 const bot = () => "123:" + secret();
 const telegram = (chatId, token = bot()) => connect("telegram", { chatId, token });
 
+test("switching platforms preserves the chosen chat only for the current post", async (t) => {
+  const first = await telegram("-812");
+  const second = await telegram("-813");
+  const draft = await call("save_post", {
+    channel: "telegram", accountId: first.id, kind: "text", body: "Move chat", action: "draft",
+  });
+  const page = await open(t);
+  await login(page);
+  await tab(page, "Drafts");
+  await chooseAction(page, "Edit post");
+  const dialog = page.getByRole("dialog");
+  await pick(page, "Account", second.name + " · " + second.externalId);
+  await click(dialog, "Threads");
+  await click(dialog, "Telegram");
+  assert.equal(await field(page, "accountId").inputValue(), second.id);
+  await click(dialog, "Save draft");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await status(draft.id, "draft")).accountId, second.id);
+  await click(page, "New post");
+  assert.equal(await field(page, "accountId").inputValue(), "");
+});
+
 test("the composer retains a changed destination when account reads recover", async (t) => {
   const first = await telegram("-810");
   const second = await telegram("-811");

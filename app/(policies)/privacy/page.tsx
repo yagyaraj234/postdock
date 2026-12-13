@@ -12,7 +12,15 @@ export default function Privacy() {
       <p>
         Postdock stores profile or chat names and IDs, token expiry dates and encrypted access,
         bot and refresh tokens. It uses them to check connections, renew access, list Instagram
-        media and send content to the selected provider.
+        media and send content to the selected provider. It records renewal failures and can
+        fetch Instagram post metrics and follower counts when the owner requests them. It keeps the first follower
+        count and date per profile to calculate growth.
+      </p>
+      <h2>Uploads</h2>
+      <p>
+        Uploaded files stay on the server after cancellation or disconnection. Only the owner
+        can browse the library. Anyone with a file’s exact link can view it so providers can
+        fetch media for delivery. The server operator can remove files from storage.
       </p>
       <h2>Posts and replies</h2>
       <p>
@@ -24,6 +32,7 @@ export default function Privacy() {
       <p>
         Postdock checks incoming Instagram comments against reply rules. It keeps profile and
         comment IDs to prevent repeat processing, even when a comment gets no reply.
+        Reply deliveries include the media and rule IDs for reporting.
       </p>
       <h2>Retention and disconnection</h2>
       <p>

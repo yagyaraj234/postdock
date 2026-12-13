@@ -219,27 +219,33 @@ async function login(page, destination = "Planner") {
   await page.getByRole("heading", { name: destination, level: 1, exact: true }).waitFor();
 }
 
-test("privacy and terms are public and linked from sign-in and the workspace", async (t) => {
+test("privacy and terms stay on the public site and out of desktop and mobile workspaces", async (t) => {
   const page = await open(t);
   const policies = [
     ["Privacy", "/privacy", /pauses its rules/],
     ["Terms", "/terms", /one owner/],
   ];
   for (const [name, path, text] of policies) {
-    const link = page.getByRole("link", { name, exact: true });
+    const link = page.getByRole("contentinfo").getByRole("link", { name, exact: true });
     assert.equal(await link.getAttribute("href"), path);
     await click(page, "Open workspace");
     await page.getByRole("dialog").getByRole("link", { name }).click();
     await page.waitForURL(base + path);
+    await page.reload();
     await page.getByRole("heading", { name, exact: true }).waitFor();
     assert.match(await page.locator("main").innerText(), text);
     await page.getByRole("link", { name: "Postdock home" }).click();
     await button(page, "Open workspace").waitFor();
   }
   await login(page);
-  for (const [name, path] of policies) {
-    assert.equal(await page.getByRole("link", { name, exact: true }).getAttribute("href"), path);
-  }
+  const links = page.getByRole("link", { name: /^(Privacy|Terms)$/ });
+  await button(page, "Personal menu").waitFor();
+  assert.equal(await links.count(), 0);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await button(page, "Personal menu").waitFor({ state: "detached" });
+  await click(page, "Toggle Sidebar");
+  await button(page, "Personal menu").waitFor();
+  assert.equal(await links.count(), 0);
 });
 
 test("landing sections, FAQ, theme, failed and successful login, MCP URL and logout", async (t) => {

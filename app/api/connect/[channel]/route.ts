@@ -39,7 +39,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
   const jar = await cookies();
   const query = new URL(req.url).searchParams;
   const key = "state_" + channel;
-  if (query.has("error")) return finish("denied");
+  if (query.has("error")) return finish(query.get("error") === "access_denied" ? "denied" : "failed");
   const code = query.get("code");
   if (!code) {
     const state = randomBytes(32).toString("hex");

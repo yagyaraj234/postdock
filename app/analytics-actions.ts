@@ -1,0 +1,47 @@
+"use server";
+
+import { and, countDistinct, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { z } from "zod";
+import { activeAccount } from "../lib/accounts";
+import { instagramInsights } from "../lib/analytics";
+import { signedIn } from "../lib/auth";
+import { db } from "../lib/db";
+import { posts, rules } from "../lib/schema";
+
+export async function insights(accountId: string, mediaId: string) {
+  if (!(await signedIn())) throw Error("Session expired.");
+  const account = await activeAccount(z.uuid().parse(accountId), "instagram");
+  return instagramInsights(account.token, mediaId);
+}
+
+export async function replyStats(accountId: string, page: number) {
+  if (!(await signedIn())) throw Error("Session expired.");
+  const size = 25;
+  const offset = z.int().nonnegative().max(1_000_000).parse(page) * size;
+  const deliveries = (kind: "reply" | "private", status: "published" | "failed") =>
+    sql`count(*) filter (where ${posts.kind} = ${kind} and ${posts.status} = ${status})`.mapWith(Number);
+  const rows = await db
+    .select({
+      mediaId: posts.sourceMediaId,
+      ruleId: posts.ruleId,
+      keyword: rules.keyword,
+      matched: countDistinct(posts.commentId),
+      replies: deliveries("reply", "published"),
+      dms: deliveries("private", "published"),
+      failedReplies: deliveries("reply", "failed"),
+      failedDms: deliveries("private", "failed"),
+    })
+    .from(posts)
+    .leftJoin(rules, and(eq(posts.ruleId, rules.id), eq(posts.accountId, rules.accountId)))
+    .where(and(
+      eq(posts.accountId, z.uuid().parse(accountId)),
+      eq(posts.channel, "instagram"),
+      inArray(posts.kind, ["reply", "private"]),
+      isNotNull(posts.commentId),
+    ))
+    .groupBy(posts.sourceMediaId, posts.ruleId, rules.keyword)
+    .orderBy(desc(sql`max(${posts.updatedAt})`), posts.sourceMediaId, posts.ruleId)
+    .limit(size + 1)
+    .offset(offset);
+  return { rows: rows.slice(0, size), more: rows.length > size };
+}

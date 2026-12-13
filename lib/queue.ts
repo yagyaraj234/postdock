@@ -10,17 +10,29 @@ type Queue = {
   stopping: boolean;
   again: boolean;
   retryAfter: number;
-  active: Set<Promise<void>>;
+  active: Map<Promise<void>, number>;
+  expectedAt: number;
 };
 const runtime = globalThis as typeof globalThis & { postdockQueue?: Queue };
 const queue: Queue = (runtime.postdockQueue ??= {
   stopping: false,
   again: false,
   retryAfter: 0,
-  active: new Set(),
+  active: new Map(),
+  expectedAt: -Infinity,
 });
 
 export const isStopping = () => queue.stopping;
+
+// An idle queue can sleep indefinitely. Only missed deadlines or stalled work count.
+export function schedulerHealthy() {
+  const now = Date.now();
+  return (
+    !queue.stopping &&
+    now - queue.expectedAt < 2 * 60_000 &&
+    [...queue.active.values()].every((start) => now - start < 15 * 60_000)
+  );
+}
 
 export async function deliver(id: string) {
   if (!queue.stopping) await deliverPost(id);
@@ -29,12 +41,13 @@ export async function deliver(id: string) {
 export function drain() {
   queue.stopping = true;
   clearTimeout(queue.timer);
-  return Promise.allSettled([queue.running, ...queue.active]);
+  return Promise.allSettled([queue.running, ...queue.active.keys()]);
 }
 
 // Wake on changes and deadlines so an idle Neon compute can suspend.
 export function wake() {
   if (queue.stopping) return;
+  queue.expectedAt = Math.min(queue.expectedAt, Date.now());
   if (queue.running) {
     queue.again = true;
     return;
@@ -44,6 +57,7 @@ export function wake() {
 }
 
 function backOffAfterError() {
+  queue.expectedAt = -Infinity;
   console.error("Postdock queue unavailable. Retrying in 30 seconds.");
   queue.retryAfter = Date.now() + 30_000;
 }
@@ -57,14 +71,16 @@ async function scan() {
   try {
     delay = await recoverStaleDeliveries();
     const free = 4 - queue.active.size;
-    if (!free || queue.stopping) return;
+    if (queue.stopping) return;
     const batch = await db
       .select({ id: posts.id, time: due })
       .from(posts)
       .where(scheduled)
       .orderBy(asc(due))
-      .limit(free);
-    for (const { id, time } of batch) {
+      .limit(free + 1);
+    // Peek one past capacity to detect backlog even when all slots are occupied.
+    const waiting = batch[free]?.time;
+    for (const { id, time } of batch.slice(0, free)) {
       if (!time) break;
       const untilDue = +time - Date.now();
       if (untilDue > 0) {
@@ -77,8 +93,9 @@ async function scan() {
           queue.active.delete(task);
           wake();
         });
-      queue.active.add(task);
+      queue.active.set(task, Date.now());
     }
+    queue.expectedAt = Math.min(waiting?.getTime() ?? Infinity, Date.now() + (delay ?? Infinity));
   } catch {
     backOffAfterError();
     queue.again = true;

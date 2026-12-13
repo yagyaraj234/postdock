@@ -31,8 +31,12 @@ test("failed logins isolate browsers and bound attempts without cookies", async 
   assert.equal(await attempt(second), invalid);
   const failures = await Promise.all(Array.from({ length: 14 }, () => attempt(first)));
   assert.ok(failures.every((message) => message === invalid));
+  const otherBundle = await import(new URL("../lib/auth.ts?bundle=other", import.meta.url).href);
+  assert.notEqual(otherBundle.login, login);
+  const otherBlocked = await otherBundle.login(email, password);
   const [blocked, success] = await Promise.all([attempt(first, password), attempt(second, password)]);
   assert.equal(blocked, "Too many attempts. Try again in 60 seconds.");
+  assert.equal(otherBlocked, blocked);
   assert.equal(success, undefined);
   assert.ok(second.get("postdock")?.secure);
   assert.equal(second.get("postdock_attempt")?.value, "");
@@ -40,6 +44,7 @@ test("failed logins isolate browsers and bound attempts without cookies", async 
   for (let i = 16; i < 60; i++) assert.equal(await attempt(new NextResponse().cookies), invalid);
   now += 59_100;
   assert.equal(await attempt(second, password), "Too many attempts. Try again in 1 second.");
+  assert.equal(await otherBundle.login(email, password), "Too many attempts. Try again in 1 second.");
   now += 900;
   assert.equal(await attempt(first, password), undefined);
   assert.ok(first.has("postdock"));

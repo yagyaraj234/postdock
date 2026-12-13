@@ -26,21 +26,28 @@ export async function signedIn() {
   return Number(exp) > Date.now() && !!mac && equal(mac, sign(exp));
 }
 const callerCookie = "postdock_attempt";
-const failures = new Map<string, number>();
-let total = 0, reset = 0;
+// Share both limits across Next.js bundles in the same process.
+const runtime = globalThis as typeof globalThis & {
+  postdockLogin?: { failures: Map<string, number>; total: number; reset: number };
+};
+const attempts = (runtime.postdockLogin ??= {
+  failures: new Map<string, number>(),
+  total: 0,
+  reset: 0,
+});
 export async function login(email: string, password: string) {
   const jar = await cookies();
   const now = Date.now();
-  if (now >= reset) {
-    failures.clear();
-    total = 0;
-    reset = now + 60_000;
+  if (now >= attempts.reset) {
+    attempts.failures.clear();
+    attempts.total = 0;
+    attempts.reset = now + 60_000;
   }
   let caller = jar.get(callerCookie)?.value;
-  const count = caller ? failures.get(caller) ?? 0 : 0;
+  const count = caller ? attempts.failures.get(caller) ?? 0 : 0;
   // The account limit also bounds the map when a caller discards cookies.
-  if (count >= 15 || total >= 60) {
-    const seconds = Math.ceil((reset - now) / 1000);
+  if (count >= 15 || attempts.total >= 60) {
+    const seconds = Math.ceil((attempts.reset - now) / 1000);
     return `Too many attempts. Try again in ${seconds} second${seconds === 1 ? "" : "s"}.`;
   }
   const options = {
@@ -60,12 +67,12 @@ export async function login(email: string, password: string) {
       caller = randomUUID();
       jar.set(callerCookie, caller, { ...options, maxAge: 60 });
     }
-    failures.set(caller, count + 1);
-    total++;
+    attempts.failures.set(caller, count + 1);
+    attempts.total++;
     return "Check your email and password.";
   }
   if (caller) {
-    failures.delete(caller);
+    attempts.failures.delete(caller);
     jar.delete(callerCookie);
   }
   if (jar.has(legacyName)) jar.delete(legacyName);

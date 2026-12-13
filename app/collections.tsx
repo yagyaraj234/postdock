@@ -225,7 +225,7 @@ export function Accounts({
                   <TableCell className="max-[700px]:w-full">
                     <div className="flex items-center gap-3">
                       <Avatar aria-hidden>
-                        <AvatarFallback>{a.name.replace(/^@/, "").slice(0, 1).toUpperCase()}</AvatarFallback>
+                        <AvatarFallback>{Array.from(a.name.replace(/^@/, ""))[0]?.toUpperCase()}</AvatarFallback>
                       </Avatar>
                       <div className="min-w-0">
                         <strong className="font-medium">{a.name}</strong>

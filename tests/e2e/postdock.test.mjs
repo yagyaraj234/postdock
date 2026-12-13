@@ -1077,6 +1077,14 @@ test("Connected accounts lists profiles and chats, with filters and separate his
   await page.reload();
   await page.locator("header").getByText("2", { exact: true }).waitFor();
   assert.equal(await rows.count(), 2);
+  await page.getByRole("combobox", { name: "Filter by status" }).getByText("Current accounts").waitFor();
+  await pick(page, "Filter by status", "All statuses");
+  assert.equal(await rows.count(), 3);
+  await row(page, profile.name).getByText("Disconnected", { exact: true }).waitFor();
+  await pick(page, "Filter by platform", "Telegram");
+  assert.equal(await rows.count(), 2);
+  assert.equal(await row(page, profile.name).count(), 0);
+  await pick(page, "Filter by platform", "All platforms");
   await pick(page, "Filter by status", "Disconnected");
   assert.equal(await rows.count(), 1);
   const reconnect = button(row(page, profile.name), "Reconnect");

@@ -80,7 +80,12 @@ export async function api(
     );
   const id = res.headers.get("x-restli-id");
   if (id) return { id };
-  return await res.json();
+  try {
+    return await res.json();
+  } catch (error) {
+    if (phase === "prepare") throw new RetryableError("Could not read the preparation response.");
+    throw error;
+  }
 }
 function result(id: unknown) {
   if (!id || !["number", "string"].includes(typeof id))

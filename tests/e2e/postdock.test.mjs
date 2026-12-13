@@ -149,7 +149,7 @@ test("MCP retries return the same private draft even when submitted concurrently
   assert.ok(saved.every((p) => p.id === saved[0].id && p.status === "draft"));
   const list = await call("list_posts", { status: "draft" });
   assert.equal(list.filter((p) => p.requestId === input.requestId).length, 1);
-  await call("cancel_post", { id: saved[0].id });
+  await call("cancel_post", { id: saved[0].id, revision: saved[0].revision });
 });
 
 test("reusing a request ID for different content cannot report a successful save", async () => {
@@ -162,7 +162,7 @@ test("reusing a request ID for different content cannot report a successful save
   };
   const saved = await call("save_post", input);
   await assert.rejects(call("save_post", { ...input, body: "Replacement" }), /request ID/i);
-  await call("cancel_post", { id: saved.id });
+  await call("cancel_post", { id: saved.id, revision: saved.revision });
 });
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -1133,7 +1133,7 @@ test("server restart publishes an overdue post once; cancelled jobs and retries 
     body: "Cancelled",
     requestId: randomUUID(),
   });
-  await call("cancel_post", { id: cancelled.id });
+  await call("cancel_post", { id: cancelled.id, revision: cancelled.revision });
   await stop();
   assert.ok(Date.now() < +deadline);
   await wait(+deadline - Date.now() + 100);
@@ -1285,7 +1285,7 @@ test("publish now distinguishes a receipt from a rejected or uncertain send", as
     await page.reload();
     await tab(page, state === "published" ? "Published" : "Failed");
     await row(page, body).filter({ hasText: expected }).waitFor();
-    await assert.rejects(call("cancel_post", { id: saved.id }), /Only drafts/);
+    await assert.rejects(call("cancel_post", { id: saved.id, revision: saved.revision }), /Post changed/);
     assert.equal(deliveries().filter((d) => d.chat_id === "-42" && d.text === body).length, 1);
   }
   await row(page, "No receipt").getByText("Unconfirmed", { exact: true }).waitFor();
@@ -1453,8 +1453,9 @@ test("the composer keeps pending replies on edits and cancelling prevents activa
   await field(page, "body").fill("Updated Reel");
   await click(page, "Schedule post");
   await row(page, "Updated Reel").waitFor();
-  assert.equal((await call("list_posts"))[0].automation.keyword, "link");
-  await call("cancel_post", { id: post.id });
+  const [edited] = await call("list_posts");
+  assert.equal(edited.automation.keyword, "link");
+  await call("cancel_post", { id: edited.id, revision: edited.revision });
   assert.deepEqual(await call("list_rules"), []);
   assert.deepEqual(deliveries(), []);
 });
@@ -1686,6 +1687,37 @@ test("moving an enabled Reel rule to another profile cannot silently enable it o
   assert.deepEqual(await call("list_posts"), []);
 });
 
+test("stale confirmations cannot cancel or delete a newer revision", async (t) => {
+  const ig = await connect("instagram");
+  const rule = { accountId: ig.id, keyword: "old", reply: "Hello", enabled: false };
+  const savedRule = await call("save_rule", rule);
+  const post = { channel: "linkedin", kind: "text", body: "Old draft", action: "draft" };
+  const saved = await call("save_post", post);
+  const page = await open(t);
+  await login(page);
+  await tab(page, "Drafts");
+  await chooseAction(page, "Cancel post");
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByText(/Old draft/).waitFor();
+  const edited = await call("save_post", {
+    ...post, id: saved.id, revision: saved.revision, body: "New draft",
+  });
+  await click(dialog, "Cancel post");
+  await page.getByText(/Post changed/).waitFor();
+  assert.deepEqual(await call("list_posts"), [edited]);
+
+  await click(page, "Automations");
+  await chooseAction(page, "Delete rule");
+  await dialog.getByText(/old/).waitFor();
+  const target = { id: savedRule.id, revision: savedRule.revision };
+  const changed = await call("save_rule", { ...rule, ...target, keyword: "new" });
+  await click(dialog, "Delete rule");
+  await page.getByText(/Rule changed/).waitFor();
+  await assert.rejects(call("delete_rule", { id: savedRule.id }), /revision/);
+  await assert.rejects(call("delete_rule", target), /Rule changed/);
+  assert.deepEqual(await call("list_rules"), [changed]);
+});
+
 test("an open editor cannot undo an MCP pause or a change of destination", async (t) => {
   const ig = await connect("instagram");
   const a = await telegram("-444");
@@ -1816,7 +1848,9 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     scheduledAt: future,
   });
   assert.equal(restored.scheduledAt, "2035-10-04T06:30:00.000Z");
-  assert.equal((await call("cancel_post", { id: draft.id })).status, "cancelled");
+  await assert.rejects(call("cancel_post", { id: draft.id }), /revision/);
+  await assert.rejects(call("cancel_post", { id: draft.id, revision: draft.revision }), /Post changed/);
+  assert.equal((await call("cancel_post", { id: restored.id, revision: restored.revision })).status, "cancelled");
   await assert.rejects(
     call("save_post", { ...post, id: draft.id, revision: restored.revision }),
     /Post changed/,
@@ -1891,8 +1925,8 @@ test("missing OAuth and webhook configuration allows paused rules but blocks act
     );
     assert.equal((await webhook(event(a, { id: "777" }))).status, 403);
     assert.equal((await call("list_rules"))[0].enabled, false);
-    assert.equal((await call("delete_rule", { id: paused.id })).id, paused.id);
-    await assert.rejects(call("delete_rule", { id: paused.id }), /no longer exists/);
+    assert.equal((await call("delete_rule", { id: paused.id, revision: paused.revision })).id, paused.id);
+    await assert.rejects(call("delete_rule", { id: paused.id, revision: paused.revision }), /no longer exists/);
   } finally {
     await stop();
     // Clear the Instagram fixture before startup can refresh it in the next test.

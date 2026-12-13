@@ -10,7 +10,8 @@ import { InputError } from "./security";
 import { wake } from "./queue";
 
 export const byId = z.object({ id: z.uuid() });
-const revision = z.int().positive().optional().describe("Required with id. Use the revision you reviewed.");
+export const reviewed = byId.extend({ revision: z.int().positive() });
+const revision = reviewed.shape.revision.optional().describe("Required with id. Use the revision you reviewed.");
 function editTarget(id: string | undefined, revision: number | undefined, source: string) {
   if (!id && !revision) return;
   if (!id || !revision) throw new InputError("Use both id and revision from " + source + " to edit.");
@@ -154,13 +155,13 @@ export function listPosts(input: z.input<typeof filters> = {}) {
     offset,
   );
 }
-export async function cancelPost(id: string) {
+export async function cancelPost({ id, revision }: z.infer<typeof reviewed>) {
   const [post] = await db
     .update(posts)
     .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
-    .where(and(eq(posts.id, id), inArray(posts.status, ["draft", "scheduled"])))
+    .where(and(eq(posts.id, id), eq(posts.revision, revision), inArray(posts.status, ["draft", "scheduled"])))
     .returning();
-  if (!post) throw new InputError("Only drafts or queued posts can be cancelled.");
+  if (!post) throw new InputError("Post changed or already sent. Refresh the list before cancelling.");
   return post;
 }
 export const ruleInput = z.strictObject({
@@ -211,9 +212,11 @@ export function matchRule(newestFirst: Rule[], mediaId: string, comment: string)
   );
   return eligible.find((rule) => rule.mediaId === mediaId) ?? eligible.find((rule) => !rule.mediaId);
 }
-export async function deleteRule(id: string) {
-  const [rule] = await db.delete(rules).where(eq(rules.id, id)).returning();
-  if (!rule) throw new InputError("Rule no longer exists.");
+export async function deleteRule({ id, revision }: z.infer<typeof reviewed>) {
+  const [rule] = await db.delete(rules)
+    .where(and(eq(rules.id, id), eq(rules.revision, revision)))
+    .returning();
+  if (!rule) throw new InputError("Rule changed or no longer exists. Refresh the list.");
   return rule;
 }
 export function explain(e: unknown) {

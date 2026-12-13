@@ -35,7 +35,9 @@ import { Artwork, Icon } from "./art";
 import { channels, names, type Channel } from "../lib/channels";
 import type { Account, Rule } from "../lib/schema";
 
-export type Removal = { action: "disconnect" | "delete" | "cancel"; id: string; name: string };
+export type Removal =
+  | { action: "disconnect"; id: string; name: string }
+  | { action: "delete" | "cancel"; id: string; revision: number; name: string };
 export function SearchBox({
   placeholder,
   query,
@@ -387,7 +389,7 @@ export function Automations({
                 <RowActions
                   kind="rule"
                   edit={edit && (() => edit(r))}
-                  remove={() => remove({ action: "delete", id: r.id, name: r.keyword })}
+                  remove={() => remove({ action: "delete", id: r.id, revision: r.revision, name: r.keyword })}
                 />
               </TableCell>
             </TableRow>

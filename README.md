@@ -139,6 +139,8 @@ With explicit approval, `save_post` can include `"automation":{"keyword":"link",
 
 For every enabled `save_rule` request, including edits, send a numeric `mediaId` string for one post or Reel, or set `profileWide: true` for all media. Sending both or neither is rejected. A disabled rule can omit both.
 
+For `cancel_post` and `delete_rule`, supply `id` and `revision` from the reviewed row in `list_posts` or `list_rules`. Refresh and review again if either operation reports a conflict.
+
 To replace a draft, scheduled post or Instagram rule, send both `id` and `revision` from the record you reviewed in `list_posts` or `list_rules`, plus all desired fields. Omit `requestId` on edits. On conflict, review the latest record before applying any changes. A stale save cannot overwrite a more recent edit.
 
 ## Verification

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
-import { posts, rules } from "./schema";
+import { posts, rules, type Rule } from "./schema";
 import { channels, postLimit, statuses } from "./channels";
 import { requireAccount } from "./accounts";
 import { InputError } from "./security";
@@ -11,6 +11,11 @@ import { wake } from "./queue";
 
 export const byId = z.object({ id: z.uuid() });
 const revision = z.int().positive().optional().describe("Required with id. Use the revision you reviewed.");
+function editTarget(id: string | undefined, revision: number | undefined, source: string) {
+  if (!id && !revision) return;
+  if (!id || !revision) throw new InputError("Use both id and revision from " + source + " to edit.");
+  return { id, revision, nextRevision: revision + 1 };
+}
 export const postInput = z.object({
   revision,
   id: z.uuid().optional().describe("Existing draft or scheduled post to replace. Omit to create."),
@@ -33,7 +38,7 @@ export const postInput = z.object({
 export async function savePost(input: z.infer<typeof postInput>) {
   const { id, revision, requestId, accountId, channel, body, kind, mediaUrl, action, scheduledAt } =
     postInput.parse(input);
-  if (!!id !== !!revision) throw new InputError("Use both id and revision from list_posts to edit.");
+  const edit = editTarget(id, revision, "list_posts");
   if (id && requestId) throw new InputError("Omit requestId when editing a post.");
   const draft = action === "draft";
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
@@ -82,14 +87,14 @@ export async function savePost(input: z.infer<typeof postInput>) {
     throw new InputError("Choose a future time with a timezone.");
   const [post] = await db.transaction(async (tx) => {
     if (accountId) await requireAccount(accountId, channel, tx);
-    return id
+    return edit
       ? tx
           .update(posts)
-          .set({ ...data, revision: revision! + 1 })
+          .set({ ...data, revision: edit.nextRevision })
           .where(
             and(
-              eq(posts.id, id),
-              eq(posts.revision, revision!),
+              eq(posts.id, edit.id),
+              eq(posts.revision, edit.revision),
               inArray(posts.status, ["draft", "scheduled"]),
               inArray(posts.kind, ["image", "video", "text"]),
             ),
@@ -147,7 +152,7 @@ export const ruleInput = z.strictObject({
 });
 export async function saveRule(input: z.infer<typeof ruleInput>) {
   const { id, revision, accountId, keyword, mediaId, reply, dm, enabled } = ruleInput.parse(input);
-  if (!!id !== !!revision) throw new InputError("Use both id and revision from list_rules to edit.");
+  const edit = editTarget(id, revision, "list_rules");
   if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
   if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
     throw new InputError("Set up Instagram webhooks before enabling this rule.");
@@ -160,12 +165,12 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
     enabled,
   };
   const [rule] = await db.transaction(async (tx) => {
-    await requireAccount(accountId, "instagram", tx, Boolean(id && !enabled));
-    return id
+    await requireAccount(accountId, "instagram", tx, { allowInactive: !!edit && !enabled });
+    return edit
       ? tx
           .update(rules)
-          .set({ ...data, revision: revision! + 1 })
-          .where(and(eq(rules.id, id), eq(rules.revision, revision!)))
+          .set({ ...data, revision: edit.nextRevision })
+          .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision)))
           .returning()
       : tx.insert(rules).values(data).returning();
   });
@@ -174,6 +179,13 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
 }
 export function listRules() {
   return db.select().from(rules).orderBy(desc(rules.createdAt));
+}
+export function matchRule(newestFirst: Rule[], mediaId: string, comment: string) {
+  const text = comment.toLowerCase();
+  const eligible = newestFirst.filter(
+    (rule) => rule.keyword === "*" || text.includes(rule.keyword.toLowerCase()),
+  );
+  return eligible.find((rule) => rule.mediaId === mediaId) ?? eligible.find((rule) => !rule.mediaId);
 }
 export async function deleteRule(id: string) {
   const [rule] = await db.delete(rules).where(eq(rules.id, id)).returning();

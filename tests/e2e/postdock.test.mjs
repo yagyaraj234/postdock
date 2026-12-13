@@ -694,6 +694,8 @@ test("the composer remembers a replacement image only for the current draft", as
   await chooseAction(page, "Edit post");
   assert.equal(await field(page, "mediaUrl").inputValue(), original);
   await field(page, "mediaUrl").fill(replacement);
+  await click(page.getByRole("dialog"), "Telegram");
+  assert.equal(await field(page, "mediaUrl").inputValue(), replacement);
   await page.getByRole("button", { name: /^text$/i }).click();
   await page.getByRole("button", { name: /^image$/i }).click();
   assert.equal(await field(page, "mediaUrl").inputValue(), replacement);

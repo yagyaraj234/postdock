@@ -413,7 +413,7 @@ test("dashboard keeps independent reads and recovers each failed query", async (
     await sql`insert into posts(channel, kind, body, status)
       values ('linkedin', 'text', 'Outage draft', 'draft'), ('linkedin', 'text', 'Other draft', 'draft')`;
     for (const [table, column, section, action] of [
-      ["accounts", "name", "Accounts", "Add account"],
+      ["accounts", "name", "Connected accounts", "Add account"],
       ["rules", "keyword", "Automations", "New rule"],
       ["posts", "body", "Planner", "New post"],
     ]) {
@@ -426,8 +426,8 @@ test("dashboard keeps independent reads and recovers each failed query", async (
         assert.doesNotMatch(await page.locator("main").innerText(), /select |column |does not exist|no (upcoming posts|reply rules)/i);
         await navigate(page, "MCP server");
         await page.getByRole("link", { name: "Download SKILL.md" }).waitFor();
-        await navigate(page, table === "accounts" ? "Planner" : "Accounts");
-        await page.getByLabel(table === "accounts" ? "Search posts" : "Search accounts").waitFor();
+        await navigate(page, table === "accounts" ? "Planner" : "Connected accounts");
+        if (table !== "accounts") await button(page, "Connect your first account").waitFor();
         if (table === "accounts") {
           await tab(page, "Drafts");
           await page.getByLabel("Search posts").fill("outage");
@@ -509,13 +509,16 @@ test("planner pages history and searches and counts every matching local date", 
 test("dashboard routes support direct loads, history and old bookmarks", async (t) => {
   const page = await open(t);
   await page.goto(base + "/accounts");
-  await login(page, "Accounts");
+  await login(page, "Connected accounts");
   await page.waitForURL(base + "/accounts");
+  await click(page, "Connect your first account");
+  await page.getByRole("dialog", { name: "Connect account" }).waitFor();
+  await click(page, "Close");
   for (const [name, path] of [
     ["Automations", "/automations"],
     ["Analytics", "/analytics"],
     ["MCP server", "/mcp-server"],
-    ["Accounts", "/accounts"],
+    ["Connected accounts", "/accounts"],
     ["Planner", "/"],
   ]) {
     await navigate(page, name);
@@ -527,10 +530,10 @@ test("dashboard routes support direct loads, history and old bookmarks", async (
   }
   await page.goto(base + "/?page=accounts");
   await page.waitForURL(base + "/accounts");
-  await page.getByLabel("Search accounts").waitFor();
+  await button(page, "Connect your first account").waitFor();
   await navigate(page, "Planner");
   await page.goBack();
-  await page.getByLabel("Search accounts").waitFor();
+  await button(page, "Connect your first account").waitFor();
   await page.goForward();
   await page.getByLabel("Search posts").waitFor();
   await page.context().clearCookies();
@@ -587,18 +590,14 @@ test("workspace navigation, command palette, filters and sorting keep the active
   assert.equal(await page.locator("main article").count(), 1);
   assert.equal(await search.evaluate((el) => el === document.activeElement), true);
   await page.keyboard.press("Control+k");
-  await page.getByRole("option", { name: "Accounts" }).click();
-  await page.getByRole("heading", { name: "Accounts" }).waitFor();
+  await page.getByRole("option", { name: "Connected accounts" }).click();
+  await page.getByRole("heading", { name: "Connected accounts" }).waitFor();
   await page.waitForURL(base + "/accounts");
   await page.reload();
-  await pick(page, "Filter by status", "Connected");
-  await page.getByText("No matching platforms or profiles.").waitFor();
-  await pick(page, "Filter by status", "All statuses");
-  await page.getByLabel("Search accounts").fill("tele");
-  assert.equal(await page.locator("main tbody tr").count(), 1);
+  await button(page, "Connect your first account").waitFor();
   await navigate(page, "Automations");
   await page.goBack();
-  await page.getByRole("heading", { name: "Accounts" }).waitFor();
+  await page.getByRole("heading", { name: "Connected accounts" }).waitFor();
   await click(page, "Search workspace");
   await page.getByRole("option", { name: "New rule" }).click();
   await page.getByRole("dialog", { name: "New reply rule" }).waitFor();
@@ -774,7 +773,7 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
   const page = await open(t);
   await login(page);
   assert.equal((await page.request.get(base + "/api/connect/telegram")).status(), 404);
-  await navigate(page, "Accounts");
+  await navigate(page, "Connected accounts");
   for (const [channel, host, identity] of [
     ["Instagram", "www.instagram.com", "@studio101"],
     ["Threads", "threads.net", "@threadstudio"],
@@ -871,7 +870,7 @@ async function connect(channel, { token = secret(), chatId, externalId = chatId 
   const page = await open();
   try {
     await login(page);
-    await navigate(page, "Accounts");
+    await navigate(page, "Connected accounts");
     await click(page, "Add account");
     const dialog = page.getByRole("dialog");
     if (!chatId) await click(dialog, "Use an access token");
@@ -947,13 +946,54 @@ test("the composer retains a changed destination when account reads recover", as
   assert.equal((await status(draft.id, "draft")).accountId, second.id);
 });
 
+test("Connected accounts lists profiles and chats, with filters and separate history", async (t) => {
+  const page = await open(t);
+  const profile = await connect("instagram");
+  await telegram("-100");
+  await telegram("-200");
+  await login(page);
+  await navigate(page, "Connected accounts");
+  const rows = page.locator("main tbody tr");
+  assert.equal(await rows.count(), 3);
+  await row(page, profile.name).getByText("Instagram", { exact: true }).waitFor();
+  await pick(page, "Filter by platform", "Telegram");
+  assert.equal(await rows.count(), 2);
+  const search = page.getByLabel("Search accounts");
+  await search.fill("-100");
+  assert.equal(await rows.count(), 1);
+  for (const width of [320, 375]) {
+    await page.setViewportSize({ width, height: 720 });
+    const heading = page.getByRole("heading", { name: "Connected accounts" });
+    assert.ok(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.locator("header").getByText("3", { exact: true }).waitFor();
+    const action = button(row(page, "Long channel name"), "Disconnect");
+    assert.ok(await action.evaluate((el) => el.getBoundingClientRect().right <= innerWidth));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await search.fill("studio");
+  await page.getByText("No matching accounts.").waitFor();
+  await click(page, "Clear filters");
+  assert.equal(await rows.count(), 3);
+  await call("disconnect_account", { id: profile.id });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.reload();
+  await page.locator("header").getByText("2", { exact: true }).waitFor();
+  assert.equal(await rows.count(), 2);
+  await pick(page, "Filter by status", "Disconnected");
+  assert.equal(await rows.count(), 1);
+  const reconnect = button(row(page, profile.name), "Reconnect");
+  const destination = await authorize(page, "Instagram", reconnect);
+  assert.equal(destination.hostname, "www.instagram.com");
+});
+
 test("two Telegram chats share one bot; schedule in local time, reschedule, disconnect and reconnect", async (t) => {
   const page = await open(t);
   const token = bot();
   const other = await telegram("-100", token);
   await login(page);
-  await navigate(page, "Accounts");
-  await click(row(page, "Telegram"), "Connect");
+  await navigate(page, "Connected accounts");
+  await click(page, "Add account");
+  await click(page.getByRole("dialog"), "Telegram");
   await field(page, "token").fill(token);
   await field(page, "chatId").fill("missing");
   await click(page.getByRole("dialog"), "Connect");
@@ -996,10 +1036,31 @@ test("two Telegram chats share one bot; schedule in local time, reschedule, disc
   const [edited] = await call("list_posts", { status: "scheduled" });
   assert.equal(edited.id, post.id);
   assert.equal(edited.scheduledAt, "2035-10-03T06:30:00.000Z");
-  await navigate(page, "Accounts");
+  await navigate(page, "Connected accounts");
   await click(row(page, "Chat -200"), "Disconnect");
-  await click(page.getByRole("alertdialog"), "Disconnect");
+  const dialog = page.getByRole("alertdialog");
+  assert.match(await dialog.innerText(), /Telegram.*-200.*Chat -200/);
+  assert.match(await dialog.innerText(), /cancels queued posts and pauses/);
+  const sql = postgres(target.href);
+  try {
+    await sql.begin(async (tx) => {
+      await tx`lock table accounts in share mode`;
+      await click(dialog, "Disconnect");
+      await button(dialog, "Disconnecting…").waitFor();
+      assert.ok(await button(dialog, "Disconnecting…").isDisabled());
+    });
+  } finally {
+    await sql.end();
+  }
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator("header").getByText("1", { exact: true }).waitFor();
+  assert.equal(await row(page, "Chat -200").count(), 0);
+  await pick(page, "Filter by status", "Disconnected");
   await row(page, "Chat -200").getByText("Disconnected", { exact: true }).waitFor();
+  await navigate(page, "Planner");
+  await click(page, "New post");
+  assert.equal(await field(page, "accountId").inputValue(), other.id);
+  await click(page, "Close");
   assert.equal((await call("list_posts", { status: "cancelled" }))[0].id, post.id);
   assert.equal((await telegram("-200", token)).id, account.id);
   assert.equal((await call("list_accounts")).filter((a) => a.connected).length, 2);

@@ -234,6 +234,34 @@ test(
     await assert.rejects(savePost({ ...image, requestId: randomUUID() }), /active account/);
     const original = globalThis.fetch;
     const { posts } = await import("../lib/schema");
+    // Fill all four workers, with two jobs waiting to poll and two awaiting HTTP responses.
+    const preparing = profiles[3];
+    const signals: AbortSignal[] = [];
+    const heldMedia = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      if (!url.endsWith("/media")) return original(url, options);
+      const signal = options.signal!;
+      signals.push(signal);
+      if (signals.length > 2) await wait(5000, undefined, { signal });
+      return Response.json({ id: "22" });
+    });
+    const batch = await Promise.all(Array.from({ length: 4 }, () =>
+      savePost({
+        ...image, accountId: preparing.id, action: "publish", scheduledAt: undefined,
+        requestId: randomUUID(),
+      }),
+    ));
+    for (let i = 0; i < 100 && signals.length < batch.length; i++) await wait(20);
+    assert.equal(signals.length, batch.length);
+    await disconnect(preparing.id.toUpperCase());
+    assert.ok(signals.every((signal) => signal.aborted));
+    const next = await savePost({ ...msg, requestId: randomUUID() });
+    const published = async () => (await listPosts({ status: "published" })).some((p) => p.id === next.id);
+    for (let i = 0; i < 50 && !(await published()); i++) await wait(20);
+    assert.ok(await published());
+    const cancelled = await listPosts({ accountId: preparing.id, status: "cancelled" });
+    assert.equal(cancelled.length, batch.length);
+    heldMedia.mock.restore();
+
     for (const [channel, profile] of [["instagram", profiles[2]], ["threads", threads]] as const) {
       const [pending] = await db
         .insert(posts)

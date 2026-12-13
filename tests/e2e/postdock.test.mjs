@@ -1457,7 +1457,7 @@ test("MCP requires an explicit profile-wide target on enabled creates and replac
   const { id: accountId } = await connect("instagram");
   const input = { accountId, keyword: "*", reply: "Sent", enabled: true };
   await assert.rejects(call("save_rule", input), /profileWide/);
-  const reel = await call("save_rule", { ...input, mediaId: "10177" });
+  const reel = await call("save_rule", { ...input, requestId: randomUUID(), mediaId: "10177" });
   const edit = { ...input, id: reel.id, revision: reel.revision };
   await assert.rejects(call("save_rule", edit), /profileWide/);
   await assert.rejects(
@@ -1533,7 +1533,7 @@ test("a scheduled Reel activates its rule only on publication and attributes rep
   assert.equal(rule.enabled, true);
   assert.equal((await call("save_post", input)).status, "published");
   assert.equal((await call("list_rules")).length, 1);
-  await call("save_rule", { ...automation, accountId: b.id, mediaId: "701" });
+  await call("save_rule", { ...automation, requestId: randomUUID(), accountId: b.id, mediaId: "701" });
   await Promise.all([webhook(payload), webhook(payload), webhook(event(a, { id: "889" }))]);
   await eventually(async () => (await call("list_posts", { status: "published" })).length === 3);
   const replies = (await call("list_posts")).filter((r) => r.commentId);
@@ -1563,6 +1563,30 @@ test("a scheduled Reel activates its rule only on publication and attributes rep
 
 });
 
+test("a retried rule creation cannot duplicate, resume or recreate the automation", async () => {
+  const [a, b] = await instagramPair();
+  const rule = { accountId: a.id, keyword: "link", reply: "Sent", profileWide: true, enabled: true };
+  await assert.rejects(call("save_rule", rule), /requestId/);
+  const input = { ...rule, requestId: randomUUID() };
+  const [first, retry] = await Promise.all([
+    call("save_rule", input),
+    call("save_rule", { ...input, requestId: input.requestId.toUpperCase() }),
+  ]);
+  assert.deepEqual(first, retry);
+  assert.deepEqual(await call("list_rules"), [first]);
+  await assert.rejects(call("save_rule", { ...input, accountId: b.id }), /request ID/);
+  await assert.rejects(call("save_rule", { ...input, reply: "Changed" }), /request ID/);
+  const target = { id: first.id, revision: first.revision };
+  await assert.rejects(call("save_rule", { ...input, ...target }), /requestId/);
+  const paused = await call("save_rule", { ...rule, ...target, enabled: false });
+  assert.deepEqual(await call("save_rule", input), paused);
+  assert.equal((await webhook(event(a, { id: "601" }))).status, 200);
+  assert.deepEqual(await call("list_posts"), []);
+  await call("delete_rule", { id: paused.id, revision: paused.revision });
+  await assert.rejects(call("save_rule", input), /no longer exists/);
+  assert.deepEqual(await call("list_rules"), []);
+});
+
 test("overlapping Instagram rules target one profile, prefer specific media and deduplicate simultaneous replays", async () => {
   const [a, b] = await instagramPair();
   const [media] = await call("list_instagram_media", { accountId: a.id });
@@ -1574,9 +1598,10 @@ test("overlapping Instagram rules target one profile, prefer specific media and 
     dm: "Private",
     enabled: true,
   };
-  await call("save_rule", { ...rule, accountId: a.id });
-  await call("save_rule", { ...rule, accountId: b.id, reply: "Other account" });
+  await call("save_rule", { ...rule, requestId: randomUUID(), accountId: a.id });
+  await call("save_rule", { ...rule, requestId: randomUUID(), accountId: b.id, reply: "Other account" });
   await call("save_rule", {
+    requestId: randomUUID(),
     accountId: a.id,
     keyword: "*",
     reply: "Fallback",
@@ -1633,7 +1658,7 @@ test("Instagram never applies a changed rule to a replayed comment", async () =>
     profileWide: true,
     enabled: false,
   };
-  const paused = await call("save_rule", input);
+  const paused = await call("save_rule", { ...input, requestId: randomUUID() });
   const first = event(a, { id: "80" });
   await Promise.all([webhook(first), webhook(first)]);
   const active = await call("save_rule", {
@@ -1653,7 +1678,7 @@ test("Instagram never applies a changed rule to a replayed comment", async () =>
     enabled: true,
     dm: "New private reply",
   });
-  await call("save_rule", { ...input, accountId: b.id, enabled: true });
+  await call("save_rule", { ...input, requestId: randomUUID(), accountId: b.id, enabled: true });
   await Promise.all([webhook(first), webhook(second), webhook(event(b, { id: "80" }))]);
   const rows = await call("list_posts");
   assert.deepEqual(rows.map((r) => [r.commentId, r.accountId, r.kind]).sort(), [
@@ -1667,8 +1692,8 @@ test("Instagram never applies a changed rule to a replayed comment", async () =>
 test("expired Instagram profiles cannot queue jobs but allow dashboard and MCP pauses", async (t) => {
   const [a, b] = await instagramPair();
   const rule = { keyword: "link", reply: "Sent", profileWide: true, enabled: true };
-  const first = await call("save_rule", { ...rule, accountId: a.id });
-  await call("save_rule", { ...rule, accountId: b.id });
+  const first = await call("save_rule", { ...rule, requestId: randomUUID(), accountId: a.id });
+  await call("save_rule", { ...rule, requestId: randomUUID(), accountId: b.id });
   const sql = postgres(target.href);
   try {
     await sql`update accounts set expires_at = now() - interval '1 minute' where id in (${a.id}, ${b.id})`;
@@ -1704,6 +1729,7 @@ test("expired Instagram profiles cannot queue jobs but allow dashboard and MCP p
 test("moving an enabled Reel rule to another profile cannot silently enable it on every post", async (t) => {
   const [a, b] = await instagramPair();
   const saved = await call("save_rule", {
+    requestId: randomUUID(),
     accountId: a.id,
     keyword: "details",
     mediaId: "123",
@@ -1730,7 +1756,7 @@ test("moving an enabled Reel rule to another profile cannot silently enable it o
 test("stale confirmations cannot cancel or delete a newer revision", async (t) => {
   const ig = await connect("instagram");
   const rule = { accountId: ig.id, keyword: "old", reply: "Hello", enabled: false };
-  const savedRule = await call("save_rule", rule);
+  const savedRule = await call("save_rule", { ...rule, requestId: randomUUID() });
   const post = { channel: "linkedin", kind: "text", body: "Old draft", action: "draft" };
   const saved = await call("save_post", post);
   const page = await open(t);
@@ -1763,7 +1789,7 @@ test("an open editor cannot undo an MCP pause or a change of destination", async
   const a = await telegram("-444");
   const b = await telegram("-445");
   const rule = { accountId: ig.id, keyword: "hi", reply: "Hello", profileWide: true, enabled: true };
-  const savedRule = await call("save_rule", rule);
+  const savedRule = await call("save_rule", { ...rule, requestId: randomUUID() });
   const post = {
     channel: "telegram",
     kind: "text",
@@ -1857,6 +1883,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
   await assert.rejects(call("list_instagram_media", { accountId: li.id }), /active account/);
   await assert.rejects(
     call("save_rule", {
+      requestId: randomUUID(),
       accountId: ig.id,
       keyword: "Link",
       mediaId: "invalid",
@@ -1946,6 +1973,7 @@ test("missing OAuth and webhook configuration allows paused rules but blocks act
     await page.getByText(/Set the app ID and secret/).waitFor();
     const a = await connect("instagram");
     const paused = await call("save_rule", {
+      requestId: randomUUID(),
       accountId: a.id,
       keyword: "*",
       dm: "Hello",

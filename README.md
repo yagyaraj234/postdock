@@ -137,6 +137,8 @@ For scheduling, use a connected `accountId`, `action: "schedule"`, a future `sch
 
 With explicit approval, `save_post` can include `"automation":{"keyword":"link","dm":"Here is the link","enabled":true}` on Instagram schedule or publish requests. Include it again on edits to keep it. This creates a media-specific rule only after the matching receipt. The field is unavailable for restricted clients and drafts.
 
+For a new `save_rule`, send a fresh UUID in `requestId` and reuse it only for retries of the same creation. An identical retry returns the current rule, even after edits or a pause. Postdock keeps the request UUID, rule ID and original request hash after deletion to prevent a delayed retry from reactivating the rule. Use a new UUID to intentionally create a new rule.
+
 For every enabled `save_rule` request, including edits, send a numeric `mediaId` string for one post or Reel, or set `profileWide: true` for all media. Sending both or neither is rejected. A disabled rule can omit both.
 
 For `cancel_post` and `delete_rule`, supply `id` and `revision` from the reviewed row in `list_posts` or `list_rules`. Refresh and review again if either operation reports a conflict.
@@ -147,11 +149,11 @@ To replace a draft, scheduled post or Instagram rule, send both `id` and `revisi
 
 Run `npm run typecheck`, `npm test` and `npm run build`. After schema edits run `npm run db:generate` and review the SQL before migrating.
 
-The delivery test uses fake provider responses and **clears the instagram_comments, posts, rules and accounts tables in its test database**. Use a disposable local database named `postdock_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
+The delivery test uses fake provider responses and **clears the instagram_comments, posts, rule_requests, rules and accounts tables in its test database**. Use a disposable local database named `postdock_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
 
 ### End-to-end tests
 
-Both database suites clear all comment IDs, accounts, posts and rules in the disposable local `postdock_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
+Both database suites clear all comment IDs, accounts, posts, rule request IDs and rules in the disposable local `postdock_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
 
 With Chrome installed and port 3487 free, run the following from the project root. Set `TEST_DATABASE_URL` to a local Postgres URL for `postdock_test` without query parameters before running these commands.
 

@@ -419,6 +419,7 @@ export function Dashboard(props: Props) {
   }
   function automate(r?: Rule) {
     setRule(r);
+    setRequestId(crypto.randomUUID());
     setEnabled(r?.enabled ?? false);
     show("rule");
   }
@@ -479,6 +480,7 @@ export function Dashboard(props: Props) {
         await mutate("rule", {
           id: rule?.id,
           revision: rule?.revision,
+          requestId: rule ? undefined : requestId,
           accountId: value("accountId"),
           keyword: value("keyword"),
           mediaId,

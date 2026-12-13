@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   CalendarDays,
+  ChartColumn,
   ChevronsUpDown,
   LogOut,
   Plug,
@@ -51,7 +52,7 @@ import { signOut } from "./actions";
 import { channels, type Channel, names } from "../lib/channels";
 import type { Account } from "../lib/schema";
 
-const pages = { Planner: CalendarDays, Automations: Zap, Accounts: UsersRound, "MCP server": Plug };
+const pages = { Planner: CalendarDays, Automations: Zap, Accounts: UsersRound, Analytics: ChartColumn, "MCP server": Plug };
 export type Page = keyof typeof pages;
 const pageNames = Object.keys(pages) as Page[];
 export function pageFromUrl() {
@@ -84,7 +85,7 @@ export function Navigation({
   selectedChannel: string;
   selectChannel: (channel: Channel) => void;
   email: string;
-  actions: Record<Exclude<Page, "MCP server">, { label: string; run: () => void; disabled: boolean }>;
+  actions: Record<Exclude<Page, "MCP server" | "Analytics">, { label: string; run: () => void; disabled: boolean }>;
   count?: number;
   blocked: boolean;
 }) {
@@ -124,7 +125,7 @@ export function Navigation({
       </SidebarMenuItem>
     );
   }
-  const action = page === "MCP server" ? undefined : actions[page];
+  const action = page === "MCP server" || page === "Analytics" ? undefined : actions[page];
   return (
     <>
       <Sidebar>
@@ -133,7 +134,7 @@ export function Navigation({
         </SidebarHeader>
         <SidebarContent className="gap-2 p-1">
           <SidebarGroup>
-            <SidebarMenu>{pageNames.slice(0, 3).map(nav)}</SidebarMenu>
+            <SidebarMenu>{pageNames.filter((p) => p !== "MCP server").map(nav)}</SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
             <SidebarGroupLabel>Channels</SidebarGroupLabel>

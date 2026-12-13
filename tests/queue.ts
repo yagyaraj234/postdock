@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "../lib/db";
 import { posts } from "../lib/schema";
-import { deliver, recover, wake } from "../lib/queue";
+import { deliver, drain, recover, wake } from "../lib/queue";
 
 export async function checkQueue(t: TestContext, accountId: string, instagram: string) {
   process.env.TELEGRAM_ALERT_BOT_TOKEN = "91001:test";
@@ -190,4 +190,16 @@ export async function checkQueue(t: TestContext, accountId: string, instagram: s
   assert.equal(published, 7);
   assert.deepEqual(sent.sort(), ["0", "1", "2", "3", "4", "5", "image"]);
   await wait(100);
+
+  // A failed claim leaves scheduled work for the next scan, not a task to drain.
+  const unclaimed = await enqueue();
+  const update = t.mock.method(db, "update", () => {
+    throw Error("Database unavailable");
+  }, { times: 1 });
+  wake();
+  for (let i = 0; i < 40 && !update.mock.callCount(); i++) await wait(25);
+  assert.equal(update.mock.callCount(), 1);
+  await wait(50);
+  assert.equal(await Promise.race([drain().then(() => true), wait(500, false)]), true);
+  assert.equal((await read(unclaimed)).status, "scheduled");
 }

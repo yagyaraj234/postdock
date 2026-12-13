@@ -157,7 +157,7 @@ export function Accounts({
   const term = query.trim().toLowerCase();
   const rows = accounts.filter((a) =>
     (platform === "all" || a.channel === platform) &&
-    (filter === "current" ? a.connected : accountStatus(a) === filter) &&
+    (filter === "all" || (filter === "current" ? a.connected : accountStatus(a) === filter)) &&
     [a.name, a.externalId, names[a.channel]].join(" ").toLowerCase().includes(term),
   );
   const filtered = term || platform !== "all" || filter !== "current";
@@ -185,6 +185,7 @@ export function Accounts({
           <SelectContent position="popper" align="start">
             <SelectGroup>
               <SelectItem value="current">Current accounts</SelectItem>
+              <SelectItem value="all">All statuses</SelectItem>
               {["Connected", "Expired", "Disconnected"].map((status) => (
                 <SelectItem key={status} value={status}>{status}</SelectItem>
               ))}

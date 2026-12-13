@@ -32,7 +32,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
   const redirect_uri = base + "/api/connect/" + channel;
   const client_id = process.env[channel.toUpperCase() + "_APP_ID"];
   const client_secret = process.env[channel.toUpperCase() + "_APP_SECRET"];
-  const finish = (result: string) => NextResponse.redirect(base + "/?connection=" + result);
+  const finish = (result: string) => NextResponse.redirect(base + "/accounts?connection=" + result);
   if (!client_id || !client_secret) return finish("setup");
   const [auth, exchange, scope] = flows[channel];
   const jar = await cookies();

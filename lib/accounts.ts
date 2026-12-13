@@ -22,25 +22,26 @@ function accountCondition(id: string, channel: Channel, allowInactive = false) {
     allowInactive ? undefined : activeCredential(),
   );
 }
+const inactiveAccount = "Connect an active account for this channel first.";
 export async function requireAccount(
   id: string,
   channel: Channel,
   tx: Pick<typeof db, "select">,
-  allowInactive = false,
+  { allowInactive = false }: { allowInactive?: boolean } = {},
 ) {
   const [account] = await tx
     .select({ id: accounts.id })
     .from(accounts)
     .where(accountCondition(id, channel, allowInactive))
     .for("share");
-  if (!account) throw new InputError("Connect an active account for this channel first.");
+  if (!account) throw new InputError(inactiveAccount);
 }
 export async function activeAccount(id: string, channel: Channel) {
   const [account] = await db
     .select({ externalId: accounts.externalId, token: accounts.token })
     .from(accounts)
     .where(accountCondition(id, channel));
-  if (!account?.token) throw new InputError("Connect an active account for this channel first.");
+  if (!account?.token) throw new InputError(inactiveAccount);
   return {
     externalId: account.externalId,
     token: open(account.token, credentialIdentity(channel, account.externalId).access),

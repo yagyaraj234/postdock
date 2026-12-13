@@ -47,7 +47,6 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList } from "@/components/ui/breadcrumb";
 import { Badge } from "@/components/ui/badge";
-import { PolicyLinks } from "./policy-links";
 import { Brand, Icon, setTheme } from "./art";
 import { signOut } from "./actions";
 import { pageNames, pageUrl, type Page } from "./dashboard-pages";
@@ -199,7 +198,6 @@ export function Navigation({
               </form>
             </DropdownMenuContent>
           </DropdownMenu>
-          <PolicyLinks />
         </SidebarFooter>
       </Sidebar>
       <div className="min-w-0 flex-1">

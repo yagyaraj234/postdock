@@ -14,6 +14,14 @@ Restart after editing the environment. Changing the owner password or session se
 
 Sign-in counts failed attempts in one-minute windows. Each browser gets 15 failures. A short-lived HTTP-only cookie identifies the browser by a random ID issued by the server. Postdock ignores forwarded addresses. Clearing cookies starts a new browser count, so a backstop of 60 failures across the whole account limits repeated attempts. The sign-in form shows the time left in the window. Apply additional rate limiting at the reverse proxy for public deployments.
 
+## Deploy to production
+
+Commit your changes, then run `npm run deploy:prod` from a clean checkout. It deploys the current commit from any branch to [Postdock](https://postdock.yagyaraj.com) on the Sydney Lightsail instance `postdock-vm`. You need the AWS CLI signed in to the production account, OpenSSH, and your public IP allowed on port 22. If your AWS session expires, run `aws login` first.
+
+The command uses temporary SSH credentials and builds on the server while the current release runs. It applies migrations, stops the old scheduler, switches builds, then checks the app, database and scheduler over HTTPS. Expect a brief interruption during the switch. If startup fails, it restores the previous build. Database changes remain in place, so keep migrations compatible with the previous release.
+
+Local `.env` changes stay local. Production uses root-only `/etc/postdock.env` for runtime settings and `/etc/postdock-migrate.env` for `DIRECT_URL`. Keep both pointed at the same Neon database. Uploads stay in `/var/lib/postdock/media`. If SSH disconnects during the build, check `sudo journalctl -u postdock-deploy` on the instance before retrying.
+
 ## Deploy on a Node host
 
 Use one always-on Linux web service with Node 22.13+ and HTTPS. The scheduler runs inside the web process. Disable scale-to-zero and avoid running a second copy against the same database, including on your laptop.

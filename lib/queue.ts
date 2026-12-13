@@ -6,6 +6,7 @@ import { deliver as deliverPost, due, recoverStaleDeliveries, scheduled } from "
 // Next.js can load instrumentation and request handlers from separate bundles.
 type Queue = {
   timer?: NodeJS.Timeout;
+  timerAt: number;
   running?: Promise<void>;
   stopping: boolean;
   again: boolean;
@@ -15,6 +16,7 @@ type Queue = {
 };
 const runtime = globalThis as typeof globalThis & { postdockQueue?: Queue };
 const queue: Queue = (runtime.postdockQueue ??= {
+  timerAt: Infinity,
   stopping: false,
   again: false,
   retryAfter: 0,
@@ -52,8 +54,21 @@ export function wake() {
     queue.again = true;
     return;
   }
+  scheduleScan(25);
+}
+
+function scheduleScan(delay: number) {
+  const now = Date.now();
+  const at = Math.max(now + delay, queue.retryAfter);
+  if (queue.timerAt >= queue.retryAfter && queue.timerAt <= at) {
+    if (queue.timerAt >= now) return;
+    // A clock jump or suspend can leave the wall-clock deadline behind the timer.
+    clearTimeout(queue.timer);
+    return run();
+  }
   clearTimeout(queue.timer);
-  queue.timer = setTimeout(run, Math.max(25, queue.retryAfter - Date.now())).unref();
+  queue.timerAt = at;
+  queue.timer = setTimeout(run, at - now).unref();
 }
 
 function backOffAfterError() {
@@ -63,6 +78,7 @@ function backOffAfterError() {
 }
 
 function run() {
+  queue.timerAt = Infinity;
   if (!queue.stopping) queue.running = scan();
 }
 
@@ -104,7 +120,7 @@ async function scan() {
     if (queue.again) {
       queue.again = false;
       wake();
-    } else if (delay !== undefined && !queue.stopping) queue.timer = setTimeout(run, delay).unref();
+    } else if (delay !== undefined && !queue.stopping) scheduleScan(delay);
   }
 }
 export async function recover() {

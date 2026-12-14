@@ -212,3 +212,12 @@ export async function recentMedia(accountId: string) {
     )
     .parse(response.data);
 }
+
+export async function verifyInstagramMedia(accountId: string, mediaId: string) {
+  const { graph, externalId, token } = await activeAccount(accountId, "instagram");
+  const media = await api(graph + "/" + mediaId + "?fields=id,owner,permalink", token)
+    .catch(() => null);
+  if (media?.id !== mediaId || media.owner?.id !== externalId)
+    throw new InputError("Could not verify Instagram media ownership. Choose a published post from this account.");
+  return typeof media.permalink === "string" ? media.permalink : undefined;
+}

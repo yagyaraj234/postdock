@@ -145,6 +145,11 @@ globalThis.fetch = async (input, options = {}) => {
     if (path.endsWith("_publish") && body.get("creation_id") === "700") return json({ id: "701" });
   }
   if (host === "graph.instagram.com") {
+    const media = /\/(101|202)77$/.exec(path);
+    if (media && url.searchParams.get("fields") === "id,owner,permalink") {
+      const owner = media[1];
+      return json({ id: owner + "77", owner: { id: owner }, permalink: "https://www.instagram.com/reel/example" + owner + "/" });
+    }
     if (path.endsWith("/701/insights"))
       return json({ data: ["views", "reach", "likes", "shares", "saved"].map((name, i) =>
         ({ name, values: [{ value: [12, 8, 0, 1, 2][i] }] })) });

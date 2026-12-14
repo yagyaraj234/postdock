@@ -32,6 +32,7 @@ export default async function McpServerPage() {
                     read: "View only",
                     schedule: "View and schedule",
                     schedule_with_replies: "Schedule with comment replies",
+                    schedule_and_manage_replies: "Schedule and manage comment replies",
                   }[scope]}</p>
                   <p className="m-0">
                     Approved <time dateTime={createdAt.toISOString()}>{createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</time>

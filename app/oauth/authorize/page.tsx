@@ -65,7 +65,7 @@ export default async function Authorize({
                 <span>
                   <span id="schedule-label">View and schedule</span>
                   <span id="schedule-description" className="block text-sm text-muted-foreground">
-                    View accounts, posts, media and automations. Create drafts and schedule future posts.
+                    View accounts, posts, media and automations. Create drafts and schedule, edit or cancel pending posts.
                   </span>
                 </span>
               </label>
@@ -81,7 +81,7 @@ export default async function Authorize({
                 <span>
                   <span id="replies-label">Schedule with comment replies</span>
                   <span id="replies-description" className="block text-sm text-muted-foreground">
-                    View and schedule posts. Attach automatic public replies or private messages to newly scheduled Instagram posts.
+                    View, schedule, edit and cancel pending posts. Attach automatic public replies or private messages to scheduled Instagram posts.
                   </span>
                 </span>
               </label>
@@ -97,7 +97,7 @@ export default async function Authorize({
                 <span>
                   <span id="manage-replies-label">Schedule and manage comment replies</span>
                   <span id="manage-replies-description" className="block text-sm text-muted-foreground">
-                    Schedule posts with comment replies and manage automatic DMs and public replies on published Instagram posts.
+                    Schedule, edit and cancel pending posts. Manage automatic DMs and public replies on published Instagram posts.
                   </span>
                 </span>
               </label>

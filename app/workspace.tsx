@@ -550,12 +550,12 @@ export function Dashboard(props: Props) {
           channel,
           body,
           kind,
-          mediaUrl: value("mediaUrl"),
-          mediaUrls: kind === "carousel" ? slides : undefined,
+          mediaUrl: value("mediaUrl") ?? (editing?.mediaUrl && (kind === "image" || kind === "video") ? null : undefined),
+          mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
           isAiGenerated: channel === "instagram" && kind !== "text" ? isAiGenerated : undefined,
           automation: attach && !draft && channel === "instagram"
             ? { trigger: readCommentTrigger(form), publicReplies: readPublicReplies(form), dm: value("dm"), enabled: true }
-            : undefined,
+            : null,
           action: draft ? "draft" : mode,
           scheduledAt,
         }, draft ? "draft" : mode)
@@ -592,6 +592,9 @@ export function Dashboard(props: Props) {
     </p>
   );
   const slides = carouselUrls.split("\n").map((url) => url.trim()).filter(Boolean);
+  const retainedMedia = editing?.kind === kind && editing.channel === channel &&
+    editing.accountId === (destinations[channel] ?? preferredAccount) && !mediaUrl && !slides.length
+    ? editing.r2Media?.length : undefined;
   const retry = missing.length > 0 && (
     <div role="alert" className="flex items-center gap-3 border-b p-4">
       Could not load {missing.join(", ")}.
@@ -881,6 +884,9 @@ export function Dashboard(props: Props) {
                         {body.length} / {max}
                       </small>
                     </div>
+                    {!!retainedMedia && (
+                      <small>{retainedMedia} private {retainedMedia === 1 ? "upload" : "uploads"} attached. Adding new media replaces the uploads.</small>
+                    )}
                     {(kind === "image" || kind === "video") && (
                       <label>
                         Public {kind} URL

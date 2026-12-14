@@ -2282,6 +2282,53 @@ test("Instagram rules match multiple keywords once and let owners explicitly cho
   assert.deepEqual(sent().find(({ recipient }) => recipient.comment_id === "939").message, { text: dm });
 });
 
+test("Instagram public reply variations can be edited or removed from the dashboard", async (t) => {
+  const a = await connect("instagram");
+  const publicReplies = ["Take a look at your DMs", "Just sent it over"];
+  const input = {
+    accountId: a.id, postId: "10177", keyword: "Link", dm: "https://example.test/jobs", enabled: true,
+  };
+  const rule = await call("set_instagram_comment_dm", { ...input, publicReplies, requestId: randomUUID() });
+  assert.deepEqual(rule.publicReplies, publicReplies);
+  const preserved = await call("set_instagram_comment_dm", { ...input, id: rule.id, revision: rule.revision });
+  assert.deepEqual(preserved.publicReplies, publicReplies);
+
+  const page = await open(t);
+  await login(page);
+  await navigate(page, "Automations");
+  await row(page, a.name).getByText(publicReplies[0]).waitFor();
+  await chooseAction(page, "Edit rule");
+  const first = page.getByRole("textbox", { name: "Public reply 1" });
+  assert.equal(await first.inputValue(), publicReplies[0]);
+  await click(page, "Remove reply 1");
+  assert.equal(await first.inputValue(), publicReplies[1]);
+  await click(page, "Add reply");
+  await page.getByRole("textbox", { name: "Public reply 2" }).fill("All done, go take a look!");
+  await click(page, "Save rule");
+  const variants = [publicReplies[1], "All done, go take a look!"];
+  await row(page, a.name).getByText(variants[1]).waitFor();
+  assert.deepEqual((await call("list_rules"))[0].publicReplies, variants);
+
+  const payload = event(a, { id: "940", text: "Link please" });
+  await Promise.all([webhook(payload), webhook(payload)]);
+  const related = (id) => deliveries().filter(({ path, recipient }) =>
+    recipient?.comment_id === id || path?.endsWith(`/${id}/replies`));
+  await eventually(() => related("940").length === 2);
+  const [dm, reply] = related("940");
+  assert.equal(dm.message.text, input.dm);
+  assert.ok(variants.includes(reply.message));
+
+  await chooseAction(page, "Edit rule");
+  await click(page, "Remove reply 2");
+  await click(page, "Remove reply 1");
+  await click(page, "Save rule");
+  await eventually(async () => (await call("list_rules"))[0].publicReplies.length === 0);
+  await webhook(event(a, { id: "941", text: "Link" }));
+  await eventually(async () => (await call("list_posts", { accountId: a.id, status: "published" }))
+    .some((post) => post.commentId === "941" && post.kind === "private"));
+  assert.deepEqual(related("941").map(({ message }) => message), [{ text: input.dm }]);
+});
+
 test("a retried rule creation cannot duplicate, resume or recreate the automation", async () => {
   const [a, b] = await instagramPair();
   const rule = { accountId: a.id, keyword: "link", reply: "Sent", profileWide: true, enabled: true };

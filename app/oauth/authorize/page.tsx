@@ -97,7 +97,7 @@ export default async function Authorize({
                 <span>
                   <span id="manage-replies-label">Schedule and manage comment replies</span>
                   <span id="manage-replies-description" className="block text-sm text-muted-foreground">
-                    Schedule posts with comment replies and create, edit, or pause comment DM rules for published Instagram posts.
+                    Schedule posts with comment replies and manage automatic DMs and public replies on published Instagram posts.
                   </span>
                 </span>
               </label>

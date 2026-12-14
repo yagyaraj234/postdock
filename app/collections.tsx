@@ -326,7 +326,7 @@ export function Automations({
       return { rule, name: account?.name ?? rule.accountId, status: ruleStatus(rule, account) };
     })
     .filter(({ rule: r, name }) =>
-      [name, commentTriggerLabel(r.keyword, r.trigger), r.mediaId || "All posts and Reels", r.dm, r.reply]
+      [name, commentTriggerLabel(r.keyword, r.trigger), r.mediaId || "All posts and Reels", r.dm, r.reply, ...(r.publicReplies ?? [])]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -358,12 +358,12 @@ export function Automations({
               </TableCell>
               <TableCell>{r.mediaId || "All posts and Reels"}</TableCell>
               <TableCell>
-                {r.reply && (
-                  <p>
+                {(r.publicReplies ?? (r.reply ? [r.reply] : [])).map((reply, i) => (
+                  <p key={i}>
                     <small>Public · </small>
-                    {r.reply}
+                    {reply}
                   </p>
-                )}
+                ))}
                 {r.dm && (
                   <p>
                     <small>Private · </small>

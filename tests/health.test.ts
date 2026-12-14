@@ -14,7 +14,7 @@ test("renewal warnings preserve usable access and expired rules no longer show a
   };
   const rule: Rule = {
     id: "r", accountId: account.id, enabled: true, keyword: "*", reply: "Hi",
-    dm: null, mediaId: null, trigger: null, revision: 1, createdAt: new Date(),
+    dm: null, mediaId: null, trigger: null, publicReplies: null, revision: 1, createdAt: new Date(),
   };
   const props = { accounts: [account], remove: () => {} };
   const settings = renderToStaticMarkup(createElement(Accounts, { ...props, connect: () => {} }));

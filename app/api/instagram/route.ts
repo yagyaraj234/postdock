@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomInt } from "node:crypto";
 import { z } from "zod";
 import { and, eq, desc, isNotNull } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
@@ -109,27 +109,25 @@ export async function POST(req: Request) {
         if (c.from.id === entry.id || c.parent_id) continue;
         const rule = matchRule(matches, c.media.id, c.text);
         if (!rule) continue;
-        const jobs = [];
-        for (const kind of ["reply", "private"] as const) {
-          const body = kind === "reply" ? rule.reply : rule.dm;
-          if (body)
-            jobs.push({
-              body,
-              kind,
-              accountId: rule.accountId,
-              channel: "instagram" as const,
-              commentId: c.id,
-              ruleId: rule.id,
-              sourceMediaId: c.media.id,
-              status: "scheduled" as const,
-              scheduledAt: new Date(),
-              requestId: [entry.id, c.id, kind].join(":"),
-            });
-        }
-        if (jobs.length) {
-          await tx.insert(posts).values(jobs).onConflictDoNothing();
-          queued = true;
-        }
+        const replies = rule.publicReplies ?? (rule.reply ? [rule.reply] : []);
+        const reply = replies.length ? replies[randomInt(replies.length)] : null;
+        const kind = rule.dm ? "private" : "reply";
+        const body = rule.dm ?? reply;
+        if (!body) continue;
+        await tx.insert(posts).values({
+          body,
+          kind,
+          accountId: rule.accountId,
+          channel: "instagram",
+          commentId: c.id,
+          ruleId: rule.id,
+          sourceMediaId: c.media.id,
+          status: "scheduled",
+          scheduledAt: new Date(),
+          requestId: [entry.id, c.id, kind].join(":"),
+          publicReplyAfterDm: rule.dm ? reply : null,
+        }).onConflictDoNothing();
+        queued = true;
       }
     }).finally(() => {
       // A replay cannot wake a committed reply once the comment has been claimed.

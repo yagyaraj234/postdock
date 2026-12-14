@@ -60,6 +60,7 @@ export const posts = pgTable(
     updatedAt: time("updated_at").defaultNow().notNull(),
     remoteId: text("remote_id"),
     commentId: text("comment_id"),
+    publicReplyAfterDm: text("public_reply_after_dm"),
     // Preserve attribution when a rule is edited or deleted.
     sourceMediaId: text("source_media_id"),
     ruleId: uuid("rule_id"),
@@ -98,6 +99,7 @@ export const rules = pgTable("rules", {
   trigger: jsonb().$type<CommentTrigger>(),
   mediaId: text("media_id"),
   reply: text(),
+  publicReplies: text("public_replies").array(),
   dm: text(),
   enabled: boolean().default(true).notNull(),
   revision: integer().default(1).notNull(),

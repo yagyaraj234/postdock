@@ -115,3 +115,9 @@ export const mcpOAuthGrants = pgTable("mcp_oauth_grants", {
   accessExpiresAt: time("access_expires_at"),
   revokedAt: time("revoked_at"),
 });
+
+export const mcpOAuthRefreshTokens = pgTable("mcp_oauth_refresh_tokens", {
+  hash: text().primaryKey(),
+  grantId: uuid("grant_id").notNull().references(() => mcpOAuthGrants.id, { onDelete: "cascade" }),
+  usedAt: time("used_at"),
+}, (t) => [index().on(t.grantId)]);

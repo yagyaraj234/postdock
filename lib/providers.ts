@@ -219,7 +219,7 @@ async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortS
     const children: string[] = [];
     const videos: string[] = [];
     for (const slide of slides) {
-      const url = "id" in slide ? await signR2Media(slide.id) : slide.url;
+      const url = "id" in slide ? await signR2Media(slide.id, slide.locationId) : slide.url;
       const child = await createContainer(slide.kind === "video"
         ? { video_url: url, media_type: "VIDEO", is_carousel_item: "true" }
         : { image_url: url, is_carousel_item: "true" });
@@ -230,8 +230,8 @@ async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortS
     params.media_type = "CAROUSEL";
     params.children = children.join(",");
   } else {
-    const mediaId = privateMedia?.[0]?.id;
-    const mediaUrl = mediaId ? await signR2Media(mediaId) : post.mediaUrl;
+    const asset = privateMedia?.[0];
+    const mediaUrl = asset ? await signR2Media(asset.id, asset.locationId) : post.mediaUrl;
     if (mediaUrl) params[kind + "_url"] = mediaUrl;
   }
   if (ig && kind === "video") params.media_type = "REELS";

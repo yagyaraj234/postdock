@@ -227,7 +227,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.deepEqual(discovered.map(({ id }) => id).sort(), [account.id, other.id].sort());
   const toolNames = async (agent) => (await agent.listTools()).tools.map(({ name }) => name).sort();
   const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules"];
-  assert.deepEqual(await toolNames(codex), ["cancel_post", ...reads, "save_post"]);
+  assert.deepEqual(await toolNames(codex), ["cancel_post", ...reads, "reconcile_instagram_publish", "save_post"]);
   const draft = { channel: "telegram", kind: "text", body: "Codex draft", accountId: account.id, action: "draft" };
   const future = new Date(Date.now() + 86400000).toISOString();
   const queued = { ...draft, body: "Codex scheduled post", action: "schedule", scheduledAt: future, requestId: randomUUID() };
@@ -238,6 +238,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.ok((await codexCall(codex, "list_posts", { status: "scheduled" })).some(({ id }) => id === post.id));
   await assert.rejects(codexCall(codex, "save_post", { ...draft, action: "publish", requestId: randomUUID() }), /action/i);
   const edit = { id: post.id, revision: post.revision, accountId: account.id };
+  await assert.rejects(codexCall(codex, "reconcile_instagram_publish", edit), /review the instagram post/i);
   await assert.rejects(codexCall(codex, "save_post", { ...edit, accountId: other.id, body: "Wrong account" }));
   await assert.rejects(codexCall(codex, "save_post", { ...edit, action: "publish" }), /action/i);
   await assert.rejects(codexCall(codex, "cancel_post", { ...edit, accountId: other.id }));
@@ -266,7 +267,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const replies = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(replies), ["cancel_post", ...reads, "save_post"]);
+  assert.deepEqual(await toolNames(replies), ["cancel_post", ...reads, "reconcile_instagram_publish", "save_post"]);
   const withReplies = { ...carousel, requestId: randomUUID(), automation };
   const scheduledWithReplies = await codexCall(replies, "save_post", withReplies);
   assert.deepEqual(scheduledWithReplies.automation, automation);
@@ -291,7 +292,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), ["cancel_post", ...reads, "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", ...reads, "reconcile_instagram_publish", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -310,6 +311,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   const read = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
   assert.deepEqual(await toolNames(read), reads);
   await assert.rejects(codexCall(read, "save_post", draft), /not found/i);
+  await assert.rejects(codexCall(read, "reconcile_instagram_publish", edit), /not found/i);
 
   const deniedState = secret();
   await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({
@@ -1596,14 +1598,19 @@ test("MCP schedules a Reel directly from private R2 and cleans up after the publ
       action: "schedule", scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
       mediaUploadToken: ticket.uploadToken,
     };
+    const inspect = { accountId: ig.id, mediaUploadToken: ticket.uploadToken };
+    assert.equal((await call("inspect_media_upload", inspect)).status, "missing");
+    await assert.rejects(call("inspect_media_upload", { ...inspect, accountId: other.id }), /selected account/);
     await assert.rejects(call("save_post", input), /upload/i);
     assert.equal((await fetch(put, { method: "PUT", headers, body })).status, 200);
     assert.equal((await fetch(put, { method: "PUT", headers, body })).status, 412);
+    assert.deepEqual(await call("inspect_media_upload", inspect), { status: "uploaded" });
     assert.equal((await fetch(put.origin + put.pathname)).status, 403);
     await assert.rejects(call("save_post", { ...input, accountId: other.id }), /account/i);
     await assert.rejects(call("save_post", { ...input, mediaUrl: "https://example.test/clip.mp4" }), /media|upload/i);
     const scheduled = await call("save_post", input);
-    assert.deepEqual(scheduled.r2Media, [{ id: put.pathname.split("/").at(-1), kind: "video" }]);
+    assert.deepEqual(scheduled.r2Media.map(({ id, kind }) => ({ id, kind })), [{ id: put.pathname.split("/").at(-1), kind: "video" }]);
+    assert.match(scheduled.r2Media[0].locationId, /^[a-f0-9]{64}$/);
     assert.equal(scheduled.r2UploadExpiresAt, ticket.expiresAt);
     assert.equal((await call("save_post", input)).id, scheduled.id);
     await assert.rejects(call("save_post", { ...input, requestId: randomUUID() }), /upload.*(?:use|bound|attach)|already/i);
@@ -1674,14 +1681,18 @@ test("MCP publishes private R2 JPEG photos and mixed carousels in the selected o
     await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken] }), /at least|2|two/i);
     await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken, first.uploadToken] }),
       /separate copy/i);
+    const missing = await call("prepare_media_upload", { accountId: ig.id, contentType: "image/jpeg", sizeBytes: 16 });
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken, missing.uploadToken] }),
+      /Slide 2.*Upload not found/i);
     await assert.rejects(call("save_post", { ...carouselInput, mediaUrls: [photo.url, first.url] }), /media|upload/i);
     const savedPhoto = await call("save_post", photoInput);
     const [savedCarousel, retry] = await Promise.all([call("save_post", carouselInput), call("save_post", carouselInput)]);
     assert.equal(retry.id, savedCarousel.id);
-    assert.deepEqual(savedPhoto.r2Media, [{ id: photo.id, kind: "image" }]);
-    assert.deepEqual(savedCarousel.r2Media, [
+    assert.deepEqual(savedPhoto.r2Media.map(({ id, kind }) => ({ id, kind })), [{ id: photo.id, kind: "image" }]);
+    assert.deepEqual(savedCarousel.r2Media.map(({ id, kind }) => ({ id, kind })), [
       { id: second.id, kind: "image" }, { id: video.id, kind: "video" }, { id: first.id, kind: "image" },
     ]);
+    assert.ok(savedCarousel.r2Media.every(({ locationId }) => locationId === savedPhoto.r2Media[0].locationId));
     await assert.rejects(call("save_post", { ...photoInput, requestId: randomUUID(), mediaUploadToken: first.uploadToken }),
       /already attached/i);
     assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));
@@ -2908,6 +2919,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "list_instagram_media",
     "list_posts",
     "list_rules",
+    "reconcile_instagram_publish",
     "save_post",
     "save_rule",
     "set_instagram_comment_dm",

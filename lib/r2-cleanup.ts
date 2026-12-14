@@ -20,7 +20,7 @@ export async function nextR2Cleanup() {
 
 export async function cleanR2Media(job: NonNullable<Awaited<ReturnType<typeof nextR2Cleanup>>>) {
   let next: Date | null = null;
-  const deletions = await Promise.allSettled(job.media.map(({ id }) => deleteR2Media(id)));
+  const deletions = await Promise.allSettled(job.media.map(({ id, locationId }) => deleteR2Media(id, locationId)));
   if (deletions.some((deletion) => deletion.status === "rejected")) {
     console.warn("Could not clean up media for post %s. Retrying in 15 minutes.", job.id);
     next = new Date(Date.now() + 15 * 60_000);

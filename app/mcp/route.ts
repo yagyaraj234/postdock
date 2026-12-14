@@ -5,10 +5,13 @@ import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp
 import { equal, InputError } from "../../lib/security";
 import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
 import { r2UploadInput } from "../../lib/r2-media";
+import { reconcileInstagramPublish } from "../../lib/delivery";
 import {
   byId,
   reviewed,
   postInput,
+  inspectInstagramUpload,
+  inspectMediaUploadInput,
   prepareInstagramUpload,
   filters,
   savePost,
@@ -98,12 +101,27 @@ export async function POST(req: Request) {
     z.object({}),
     async () => (await listRules()).filter((row) => allowed(row.accountId)),
   );
-  if ((scope === "schedule" || scope === "full") && process.env.STORAGE_BUCKET && process.env.AWS_ENDPOINT_URL_S3
-    && process.env.AWS_REGION && process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) tool(
+  const canSchedule = scope === "schedule" || scope === "full";
+  if (canSchedule) tool(
+    "reconcile_instagram_publish",
+    "Check an uncertain Instagram publication using the id, accountId and revision from list_posts. This checks the existing attempt without publishing again. Publication requires an Instagram media ID receipt.",
+    reviewed.extend({ accountId }).strict(),
+    reconcileInstagramPublish,
+  );
+  const canUploadMedia = canSchedule
+    && process.env.STORAGE_BUCKET && process.env.AWS_ENDPOINT_URL_S3
+    && process.env.AWS_REGION && process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY;
+  if (canUploadMedia) tool(
     "prepare_media_upload",
     "Prepare a direct R2 upload of a JPEG, MP4 or MOV for a connected Instagram account. For PNG photos, convert to JPEG on the machine with the file before uploading. Pass exact sizeBytes and contentType, then PUT the raw bytes to uploadUrl using all uploadHeaders. Keep the signed URL and uploadToken out of chat and logs. For one photo or Reel, pass the returned uploadToken as mediaUploadToken to save_post with kind image or video. For a carousel, upload each asset and pass all tokens in slide order as mediaUploadTokens. Do not pass the uploadUrl as mediaUrl. Uploading alone never schedules a post.",
     r2UploadInput.extend({ accountId }),
     prepareInstagramUpload,
+  );
+  if (canUploadMedia) tool(
+    "inspect_media_upload",
+    "Check whether an Instagram media upload is ready using its original upload token and account. Use this after a lost PUT response or before scheduling. Reuse the original token when status is uploaded. This checks the object without changing it or scheduling a post. Keep the token out of chat and logs.",
+    inspectMediaUploadInput.extend({ accountId }),
+    inspectInstagramUpload,
   );
   if (manageReplies) tool(
     "set_instagram_comment_dm",
@@ -139,7 +157,7 @@ export async function POST(req: Request) {
     tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
     const { id, revision, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt, automation } = postInput.shape;
-    const canEdit = scope === "schedule" || scope === "full";
+    const canEdit = canSchedule;
     const action =
       scope === "draft"
         ? z.enum(["draft"])

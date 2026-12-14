@@ -53,7 +53,7 @@ export const posts = pgTable(
     body: text().notNull(),
     mediaUrl: text("media_url"),
     mediaUrls: text("media_urls").array(),
-    r2Media: jsonb("r2_media").$type<{ id: string; kind: "image" | "video" }[]>(),
+    r2Media: jsonb("r2_media").$type<{ id: string; kind: "image" | "video"; locationId?: string }[]>(),
     r2UploadExpiresAt: time("r2_upload_expires_at"),
     r2CleanupAt: time("r2_cleanup_at"),
     isAiGenerated: boolean("is_ai_generated").notNull().default(false),

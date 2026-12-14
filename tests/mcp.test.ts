@@ -68,7 +68,7 @@ test("restricted MCP advertises and accepts only permitted actions", async () =>
     process.env.MCP_SCOPE = scope;
     const { result } = await (await request()).json();
     const names = result.tools.map((tool: { name: string }) => tool.name).sort();
-    assert.deepEqual(names, scope === "schedule" ? ["cancel_post", ...reads, "save_post"] : scope === "draft" ? [...reads, "save_post"] : reads);
+    assert.deepEqual(names, scope === "schedule" ? ["cancel_post", ...reads, "reconcile_instagram_publish", "save_post"] : scope === "draft" ? [...reads, "save_post"] : reads);
     await assert.rejects(call("disconnect_account", { id: accountId }), /not found/);
     if (scope === "read") {
       await assert.rejects(call("save_post", draft), /not found/);

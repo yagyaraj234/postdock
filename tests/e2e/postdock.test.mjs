@@ -227,7 +227,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.deepEqual(discovered.map(({ id }) => id).sort(), [account.id, other.id].sort());
   const toolNames = async (agent) => (await agent.listTools()).tools.map(({ name }) => name).sort();
   const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules"];
-  assert.deepEqual(await toolNames(codex), ["cancel_post", ...reads, "save_post"]);
+  assert.deepEqual(await toolNames(codex), ["cancel_post", ...reads, "reconcile_instagram_publish", "save_post"]);
   const draft = { channel: "telegram", kind: "text", body: "Codex draft", accountId: account.id, action: "draft" };
   const future = new Date(Date.now() + 86400000).toISOString();
   const queued = { ...draft, body: "Codex scheduled post", action: "schedule", scheduledAt: future, requestId: randomUUID() };
@@ -238,6 +238,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.ok((await codexCall(codex, "list_posts", { status: "scheduled" })).some(({ id }) => id === post.id));
   await assert.rejects(codexCall(codex, "save_post", { ...draft, action: "publish", requestId: randomUUID() }), /action/i);
   const edit = { id: post.id, revision: post.revision, accountId: account.id };
+  await assert.rejects(codexCall(codex, "reconcile_instagram_publish", edit), /review the instagram post/i);
   await assert.rejects(codexCall(codex, "save_post", { ...edit, accountId: other.id, body: "Wrong account" }));
   await assert.rejects(codexCall(codex, "save_post", { ...edit, action: "publish" }), /action/i);
   await assert.rejects(codexCall(codex, "cancel_post", { ...edit, accountId: other.id }));
@@ -266,7 +267,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const replies = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(replies), ["cancel_post", ...reads, "save_post"]);
+  assert.deepEqual(await toolNames(replies), ["cancel_post", ...reads, "reconcile_instagram_publish", "save_post"]);
   const withReplies = { ...carousel, requestId: randomUUID(), automation };
   const scheduledWithReplies = await codexCall(replies, "save_post", withReplies);
   assert.deepEqual(scheduledWithReplies.automation, automation);
@@ -291,7 +292,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), ["cancel_post", ...reads, "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", ...reads, "reconcile_instagram_publish", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -310,6 +311,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   const read = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
   assert.deepEqual(await toolNames(read), reads);
   await assert.rejects(codexCall(read, "save_post", draft), /not found/i);
+  await assert.rejects(codexCall(read, "reconcile_instagram_publish", edit), /not found/i);
 
   const deniedState = secret();
   await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({
@@ -2917,6 +2919,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "list_instagram_media",
     "list_posts",
     "list_rules",
+    "reconcile_instagram_publish",
     "save_post",
     "save_rule",
     "set_instagram_comment_dm",

@@ -5,6 +5,7 @@ import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp
 import { equal, InputError } from "../../lib/security";
 import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
 import { r2UploadInput } from "../../lib/r2-media";
+import { reconcileInstagramPublish } from "../../lib/delivery";
 import {
   byId,
   reviewed,
@@ -100,7 +101,14 @@ export async function POST(req: Request) {
     z.object({}),
     async () => (await listRules()).filter((row) => allowed(row.accountId)),
   );
-  const canUploadMedia = (scope === "schedule" || scope === "full")
+  const canSchedule = scope === "schedule" || scope === "full";
+  if (canSchedule) tool(
+    "reconcile_instagram_publish",
+    "Check an uncertain Instagram publication using the id, accountId and revision from list_posts. This checks the existing attempt without publishing again. Publication requires an Instagram media ID receipt.",
+    reviewed.extend({ accountId }).strict(),
+    reconcileInstagramPublish,
+  );
+  const canUploadMedia = canSchedule
     && process.env.STORAGE_BUCKET && process.env.AWS_ENDPOINT_URL_S3
     && process.env.AWS_REGION && process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY;
   if (canUploadMedia) tool(
@@ -149,7 +157,7 @@ export async function POST(req: Request) {
     tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
     const { id, revision, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt, automation } = postInput.shape;
-    const canEdit = scope === "schedule" || scope === "full";
+    const canEdit = canSchedule;
     const action =
       scope === "draft"
         ? z.enum(["draft"])

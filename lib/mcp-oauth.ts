@@ -206,5 +206,6 @@ export async function oauthMcpScope(authorization: string) {
     gt(mcpOAuthGrants.accessExpiresAt, clock),
     gt(mcpOAuthGrants.grantExpiresAt, clock),
   ));
-  return grant?.scope;
+  const scope = grant?.scope;
+  return scope === "read" || scope === "schedule" ? scope : undefined;
 }

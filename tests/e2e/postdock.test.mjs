@@ -227,7 +227,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.deepEqual(discovered.map(({ id }) => id).sort(), [account.id, other.id].sort());
   const toolNames = async (agent) => (await agent.listTools()).tools.map(({ name }) => name).sort();
   const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules"];
-  assert.deepEqual(await toolNames(codex), [...reads, "save_post"]);
+  assert.deepEqual(await toolNames(codex), ["cancel_post", ...reads, "save_post"]);
   const draft = { channel: "telegram", kind: "text", body: "Codex draft", accountId: account.id, action: "draft" };
   const future = new Date(Date.now() + 86400000).toISOString();
   const queued = { ...draft, body: "Codex scheduled post", action: "schedule", scheduledAt: future, requestId: randomUUID() };
@@ -237,7 +237,17 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.equal(post.scheduledAt, future);
   assert.ok((await codexCall(codex, "list_posts", { status: "scheduled" })).some(({ id }) => id === post.id));
   await assert.rejects(codexCall(codex, "save_post", { ...draft, action: "publish", requestId: randomUUID() }), /action/i);
-  await assert.rejects(codexCall(codex, "save_post", { ...draft, id: post.id, revision: post.revision }), /Unrecognized/i);
+  const edit = { id: post.id, revision: post.revision, accountId: account.id };
+  await assert.rejects(codexCall(codex, "save_post", { ...edit, accountId: other.id, body: "Wrong account" }));
+  await assert.rejects(codexCall(codex, "save_post", { ...edit, action: "publish" }), /action/i);
+  await assert.rejects(codexCall(codex, "cancel_post", { ...edit, accountId: other.id }));
+  const edited = await codexCall(codex, "save_post", { ...edit, body: "Revised caption" });
+  assert.equal(edited.body, "Revised caption");
+  assert.equal(edited.scheduledAt, future);
+  assert.equal(edited.status, "scheduled");
+  await assert.rejects(codexCall(codex, "cancel_post", edit), /changed/i);
+  assert.equal((await codexCall(codex, "cancel_post", { ...edit, revision: edited.revision })).status, "cancelled");
+  await assert.rejects(codexCall(codex, "save_post", { ...edit, revision: edited.revision, body: "Too late" }), /changed/i);
   assert.deepEqual(deliveries(), []);
 
   const instagram = await connect("instagram");
@@ -256,9 +266,20 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const replies = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(replies), [...reads, "save_post"]);
+  assert.deepEqual(await toolNames(replies), ["cancel_post", ...reads, "save_post"]);
   const withReplies = { ...carousel, requestId: randomUUID(), automation };
-  assert.deepEqual((await codexCall(replies, "save_post", withReplies)).automation, automation);
+  const scheduledWithReplies = await codexCall(replies, "save_post", withReplies);
+  assert.deepEqual(scheduledWithReplies.automation, automation);
+  const replyEdit = { id: scheduledWithReplies.id, revision: scheduledWithReplies.revision, accountId: instagram.id };
+  const retained = await codexCall(codex, "save_post", { ...replyEdit, body: "Updated jobs" });
+  assert.deepEqual(retained.automation, automation);
+  assert.deepEqual(retained.mediaUrls, carousel.mediaUrls);
+  assert.equal(retained.isAiGenerated, true);
+  const cleared = await codexCall(replies, "save_post", {
+    ...replyEdit, revision: retained.revision, automation: null, isAiGenerated: false,
+  });
+  assert.equal(cleared.automation, null);
+  assert.equal(cleared.isAiGenerated, false);
   assert.deepEqual(await codexCall(replies, "list_rules"), []);
   await assert.rejects(codexCall(replies, "save_post", { ...withReplies, action: "publish" }), /action/i);
 
@@ -270,7 +291,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), [...reads, "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", ...reads, "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -1668,6 +1689,17 @@ test("MCP publishes private R2 JPEG photos and mixed carousels in the selected o
     const page = await open(t);
     await login(page);
     await row(page, carouselInput.body).getByText("3 slides").waitFor();
+    await click(row(page, carouselInput.body), "Post actions");
+    await page.getByRole("menuitem", { name: "Edit post" }).click();
+    const dialog = page.getByRole("dialog");
+    await field(dialog, "body").fill("Private carousel revised");
+    await click(dialog, "Save draft");
+    const draftCarousel = await status(savedCarousel.id, "draft");
+    assert.deepEqual(draftCarousel.r2Media, savedCarousel.r2Media);
+    await call("save_post", {
+      id: draftCarousel.id, revision: draftCarousel.revision, action: "schedule",
+      body: carouselInput.body, scheduledAt: carouselInput.scheduledAt,
+    });
 
     await stop();
     await sql`update posts set scheduled_at = now() - interval '1 second' where id in (${savedPhoto.id}, ${savedCarousel.id})`;

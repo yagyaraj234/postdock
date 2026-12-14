@@ -24,7 +24,7 @@ import {
 } from "../../lib/service";
 
 const postAutomationHelp =
-  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Include automation again on edits to keep it.";
+  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Omit automation when editing a scheduled post to keep the existing rule, or pass null to clear it.";
 
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
@@ -120,7 +120,7 @@ export async function POST(req: Request) {
     );
     tool(
       "save_post",
-      "Create or replace a post. Edits require id and revision from list_posts. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
+      "Create or edit a post. Edits require id and revision from list_posts and preserve omitted settings. To clear a public media URL or carousel list pass null or [] respectively. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
       postInput,
       savePost,
     );
@@ -138,30 +138,41 @@ export async function POST(req: Request) {
     );
     tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
-    const { requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt, automation } = postInput.shape;
+    const { id, revision, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt, automation } = postInput.shape;
+    const canEdit = scope === "schedule" || scope === "full";
     const action =
       scope === "draft"
         ? z.enum(["draft"])
         : scope === "schedule"
           ? z.enum(["draft", "schedule"])
-          : postInput.shape.action;
+          : postInput.shape.action.unwrap();
     tool(
       "save_post",
-      "Create a new post only. Allowed actions: " +
+      (canEdit ? "Create or edit a pending post. Edits require its id, revision and current accountId from list_posts. Omitted settings are retained. Edits cannot publish immediately. Allowed actions: " : "Create a new draft only. Allowed actions: ") +
         action.options.join(", ") +
         ". Include a fresh requestId UUID for delivery. For schedule, supply a future ISO scheduledAt with offset. Instagram carousels use kind carousel and ordered mediaUrls." +
         (attachReplies ? postAutomationHelp : ""),
       z.strictObject({
-        action, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt,
+        action: canEdit ? action.optional() : action, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt,
         accountId: postAccount,
+        ...(canEdit ? { id, revision } : {}),
         ...(attachReplies ? { automation } : {}),
       }),
       async (input) => {
-        const post = await savePost(postInput.parse(input));
+        const parsed = postInput.parse(input);
+        if ((parsed.id || parsed.revision) && (!parsed.accountId || parsed.action === "publish"))
+          throw new InputError("Supply the post's current account to edit a draft or scheduled post.");
+        const post = await savePost(parsed, parsed.id ? parsed.accountId : undefined);
         // A request replay returns the current row, which the owner may have moved.
         if (!allowed(post.accountId)) throw new InputError("Account outside MCP access.");
         return post;
       },
+    );
+    if (canEdit) tool(
+      "cancel_post",
+      "Cancel a scheduled post or discard a draft on an allowed account. Supply accountId, id and revision from list_posts.",
+      reviewed.extend({ accountId }),
+      ({ id, revision, accountId }) => cancelPost({ id, revision }, accountId),
     );
   }
   const transport = new WebStandardStreamableHTTPServerTransport({

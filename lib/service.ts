@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
 import { posts, rules, ruleRequests, type Rule } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, statuses } from "./channels";
-import { requireAccount } from "./accounts";
+import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
 import { wake } from "./queue";
 
@@ -183,20 +183,25 @@ export async function cancelPost({ id, revision }: z.infer<typeof reviewed>) {
   if (!post) throw new InputError("Post changed or already sent. Refresh the list before cancelling.");
   return post;
 }
+const instagramMediaId = z.string().regex(/^\d+$/).max(50);
 export const ruleInput = z.strictObject({
   revision,
   id: z.uuid().optional(),
   requestId: z.uuid().toLowerCase().optional().describe("Fresh UUID on creation. Reuse for identical retries. Omit on edits."),
   accountId: z.uuid().toLowerCase(),
   ...messages,
-  mediaId: z.string().regex(/^\d+$/).max(50).optional(),
+  mediaId: instagramMediaId.optional(),
   profileWide: z.boolean().optional().describe("Set true to target all posts and Reels. Omit mediaId."),
   enabled: z.boolean(),
 });
-export async function saveRule(input: z.infer<typeof ruleInput>) {
+export async function saveRule(
+  input: z.infer<typeof ruleInput>,
+  { publishedPost = false }: { publishedPost?: boolean } = {},
+) {
   const { id, revision, requestId, accountId, keyword, mediaId, profileWide, reply, dm, enabled } =
     ruleInput.parse(input);
   const edit = editTarget(id, revision, "list_rules");
+  if (publishedPost && !mediaId) throw new InputError("Choose a published Instagram post.");
   if (mediaId && profileWide) throw new InputError("Choose either mediaId or profileWide.");
   if (enabled && !mediaId && !profileWide)
     throw new InputError("Provide a mediaId or set profileWide to true for all posts and Reels.");
@@ -210,13 +215,16 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
     enabled,
   };
   const [rule] = await db.transaction(async (tx) => {
+    const target = publishedPost && mediaId
+      ? and(eq(rules.accountId, accountId), eq(rules.mediaId, mediaId))
+      : undefined;
     if (edit) {
       if (requestId) throw new InputError("Omit requestId when editing a rule.");
       await requireAccount(accountId, "instagram", tx, { allowInactive: !enabled });
       return tx
         .update(rules)
-        .set({ ...data, revision: edit.nextRevision })
-        .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision)))
+        .set({ ...data, reply: publishedPost ? undefined : data.reply, revision: edit.nextRevision })
+        .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision), target))
         .returning();
     }
     if (!requestId) throw new InputError("Provide a fresh requestId UUID for a new rule.");
@@ -228,13 +236,45 @@ export async function saveRule(input: z.infer<typeof ruleInput>) {
         .where(eq(ruleRequests.requestId, requestId));
       if (original?.requestHash !== requestHash)
         throw new InputError("This request ID belongs to a different rule. Check list_rules.");
-      return tx.select().from(rules).where(eq(rules.id, original.ruleId));
+      return tx.select().from(rules).where(and(eq(rules.id, original.ruleId), target));
     }
     await requireAccount(accountId, "instagram", tx);
+    if (target) {
+      // Serialize creations for the same post even when they use different request IDs.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${accountId + ":" + mediaId}, 0))`);
+      const [existing] = await tx.select({ id: rules.id }).from(rules).where(target).limit(1);
+      if (existing)
+        throw new InputError("A rule already exists for this post. Review list_rules and supply its id and revision.");
+    }
     return tx.insert(rules).values({ ...data, id: created.ruleId }).returning();
   });
   if (!rule) throw new InputError("Rule changed or no longer exists. Refresh the list.");
   return rule;
+}
+export const commentDmInput = ruleInput.pick({
+  id: true, revision: true, accountId: true, requestId: true, keyword: true, enabled: true,
+}).extend({
+  postId: z.union([instagramMediaId, z.uuid().toLowerCase()]),
+  dm: messages.dm.unwrap(),
+});
+export async function setInstagramCommentDm(input: z.infer<typeof commentDmInput>) {
+  const { postId, ...rule } = commentDmInput.parse(input);
+  let mediaId = postId;
+  let permalink: string | undefined;
+  if (instagramMediaId.safeParse(postId).success) {
+    if (rule.enabled || !rule.id) permalink = await verifyInstagramMedia(rule.accountId, postId);
+  } else {
+    const [post] = await db.select({ remoteId: posts.remoteId }).from(posts).where(and(
+      eq(posts.id, postId), eq(posts.accountId, rule.accountId), eq(posts.channel, "instagram"),
+      eq(posts.status, "published"), inArray(posts.kind, postKinds),
+    ));
+    const receipt = instagramMediaId.safeParse(post?.remoteId);
+    if (!receipt.success)
+      throw new InputError("Choose a published Instagram post from this account with a provider receipt.");
+    mediaId = receipt.data;
+  }
+  const saved = await saveRule({ ...rule, mediaId }, { publishedPost: true });
+  return { ...saved, permalink };
 }
 export function listRules() {
   return db.select().from(rules).orderBy(desc(rules.createdAt));

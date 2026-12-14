@@ -256,6 +256,18 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.deepEqual(await codexCall(replies, "list_rules"), []);
   await assert.rejects(codexCall(replies, "save_post", { ...withReplies, action: "publish" }), /action/i);
 
+  const publishedRule = { ...automation, accountId: instagram.id, postId: "10177", requestId: randomUUID() };
+  const setDm = "set_instagram_comment_dm";
+  await assert.rejects(codexCall(replies, setDm, publishedRule), /not found/i);
+  await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({ ...request, state: secret() }));
+  await page.getByRole("radio", { name: "Schedule and manage comment replies", exact: true }).check();
+  await click(page, "Approve");
+  await page.waitForURL(redirect_uri + "**");
+  const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
+  assert.deepEqual(await toolNames(manage), [...reads, "save_post", setDm]);
+  assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
+  assert.deepEqual((await codexCall(manage, "save_post", { ...withReplies, requestId: randomUUID() })).automation, automation);
+
   await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({ ...request, state: secret() }));
   await page.getByRole("radio", { name: "View only", exact: true }).check();
   await click(page, "Approve");
@@ -284,8 +296,13 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
 
   await stop();
   try {
+    await start({ MCP_SCOPE: "full", MCP_ACCOUNT_IDS: account.id });
+    await assert.rejects(codexCall(manage, setDm, publishedRule), /outside MCP access/i);
+    assert.deepEqual(await codexCall(manage, "list_rules"), []);
+    await stop();
     await start({ MCP_SCOPE: "schedule", MCP_ACCOUNT_IDS: instagram.id });
     await assert.rejects(codexCall(replies, "save_post", { ...withReplies, requestId: randomUUID() }), /Unrecognized/i);
+    await assert.rejects(codexCall(manage, setDm, publishedRule), /not found/i);
     await stop();
     await start({ MCP_SCOPE: "draft", MCP_ACCOUNT_IDS: account.id.toUpperCase() });
     assert.deepEqual((await codexCall(codex, "list_accounts")).map(({ id }) => id), [account.id]);
@@ -2152,6 +2169,70 @@ test("an overdue carousel publishes once after restart and activates its link ru
 
 });
 
+test("published post comment DMs require verified ownership and a reviewed rule", async () => {
+  const [a, b] = await instagramPair();
+  const dm = "Here are the jobs https://example.test/jobs";
+  const input = {
+    accountId: a.id, postId: "10177", keyword: "Link", dm, enabled: true,
+    requestId: randomUUID(),
+  };
+  const parked = await call("save_post", {
+    accountId: a.id, channel: "instagram", kind: "image", body: "Unpublished", action: "draft",
+  });
+  await assert.rejects(call("set_instagram_comment_dm", { ...input, postId: parked.id }), /published Instagram post/i);
+  await assert.rejects(call("set_instagram_comment_dm", { ...input, accountId: b.id }), /verify Instagram media ownership/i);
+
+  const [first, replay] = await Promise.all([
+    call("set_instagram_comment_dm", input),
+    call("set_instagram_comment_dm", input),
+  ]);
+  assert.deepEqual(replay, first);
+  assert.equal(first.mediaId, input.postId);
+  assert.equal(first.dm, dm);
+  await assert.rejects(call("set_instagram_comment_dm", {
+    ...input, requestId: randomUUID(), dm: "Unreviewed",
+  }), /list_rules/);
+  await call("set_instagram_comment_dm", {
+    ...input, accountId: b.id, postId: "20277", dm: "Other account", requestId: randomUUID(),
+  });
+  const payload = event(a, { id: "929" });
+  assert.equal((await webhook(payload, "{}")).status, 403);
+  const replies = await Promise.all([webhook(payload), webhook(payload)]);
+  assert.ok(replies.every(({ ok }) => ok));
+  const sent = () => deliveries().filter(({ recipient }) => recipient?.comment_id === "929");
+  await eventually(() => sent().length);
+  assert.deepEqual(sent(), [{
+    path: "/v25.0/101/messages",
+    account: "101",
+    message: { text: dm },
+    recipient: { comment_id: "929" },
+  }]);
+
+  const update = { ...input, id: first.id, revision: first.revision, requestId: undefined };
+  await assert.rejects(call("set_instagram_comment_dm", {
+    ...update, accountId: b.id, postId: "20277",
+  }), /Rule changed/);
+  const paused = await call("set_instagram_comment_dm", { ...update, enabled: false });
+  assert.equal(paused.enabled, false);
+  assert.equal((await call("set_instagram_comment_dm", input)).enabled, false);
+  await assert.rejects(call("set_instagram_comment_dm", update), /Rule changed/);
+  await call("save_rule", {
+    id: first.id, revision: paused.revision, accountId: b.id, mediaId: "20277", keyword: "Moved",
+    dm: "Private content in another target", enabled: false,
+  });
+  await assert.rejects(call("set_instagram_comment_dm", input), /Rule changed/);
+
+  const post = await call("save_post", {
+    accountId: a.id, channel: "instagram", kind: "image", body: "Published",
+    action: "publish", requestId: randomUUID(), mediaUrl: "https://example.test/post.jpg",
+  });
+  await status(post.id, "published");
+  const attached = await call("set_instagram_comment_dm", {
+    ...input, postId: post.id, requestId: randomUUID(),
+  });
+  assert.equal(attached.mediaId, "701");
+});
+
 test("a retried rule creation cannot duplicate, resume or recreate the automation", async () => {
   const [a, b] = await instagramPair();
   const rule = { accountId: a.id, keyword: "link", reply: "Sent", profileWide: true, enabled: true };
@@ -2434,6 +2515,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "list_rules",
     "save_post",
     "save_rule",
+    "set_instagram_comment_dm",
   ]);
   for (const { inputSchema } of tools) {
     for (const field of Object.keys(inputSchema.properties))

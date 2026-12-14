@@ -219,5 +219,7 @@ export async function verifyInstagramMedia(accountId: string, mediaId: string) {
     .catch(() => null);
   if (media?.id !== mediaId || media.owner?.id !== externalId)
     throw new InputError("Could not verify Instagram media ownership. Choose a published post from this account.");
-  return typeof media.permalink === "string" ? media.permalink : undefined;
+  if (typeof media.permalink !== "string" || !media.permalink.trim())
+    throw new InputError("Choose the ID of the published post or carousel from list_instagram_media.");
+  return media.permalink.trim();
 }

@@ -2215,6 +2215,7 @@ test("published post comment DMs require verified ownership and a reviewed rule"
   });
   await assert.rejects(call("set_instagram_comment_dm", { ...input, postId: parked.id }), /published Instagram post/i);
   await assert.rejects(call("set_instagram_comment_dm", { ...input, accountId: b.id }), /verify Instagram media ownership/i);
+  await assert.rejects(call("set_instagram_comment_dm", { ...input, postId: "10178" }), /published post or carousel/i);
 
   const [first, replay] = await Promise.all([
     call("set_instagram_comment_dm", input),

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "../lib/db";
-import { posts } from "../lib/schema";
+import { accounts, posts } from "../lib/schema";
 import { deliver, drain, recover, wake } from "../lib/queue";
 
 export async function checkQueue(t: TestContext, accountId: string, instagram: string) {
@@ -137,11 +137,20 @@ export async function checkQueue(t: TestContext, accountId: string, instagram: s
     }, { times: 1 });
   }
   const unavailable = await enqueue();
-  t.mock.method(db, "select", () => {
-    rejectNextWrite();
-    throw Error("Account lookup unavailable");
-  }, { times: 1 });
-  await deliver(unavailable);
+  const select = db.select.bind(db);
+  const selectWithFault = t.mock.method(db, "select", (...args: Parameters<typeof select>) => {
+    if (args[0]?.token === accounts.token) {
+      selectWithFault.mock.restore();
+      rejectNextWrite();
+      throw Error("Account lookup unavailable");
+    }
+    return select(...args);
+  });
+  try {
+    await deliver(unavailable);
+  } finally {
+    selectWithFault.mock.restore();
+  }
   assert.equal(sends, 4);
   assert.match((await read(unavailable)).error!, /load account credentials/);
   assert.equal(alerts.filter((text) => text.includes(unavailable)).length, 1);

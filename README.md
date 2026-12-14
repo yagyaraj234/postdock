@@ -129,7 +129,7 @@ Postdock makes one alert attempt when a post or automated reply enters Failed, i
 
 Use Streamable HTTP at `{APP_URL}/mcp`. Codex can sign in through Postdock using OAuth. For bearer-token clients, set the client's token to the value of `MCP_TOKEN`. By default the bearer token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients.
 
-Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. A bearer token with `full` and no account list can edit, cancel, manage rules and disconnect. A Codex grant with **Schedule with comment replies** can attach a rule to a new scheduled Instagram post when the server allows `full`. The account list applies to those posts. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes.
+Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts and edit or cancel pending posts, or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. A bearer token with `full` and no account list can also manage rules and disconnect. A Codex grant with **Schedule with comment replies** can attach a rule to a new scheduled Instagram post when the server allows `full`. The account list applies to those posts. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes.
 
 The `connect_account` MCP tool has been removed. For new or expired connections, use **Connected accounts → Add account** in the signed-in dashboard to authorize with OAuth or import a token privately. Refresh tool discovery in existing clients and replace onboarding calls with `list_accounts` to verify the connection. Never put provider credentials in tool arguments or chat.
 
@@ -154,7 +154,7 @@ client_id = "postdock-codex"
 callback_url = "http://127.0.0.1/callback"
 ```
 
-Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule future posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
+Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule, edit or cancel pending posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
 
 Verify with `list_accounts` only. Once verified, you can try creating a private draft with `save_post` if you approved write access. Confirm the returned ID in `list_posts`.
 
@@ -166,7 +166,7 @@ For scheduling, use a connected `accountId`, `action: "schedule"`, a future `sch
 
 For an Instagram carousel, send `"kind":"carousel"` and `"mediaUrls":["https://example.org/slide-1.jpg","https://example.org/slide-2.jpg"]` in slide order. Set `"isAiGenerated":true` to request Instagram’s AI info label.
 
-With explicit approval, attach a rule in `save_post` when scheduling an Instagram post with a comment replies grant. An unrestricted bearer client can also attach it when publishing immediately. Use `automation` with `enabled: true`, a `trigger`, and `dm`, `publicReplies` or both. Legacy `keyword` and `reply` fields are accepted in place of `trigger` and `publicReplies`. Put the URLs you want commenters to receive in `dm`. Include the full automation again on edits to keep it. The rule activates for the post after its publish receipt. In the dashboard, attach the same rule while scheduling or create it under **Automations** for an already published carousel.
+With explicit approval, attach a rule in `save_post` when scheduling an Instagram post with a comment replies grant. An unrestricted bearer client can also attach it when publishing immediately. Use `automation` with `enabled: true`, a `trigger`, and `dm`, `publicReplies` or both. Legacy `keyword` and `reply` fields are accepted in place of `trigger` and `publicReplies`. Put the URLs you want commenters to receive in `dm`. Omit automation when editing a scheduled post to keep the existing rule. Pass `automation: null` to clear it. The rule activates for the post after its publish receipt. In the dashboard, attach the same rule while scheduling or create it under **Automations** for an already published carousel.
 
 Use `set_instagram_comment_dm` for a published Instagram post. Supply its `accountId`, `postId` (Postdock UUID or numeric Instagram media ID), `dm` and `enabled`. Set `trigger` to `{"type":"keywords","keywords":["Link","Jobs"]}` or `{"type":"any_comment"}`. A legacy `keyword` string is also accepted on its own. Use a fresh `requestId` UUID to create. To edit or pause, supply the rule’s reviewed `id` and `revision` from `list_rules`. The server must allow `MCP_SCOPE=full`, and the tool honors the allowed account list.
 
@@ -178,9 +178,9 @@ For a new `save_rule`, send a fresh UUID in `requestId` and reuse it only for re
 
 For every enabled `save_rule` request, including edits, send a numeric `mediaId` string for one post or Reel, or set `profileWide: true` for all media. Sending both or neither is rejected. A disabled rule can omit both.
 
-For `cancel_post` and `delete_rule`, supply `id` and `revision` from the reviewed row in `list_posts` or `list_rules`. Refresh and review again if either operation reports a conflict.
+For `cancel_post` and `delete_rule`, supply `id` and `revision` from the reviewed row in `list_posts` or `list_rules`. On a scheduling grant or account-limited connection, also pass the existing `accountId` to `cancel_post`. Refresh and review again on a conflict.
 
-To replace a draft, scheduled post or Instagram rule, send both `id` and `revision` from the record you reviewed in `list_posts` or `list_rules`, plus all desired fields. Omit `requestId` on edits. On conflict, review the latest record before applying any changes. A stale save cannot overwrite a more recent edit.
+To edit a draft or scheduled post, send its reviewed `id` and `revision` from `list_posts` and the fields you want to change. On a scheduling grant or account-limited connection, also pass the existing `accountId`. Omit `requestId` on edits. Omitted fields are retained. Pass `isAiGenerated: false` to turn off the AI label request. When saving a draft, attached comment automation is cleared. For edits with `save_rule`, provide the reviewed rule revision and all desired fields. On conflict, review the current record before retrying.
 
 ### Upload Instagram media directly from MCP
 

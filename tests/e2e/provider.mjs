@@ -145,6 +145,8 @@ globalThis.fetch = async (input, options = {}) => {
     if (path.endsWith("_publish") && body.get("creation_id") === "700") return json({ id: "701" });
   }
   if (host === "graph.instagram.com") {
+    if (path.endsWith("/10178") && url.searchParams.get("fields") === "id,owner,permalink")
+      return json({ id: "10178", owner: { id: "101" } });
     const media = /\/(101|202)77$/.exec(path);
     if (media && url.searchParams.get("fields") === "id,owner,permalink") {
       const owner = media[1];

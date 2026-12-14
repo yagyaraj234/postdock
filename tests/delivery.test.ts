@@ -18,8 +18,9 @@ test(
     const { connect, disconnect, listAccounts, withAccountLock } = await import("../lib/accounts");
     const { listRules, listPosts, savePost, saveRule, cancelPost } = await import("../lib/service");
     const { POST } = await import("../app/api/instagram/route");
-    const { deliver } = await import("../lib/queue");
+    const { deliver, drain } = await import("../lib/queue");
     t.after(async () => {
+      await drain();
       await db.$client.end();
     });
     await resetDatabase(db.$client);
@@ -186,6 +187,10 @@ test(
     const immediate = await savePost(msg);
     await Promise.all([deliver(immediate.id), deliver(immediate.id)]);
     assert.equal((await savePost(msg)).id, immediate.id);
+    const readPublished = async () => (await listPosts({ accountId: telegram.id, status: "published" }))
+      .find((post) => post.id === immediate.id);
+    for (let i = 0; i < 100 && !(await readPublished()); i++) await wait(20);
+    assert.equal((await readPublished())?.remoteId, "55");
     assert.equal(calls.filter((c) => c.url.endsWith("/sendMessage")).length, 1);
     // Lose the acknowledgement after a real commit with an otherwise idle queue.
     const transact = db.transaction.bind(db);

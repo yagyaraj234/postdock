@@ -1,5 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { and, eq, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { accounts, posts, rules, type Post } from "./schema";
 import { activeAccount, activeCredential, withAccountLock } from "./accounts";
@@ -129,22 +129,35 @@ export async function deliver(id: string) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
       const retryAt = new Date(Date.now() + delay);
       if (Number.isFinite(+retryAt)) {
-        return persistOutcome(id, () =>
-          db
-            .update(posts)
-            .set({
-              status: "scheduled",
-              retryCount: post.retryCount + 1,
-              retryAt,
-              updatedAt: new Date(),
-              error: error.message,
-              // The provider definitively refused this request before a safe retry.
-              instagramContainerId: instagramContainerId ? null : undefined,
-              instagramPublishStartedAt: instagramContainerId ? null : undefined,
-              instagramContainerStatus: instagramContainerId ? null : undefined,
+        const instagramDispatched = dispatched && !!instagramContainerId;
+        const retry = () => db
+          .update(posts)
+          .set({
+            status: "scheduled",
+            retryCount: post.retryCount + 1,
+            retryAt,
+            updatedAt: new Date(),
+            error: error.message,
+            // The provider definitively refused this request before a safe retry.
+            instagramContainerId: instagramDispatched ? null : undefined,
+            instagramPublishStartedAt: instagramDispatched ? null : undefined,
+            instagramContainerStatus: instagramDispatched ? null : undefined,
+          })
+          .where(and(claim, instagramDispatched ? and(
+            eq(posts.instagramDispatchDisconnected, false),
+            exists(db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), activeCredential()))),
+          ) : undefined))
+          .returning({ id: posts.id });
+        return persistOutcome(id, () => instagramDispatched
+          ? withAccountLock(accountId, async () => {
+              if ((await retry()).length) return;
+              await db.update(posts).set({
+                status: "cancelled", updatedAt: new Date(), holdAfter: null, retryAt: null,
+                instagramContainerStatus: "REJECTED", instagramReconcileAt: null,
+                error: "Instagram rejected this delivery. The account disconnected or its credentials expired before retry.",
+              }).where(claim);
             })
-            .where(claim),
-        );
+          : retry());
       }
     }
     const detail =
@@ -159,7 +172,7 @@ export async function deliver(id: string) {
     return persistOutcome(id, () => failDelivery(claim, detail, instagramOutcome));
   }
   const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null });
-  // Disconnect must either cancel the delivery first or see its newly created rule or reply.
+  // Disconnect and creation of a rule or reply must observe each other.
   await persistOutcome(id, () => post.automation || post.publicReplyAfterDm
     ? withAccountLock(accountId, save) : save());
 }
@@ -208,7 +221,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
         : eq(posts.status, "sending"),
       post.instagramContainerId ? eq(posts.instagramContainerId, post.instagramContainerId) : undefined,
     ))
-    .returning({ accountId: posts.accountId });
+    .returning({ accountId: posts.accountId, instagramDispatchDisconnected: posts.instagramDispatchDisconnected });
   // Follow-up work is only eligible when the receipt commits.
   const [published] = automation || publicReplyAfterDm
     ? await db.transaction(async (tx) => {
@@ -225,7 +238,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
             reply,
             publicReplies,
             dm,
-            enabled: !!active,
+            enabled: !!active && !rows[0].instagramDispatchDisconnected,
             mediaId: remoteId,
           });
         }

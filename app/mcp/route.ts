@@ -30,7 +30,7 @@ import {
 } from "../../lib/service";
 
 const postAutomationHelp =
-  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Omit automation when editing a scheduled post to keep the existing rule, or pass null to clear it.";
+  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Omit automation when editing a post on the same account to keep its configured replies, including when returning it to a private draft. Pass null to clear them.";
 
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");

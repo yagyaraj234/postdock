@@ -52,7 +52,7 @@ The planner loads up to 100 posts per page. Search, filters, totals and local ca
 
 ## Connect accounts
 
-Open **Connected accounts → Add account** for each identity. Select Instagram, LinkedIn or Threads to sign in with the provider. For Telegram, enter the bot token and chat ID or @channel. Use the Disconnected status filter to find previous profiles. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. In the single Node process, disconnect and the start of each publish request take turns for that account. Media preparation and provider responses do not hold up disconnect. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
+Open **Connected accounts → Add account** for each identity. Select Instagram, LinkedIn or Threads to sign in with the provider. For Telegram, enter the bot token and chat ID or @channel. Use the Disconnected status filter to find previous profiles. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. In the single Node process, disconnect and the start of each publish request take turns for that account. Media preparation and provider responses do not hold up disconnect. An Instagram publication already dispatched remains eligible for receipt verification and private-media cleanup. Its comment rule stays paused, even if you reconnect before the receipt arrives. Other provider requests already sent can also complete. Check the receipt and the platform before reposting. Revoke access at the provider if needed.
 
 The dashboard and MCP return the Postdock account ID (`id`), platform destination ID (`externalId`), channel, display name, connection status, expiry and first renewal failure time (`refreshFailedAt`). For Telegram, `externalId` is the chat ID. Use it to distinguish chats that share a bot, then supply the Postdock `id` as `accountId`. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
 
@@ -206,7 +206,7 @@ To reuse assets from a cancelled or definitively unpublished post, call `recover
 
 To delete an unattached object with the owner’s approval, call `discard_media_upload` with its original `accountId` and `mediaUploadToken` once the upload URL has been expired for a minute. If R2 deletion fails or its response is lost, retry with the same token. A recorded discard keeps the asset from being attached during retries.
 
-Apply migrations `0015` through `0018` before starting this build. Before rolling back, let scheduled posts using R2 and their cleanup finish or cancel the posts and manage their uploads separately.
+Apply migrations `0015` through `0019` before starting this build. Before rolling back, let scheduled posts using R2 and their cleanup finish or cancel the posts and manage their uploads separately.
 
 ## Verification
 

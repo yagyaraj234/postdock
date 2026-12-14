@@ -96,7 +96,17 @@ test("a changed storage location blocks operations for an existing upload", asyn
 
 test("upload verification distinguishes missing objects, permission failures, and storage outages", async (t) => {
   let status = 404;
-  const server = createServer((_req, res) => res.writeHead(status).end()).listen(0, "127.0.0.1");
+  let missingBucket = false;
+  const server = createServer((req, res) => {
+    if (missingBucket && req.method === "HEAD") {
+      res.writeHead(200, { "Content-Length": 512, "Content-Type": "image/jpeg" }).end();
+    } else if (missingBucket) {
+      res.writeHead(404, { "Content-Type": "application/xml" })
+        .end("<Error><Code>NoSuchBucket</Code><Message>Bucket missing</Message></Error>");
+    } else {
+      res.writeHead(status).end();
+    }
+  }).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await once(server, "listening");
   const address = server.address();
@@ -114,4 +124,8 @@ test("upload verification distinguishes missing objects, permission failures, an
   status = 503;
   await assert.rejects(verifyR2Upload(media), /temporarily unavailable/);
   assert.equal((await inspectR2Upload(media)).status, "temporary_error");
+  missingBucket = true;
+  const unavailable = await inspectR2Upload(media);
+  assert.equal(unavailable.status, "unavailable");
+  assert.match(unavailable.message, /could not find the configured bucket/);
 });

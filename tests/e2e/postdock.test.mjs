@@ -451,7 +451,7 @@ test("agent setup copies client settings without secrets and offers a manual fal
   assert.ok(await download.evaluate((a) => a.hasAttribute("download")));
   await page.setViewportSize({ width: 360, height: 780 });
   for (const [name, folder, reference] of [
-    ["Codex", ".agents", 'bearer_token_env_var = "POSTDOCK_MCP_TOKEN"'],
+    ["Codex", ".agents", 'client_id = "postdock-codex"'],
     ["Claude Code", ".claude", "Bearer ${POSTDOCK_MCP_TOKEN}"],
     ["Cursor", ".cursor", "Bearer ${env:POSTDOCK_MCP_TOKEN}"],
   ]) {
@@ -465,6 +465,20 @@ test("agent setup copies client settings without secrets and offers a manual fal
       prompt.includes(base + skill) && prompt.includes(`~/${folder}/skills/postdock/SKILL.md`),
     );
     assert.ok(prompt.includes("list_accounts"));
+    assert.ok(prompt.includes("Reuse identical entries and ask before replacing a conflicting server or skill."));
+    assert.ok(prompt.includes("without credentials or redirects"));
+    if (name === "Codex") {
+      const config = await page.getByRole("tabpanel").locator("pre").textContent();
+      assert.equal(config, `[mcp_servers.postdock]
+url = "${base}/mcp"
+
+[mcp_servers.postdock.oauth]
+client_id = "postdock-codex"
+callback_url = "http://127.0.0.1/callback"`);
+      assert.ok(prompt.includes(config) && prompt.includes("codex mcp login postdock"));
+      assert.doesNotMatch(prompt, /bearer_token_env_var|POSTDOCK_MCP_TOKEN/);
+      await page.getByText("codex mcp login postdock", { exact: true }).waitFor();
+    }
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,

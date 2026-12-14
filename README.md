@@ -123,9 +123,9 @@ Postdock makes one alert attempt when a post or automated reply enters Failed, i
 
 ## MCP
 
-Use Streamable HTTP at `{APP_URL}/mcp`. Set the client's bearer token to the value of `MCP_TOKEN`. By default this token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients. Browser sessions cannot authenticate MCP.
+Use Streamable HTTP at `{APP_URL}/mcp`. Codex can sign in through Postdock using OAuth. For bearer-token clients, set the client's token to the value of `MCP_TOKEN`. By default the bearer token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients.
 
-Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. Only `full` without an account list allows edits, cancellation, automation changes or disconnect. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes. All clients using this token share these settings.
+Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. Only `full` without an account list allows edits, cancellation, automation changes or disconnect. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes. These settings also cap what each Codex grant can access.
 
 The `connect_account` MCP tool has been removed. For new or expired connections, use **Connected accounts → Add account** in the signed-in dashboard to authorize with OAuth or import a token privately. Refresh tool discovery in existing clients and replace onboarding calls with `list_accounts` to verify the connection. Never put provider credentials in tool arguments or chat.
 
@@ -133,21 +133,26 @@ The `connect_account` MCP tool has been removed. For new or expired connections,
 
 Sign in, open **MCP server**, choose **Codex**, **Claude Code** or **Cursor**, and select **Copy setup prompt**. Paste it into the selected agent on your machine. It configures a user-level MCP connection and installs the [Postdock skill](public/skills/postdock/SKILL.md) from `{APP_URL}/skills/postdock/SKILL.md`. The skill is public and contains no credentials.
 
-Set `POSTDOCK_MCP_TOKEN` privately in the environment that launches your agent. Use the server’s `MCP_TOKEN` value. Never paste it into chat. Restart the client if needed, then ask it to use Postdock to list your connected accounts. A successful `list_accounts` response confirms access even when the list is empty. Verification sends no posts.
+For Codex, follow the browser sign-in steps below. For Claude Code and Cursor, set `POSTDOCK_MCP_TOKEN` privately in the environment that launches your agent using the server’s `MCP_TOKEN` value. Keep it out of chat and restart the client if needed. For every client, ask it to use Postdock to list your connected accounts. A successful `list_accounts` response confirms access even when the list is empty.
 
 The dashboard also provides a prompt preview, a skill download and manual configuration for each client. Use HTTPS for remote access. A loopback URL works only when the agent can reach Postdock on the same machine.
 
 ### Manual Codex setup
 
-For Codex, supply `POSTDOCK_MCP_TOKEN` in the client environment and use this configuration.
+Add this entry to your Codex user configuration at `$CODEX_HOME/config.toml` (defaults to `~/.codex/config.toml`), using your Postdock URL. When switching an existing bearer-token setup to OAuth, remove `bearer_token_env_var` from the Postdock entry.
 
 ```toml
 [mcp_servers.postdock]
 url = "http://localhost:3467/mcp"
-bearer_token_env_var = "POSTDOCK_MCP_TOKEN"
+
+[mcp_servers.postdock.oauth]
+client_id = "postdock-codex"
+callback_url = "http://127.0.0.1/callback"
 ```
 
-Verify with `list_accounts`. To test without sending, call `save_post` with the following input and confirm the returned ID in `list_posts`.
+Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View and schedule** to view accounts and posts, create drafts and schedule future posts, or **View only** to browse. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
+
+Verify with `list_accounts` only. Once verified, you can try creating a private draft with `save_post` if you approved write access. Confirm the returned ID in `list_posts`.
 
 ```json
 {"channel":"linkedin","kind":"text","action":"draft","body":"Private test draft"}

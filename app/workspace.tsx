@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/select";
 import { DashboardLoading } from "./dashboard-loading";
 import { CommentTriggerFields, readCommentTrigger } from "./comment-trigger";
+import { PublicRepliesFields, readPublicReplies } from "./public-replies";
 import { MediaLibrary } from "./media-library";
 import { Icon } from "./art";
 import { Navigation } from "./navigation";
@@ -523,7 +524,7 @@ export function Dashboard(props: Props) {
           mediaId,
           profileWide: enabled && !mediaId,
           dm: value("dm"),
-          reply: value("reply"),
+          publicReplies: readPublicReplies(form),
           enabled,
         })
       )
@@ -811,10 +812,7 @@ export function Dashboard(props: Props) {
                     )}
                     <CommentTriggerFields keyword={rule?.keyword} trigger={rule?.trigger} />
 
-                    <label>
-                      Public reply
-                      <Textarea name="reply" defaultValue={rule?.reply ?? ""} />
-                    </label>
+                    <PublicRepliesFields replies={rule?.publicReplies ?? (rule?.reply ? [rule.reply] : undefined)} />
                     <label>
                       Private message
                       <Textarea name="dm" placeholder="Here are the links: https://example.com/…" defaultValue={rule?.dm ?? ""} />

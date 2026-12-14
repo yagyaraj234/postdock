@@ -4,7 +4,7 @@ import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
 import { posts, rules, ruleRequests, type Rule } from "./schema";
-import { carouselLimit, channels, postKinds, postLimit, statuses } from "./channels";
+import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
 import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
 import { wake } from "./queue";
@@ -23,8 +23,13 @@ const messages = {
   reply: z.string().trim().min(1).max(1000).optional(),
   dm: z.string().trim().min(1).max(1000).optional(),
 };
-function checkMessages({ reply, dm }: { reply?: string; dm?: string }, enabled: boolean) {
-  if (!reply && !dm) throw new InputError("Write a public reply or a private message.");
+export const publicRepliesInput = z.array(messages.reply.unwrap()).max(publicReplyLimit).optional();
+function checkMessages(
+  { reply, publicReplies, dm }: { reply?: string; publicReplies?: string[]; dm?: string },
+  enabled: boolean,
+) {
+  if (reply && publicReplies !== undefined) throw new InputError("Provide either reply or publicReplies.");
+  if (!reply && !publicReplies?.length && !dm) throw new InputError("Write a public reply or a private message.");
   if (enabled && (!process.env.INSTAGRAM_APP_SECRET || !process.env.INSTAGRAM_VERIFY_TOKEN))
     throw new InputError("Set up Instagram webhooks before enabling this rule.");
 }
@@ -206,6 +211,7 @@ export const ruleInput = z.strictObject({
   ...messages,
   keyword: keyword.optional(),
   trigger: commentTrigger.optional(),
+  publicReplies: publicRepliesInput,
   mediaId: instagramMediaId.optional(),
   profileWide: z.boolean().optional().describe("Set true to target all posts and Reels. Omit mediaId."),
   enabled: z.boolean(),
@@ -214,14 +220,14 @@ export async function saveRule(
   input: z.infer<typeof ruleInput>,
   { publishedPost = false }: { publishedPost?: boolean } = {},
 ) {
-  const { id, revision, requestId, accountId, keyword, trigger, mediaId, profileWide, reply, dm, enabled } =
+  const { id, revision, requestId, accountId, keyword, trigger, mediaId, profileWide, reply, publicReplies, dm, enabled } =
     ruleInput.parse(input);
   const edit = editTarget(id, revision, "list_rules");
   if (publishedPost && !mediaId) throw new InputError("Choose a published Instagram post.");
   if (mediaId && profileWide) throw new InputError("Choose either mediaId or profileWide.");
   if (enabled && !mediaId && !profileWide)
     throw new InputError("Provide a mediaId or set profileWide to true for all posts and Reels.");
-  checkMessages({ reply, dm }, enabled);
+  checkMessages({ reply, publicReplies, dm }, enabled);
   const data = {
     accountId,
     keyword: ruleKeyword(keyword, trigger),
@@ -230,6 +236,7 @@ export async function saveRule(
     dm: dm ?? null,
     enabled,
     ...(trigger && { trigger }),
+    ...(publicReplies !== undefined && { publicReplies }),
   };
   const [rule] = await db.transaction(async (tx) => {
     const target = publishedPost && mediaId
@@ -240,7 +247,13 @@ export async function saveRule(
       await requireAccount(accountId, "instagram", tx, { allowInactive: !enabled });
       return tx
         .update(rules)
-        .set({ ...data, trigger: trigger ?? null, reply: publishedPost ? undefined : data.reply, revision: edit.nextRevision })
+        .set({
+          ...data,
+          trigger: trigger ?? null,
+          reply: publishedPost && publicReplies === undefined ? undefined : data.reply,
+          publicReplies: publishedPost ? publicReplies : publicReplies ?? null,
+          revision: edit.nextRevision,
+        })
         .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision), target))
         .returning();
     }
@@ -269,7 +282,8 @@ export async function saveRule(
   return rule;
 }
 export const commentDmInput = ruleInput.pick({
-  id: true, revision: true, accountId: true, requestId: true, keyword: true, trigger: true, enabled: true,
+  id: true, revision: true, accountId: true, requestId: true, keyword: true, trigger: true,
+  enabled: true, publicReplies: true,
 }).extend({
   postId: z.union([instagramMediaId, z.uuid().toLowerCase()]),
   dm: messages.dm.unwrap(),

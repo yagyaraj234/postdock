@@ -95,7 +95,7 @@ export async function POST(req: Request) {
   );
   if (manageReplies) tool(
     "set_instagram_comment_dm",
-    "Create, edit or pause a private reply rule for one published Instagram post. Supply accountId and postId from list_posts (Postdock UUID) or list_instagram_media (numeric ID). Set trigger to {type: keywords, keywords: [...]}, {type: any_comment}, or supply a single keyword. Set enabled only with approval. For a new rule provide a fresh requestId UUID, reused only for identical retries. To edit or pause, omit requestId and supply the id and revision reviewed in list_rules.",
+    "Create, edit or pause a private reply rule for one published Instagram post. Supply accountId and postId from list_posts (Postdock UUID) or list_instagram_media (numeric ID). Set trigger to {type: keywords, keywords: [...]}, {type: any_comment}, or supply a single keyword. Optional publicReplies supplies variations; one is sent after the DM receipt. Send [] to clear public replies, or omit it to preserve them on edits. Set enabled only with approval. For a new rule provide a fresh requestId UUID, reused only for identical retries. To edit or pause, omit requestId and supply the id and revision reviewed in list_rules.",
     commentDmInput.extend({ accountId }),
     setInstagramCommentDm,
   );

@@ -114,9 +114,10 @@ export async function deliver(id: string) {
           : "Could not prepare delivery. Check the database and media before retrying.";
     return persistOutcome(id, () => failDelivery(claim, detail));
   }
-  const save = () => saveReceipt(revision, remoteId, post.automation);
-  // Disconnect must either cancel the post first or see and pause its new rule.
-  await persistOutcome(id, () => post.automation ? withAccountLock(accountId, save) : save());
+  const save = () => saveReceipt(revision, remoteId, post);
+  // Disconnect must either cancel the delivery first or see its newly created rule or reply.
+  await persistOutcome(id, () => post.automation || post.publicReplyAfterDm
+    ? withAccountLock(accountId, save) : save());
 }
 
 // Recovery in another Next.js bundle must not race a known outcome waiting on Postgres.
@@ -142,20 +143,35 @@ async function persistOutcome(id: string, write: () => Promise<unknown>) {
   }
 }
 
-async function saveReceipt(revision: SQL, remoteId: string, automation: Post["automation"]) {
+async function saveReceipt(revision: SQL, remoteId: string, post: Post) {
+  const { automation, publicReplyAfterDm, commentId, requestId, ruleId, sourceMediaId } = post;
   const publish = (tx: Pick<typeof db, "update">) => tx
     .update(posts)
     .set({ status: "published", remoteId, updatedAt: new Date() })
     .where(and(revision, eq(posts.status, "sending")))
     .returning({ accountId: posts.accountId });
-  // The receipt and its media-specific rule must become visible together.
-  const [published] = automation
+  // Follow-up work is only eligible when the receipt commits.
+  const [published] = automation || publicReplyAfterDm
     ? await db.transaction(async (tx) => {
         const rows = await publish(tx);
         const accountId = rows[0]?.accountId;
-        if (accountId) {
+        if (accountId && automation) {
           const { keyword, reply, dm } = automation;
           await tx.insert(rules).values({ accountId, keyword, reply, dm, enabled: true, mediaId: remoteId });
+        }
+        if (accountId && post.kind === "private" && publicReplyAfterDm && commentId && requestId) {
+          await tx.insert(posts).values({
+            accountId,
+            channel: "instagram",
+            kind: "reply",
+            body: publicReplyAfterDm,
+            commentId,
+            ruleId,
+            sourceMediaId,
+            status: "scheduled",
+            scheduledAt: new Date(),
+            requestId: requestId.replace(/:private$/, ":reply"),
+          }).onConflictDoNothing();
         }
         return rows;
       })

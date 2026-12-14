@@ -134,6 +134,13 @@
       "when": 1797259117261,
       "tag": "0018_safe_r2_media_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797259379174,
+      "tag": "0019_preserve_dispatched_instagram_posts",
+      "breakpoints": true
     }
   ]
 }

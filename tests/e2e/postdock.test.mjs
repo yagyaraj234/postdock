@@ -277,8 +277,22 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.deepEqual(retained.automation, automation);
   assert.deepEqual(retained.mediaUrls, carousel.mediaUrls);
   assert.equal(retained.isAiGenerated, true);
+  await assert.rejects(codexCall(replies, "save_post", {
+    ...replyEdit, revision: retained.revision, action: "draft", automation,
+  }), /only scheduled or immediate/i);
+  const privateDraft = await codexCall(codex, "save_post", {
+    ...replyEdit, revision: retained.revision, action: "draft",
+  });
+  assert.equal(privateDraft.status, "draft");
+  assert.deepEqual(privateDraft.automation, automation);
+  assert.deepEqual(await codexCall(replies, "list_rules"), []);
+  const rescheduled = await codexCall(codex, "save_post", {
+    ...replyEdit, revision: privateDraft.revision, action: "schedule", scheduledAt: carousel.scheduledAt,
+  });
+  assert.equal(rescheduled.status, "scheduled");
+  assert.deepEqual(rescheduled.automation, automation);
   const cleared = await codexCall(replies, "save_post", {
-    ...replyEdit, revision: retained.revision, automation: null, isAiGenerated: false,
+    ...replyEdit, revision: rescheduled.revision, automation: null, isAiGenerated: false,
   });
   assert.equal(cleared.automation, null);
   assert.equal(cleared.isAiGenerated, false);
@@ -1681,6 +1695,73 @@ test("MCP schedules a Reel directly from private R2 and cleans up after the publ
     await start();
   }
 });
+
+for (const outcome of ["confirmed", "rate-limit", "lost-receipt"]) {
+  test("Instagram disconnect preserves an in-flight publication with outcome " + outcome, async () => {
+    const storage = await privateR2();
+    const release = environment.RECEIPTS + ".instagram-release";
+    const countPublishes = () => deliveries().filter(({ path }) => path?.endsWith("/media_publish")).length;
+    await stop();
+    try {
+      await start({ ...storage.env, INSTAGRAM_PUBLISH_GATE: outcome });
+      const account = await connect("instagram");
+      const automation = { trigger: { type: "any_comment" }, dm: "The link", enabled: true };
+      const body = Buffer.from("000000186674797069736f6d0000000069736f6d6d703431", "hex");
+      const upload = await call("prepare_media_upload", { accountId: account.id, contentType: "video/mp4", sizeBytes: body.length });
+      assert.equal((await fetch(upload.uploadUrl, { method: "PUT", headers: upload.uploadHeaders, body })).status, 200);
+      const pending = await call("save_post", {
+        channel: "instagram", kind: "image", body: "Future photo", mediaUrl: "https://example.test/photo.jpg",
+        accountId: account.id, action: "schedule", scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
+      });
+      const input = {
+        channel: "instagram", kind: "video", body: "In-flight private Reel", accountId: account.id,
+        action: "publish", requestId: randomUUID(), mediaUploadToken: upload.uploadToken, automation,
+      };
+      const post = await call("save_post", input);
+      await eventually(() => countPublishes() === 1);
+      const sending = await status(post.id, "sending");
+      assert.ok(sending.instagramPublishStartedAt);
+      await call("disconnect_account", { id: account.id });
+      assert.equal((await status(pending.id, "cancelled")).status, "cancelled");
+      const disconnected = await status(post.id, "sending");
+      assert.equal(disconnected.instagramDispatchDisconnected, true);
+      assert.equal((await connect("instagram")).id, account.id);
+      writeFileSync(release, "continue");
+
+      if (outcome === "confirmed") {
+        const published = await status(post.id, "published");
+        assert.equal(published.remoteId, "701");
+        assert.ok(Date.parse(published.r2CleanupAt) >= Date.parse(upload.expiresAt) + 60_000);
+        const rules = await call("list_rules");
+        assert.equal(rules.length, 1);
+        assert.equal(rules[0].mediaId, "701");
+        assert.equal(rules[0].enabled, false);
+        assert.equal((await call("save_post", input)).id, post.id);
+        assert.equal((await call("list_rules")).length, 1);
+      } else if (outcome === "rate-limit") {
+        const cancelled = await status(post.id, "cancelled");
+        assert.equal(cancelled.instagramContainerStatus, "REJECTED");
+        assert.equal(cancelled.retryAt, null);
+        assert.deepEqual(await call("list_rules"), []);
+      } else {
+        const failed = await status(post.id, "failed");
+        assert.equal(failed.remoteId, null);
+        assert.ok(failed.instagramReconcileAt);
+        const checked = await call("reconcile_instagram_publish", {
+          id: post.id, accountId: account.id, revision: failed.revision,
+        });
+        assert.equal(checked.instagramContainerStatus, "FINISHED");
+        assert.deepEqual(await call("list_rules"), []);
+      }
+      assert.equal(countPublishes(), 1);
+    } finally {
+      await stop();
+      rmSync(release, { force: true });
+      await storage.close();
+      await start();
+    }
+  });
+}
 
 test("MCP recovers definitively unpublished private assets and safely discards unattached uploads", async () => {
   let deleteAllowed = false;

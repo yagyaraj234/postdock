@@ -122,7 +122,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const sameAccount = !!previous && (previous.accountId ?? undefined) === accountId && previous.channel === channel;
   const sameMedia = sameAccount && previous.kind === kind;
   const isAiGenerated = parsed.isAiGenerated ?? (sameAccount && channel === "instagram" && kind !== "text" && previous.isAiGenerated);
-  const automation = parsed.automation === undefined && !draft && sameAccount
+  const automation = parsed.automation === undefined && sameAccount
     ? previous.automation : parsed.automation;
   const tokens = mediaUploadTokens ?? (mediaUploadToken ? [mediaUploadToken] : []);
   const keepMedia = sameMedia && parsed.mediaUrl === undefined && parsed.mediaUrls === undefined && !tokens.length;
@@ -147,7 +147,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (new Set(mediaIds).size !== mediaIds.length)
     throw new InputError("Upload a separate copy for each carousel slide.");
   const retainedUpload = keepMedia ? previous.r2Media : null;
-  if (automation && (draft || channel !== "instagram"))
+  if (automation && (channel !== "instagram" || (draft && parsed.automation)))
     throw new InputError("Only scheduled or immediate Instagram posts can enable replies.");
   if (kind === "carousel") {
     if (channel !== "instagram" || mediaUrl)

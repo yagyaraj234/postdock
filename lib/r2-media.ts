@@ -135,10 +135,16 @@ export async function inspectR2Upload(upload: ReturnType<typeof readR2Upload>): 
   } catch (error) {
     if (error instanceof R2StorageLocationError) return { status: "storage_mismatch", message: error.message };
     if (error instanceof InputError) return { status: "unavailable", message: error.message };
-    const code = (error as { $metadata?: { httpStatusCode?: number } } | null)?.$metadata?.httpStatusCode;
-    if (code === 404) return upload.expiresAt.getTime() <= Date.now()
-      ? { status: "expired", message: "Upload not found in R2 and its PUT window has expired. Request a new upload." }
-      : { status: "missing", message: "Upload not found in R2. Finish the PUT and check this upload again." };
+    const serviceError = error as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } } | null;
+    if (serviceError?.name === "NoSuchBucket" || serviceError?.Code === "NoSuchBucket")
+      return { status: "unavailable", message: "R2 could not find the configured bucket. Check the server's bucket configuration." };
+    const code = serviceError?.$metadata?.httpStatusCode;
+    if (code === 404) {
+      const bucketHint = " If multiple uploads are missing, check the server's bucket configuration.";
+      return upload.expiresAt.getTime() <= Date.now()
+        ? { status: "expired", message: "Upload not found in R2 and its PUT window has expired. Request a new upload." + bucketHint }
+        : { status: "missing", message: "Upload not found in R2. Finish the PUT and check this upload again." + bucketHint };
+    }
     if (code === 401 || code === 403) return { status: "permission_denied", message: "R2 denied permission to read this upload. Check the server's bucket credentials." };
     if (code === 412 || code === 416) return invalid("The R2 object changed or has an invalid header. Prepare a new upload.");
     if (code === undefined || code === 408 || code === 429 || code >= 500)

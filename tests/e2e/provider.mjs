@@ -153,7 +153,17 @@ globalThis.fetch = async (input, options = {}) => {
     }
     if (/\/(700|720|800)$/.test(path)) {
       if (path.endsWith("/800")) record({ fixtureVideoReady: true });
-      return json({ [url.searchParams.get("fields")]: "FINISHED" });
+      const fields = url.searchParams.get("fields");
+      if (fields === "id,status_code") return json({ id: path.split("/").at(-1), status_code: "FINISHED" });
+      return json({ [fields]: "FINISHED" });
+    }
+    if (path.endsWith("/media_publish") && process.env.INSTAGRAM_PUBLISH_GATE && body.get("creation_id") === "700") {
+      record({ path, creation_id: "700" });
+      while (!existsSync(process.env.RECEIPTS + ".instagram-release")) await wait(25);
+      const outcome = process.env.INSTAGRAM_PUBLISH_GATE;
+      if (outcome === "rate-limit") return new Response(null, { status: 429 });
+      if (outcome === "lost-receipt") return new Response(null, { status: 503 });
+      return json({ id: "701" });
     }
     if (path.endsWith("/media_publish") && body.get("creation_id") === "720") {
       record({ path, creation_id: "720" });

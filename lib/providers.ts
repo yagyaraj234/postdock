@@ -230,11 +230,16 @@ async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortS
     params.media_type = "CAROUSEL";
     params.children = children.join(",");
   } else {
-    const asset = privateMedia?.[0];
+    const asset = privateMedia?.find(({ role }) => role !== "cover");
     const mediaUrl = asset ? await signR2Media(asset.id, asset.locationId) : post.mediaUrl;
     if (mediaUrl) params[kind + "_url"] = mediaUrl;
   }
-  if (ig && kind === "video") params.media_type = "REELS";
+  if (ig && kind === "video") {
+    params.media_type = "REELS";
+    const cover = privateMedia?.find(({ role }) => role === "cover");
+    const coverUrl = cover ? await signR2Media(cover.id, cover.locationId) : post.coverUrl;
+    if (coverUrl) params.cover_url = coverUrl;
+  }
   if (ig && isAiGenerated) params.is_ai_generated = "true";
   const creation_id = await createContainer(params);
   if (ig && !/^\d{1,50}$/.test(creation_id)) throw new InputError("Instagram did not return a valid container ID.");

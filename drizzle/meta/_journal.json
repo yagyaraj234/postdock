@@ -141,6 +141,13 @@
       "when": 1797259379174,
       "tag": "0019_preserve_dispatched_instagram_posts",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797263579429,
+      "tag": "0020_instagram_reel_cover",
+      "breakpoints": true
     }
   ]
 }

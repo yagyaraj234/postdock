@@ -3,11 +3,12 @@ import { z } from "zod";
 import { eq, and, desc, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
-import { posts, r2MediaDiscards, rules, ruleRequests, type Rule } from "./schema";
+import { posts, r2MediaDiscards, rules, ruleRequests, type Post, type Rule } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
 import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
+import { checkReelCover } from "./media";
 import { inspectR2Upload, prepareR2Upload, r2UploadInput, readR2Upload, verifyR2Upload } from "./r2-media";
 import { lockR2Media } from "./r2-recovery";
 import { wake } from "./queue";
@@ -84,6 +85,10 @@ export const postInput = z.object({
     publicReplies: publicRepliesInput,
   }).nullable().optional(),
   mediaUrl: mediaLink.nullable().optional(),
+  coverUrl: mediaLink.nullable().optional()
+    .describe("Instagram Reel only. Public HTTPS JPEG cover. Pass null to remove any cover, or omit both cover fields to keep it."),
+  coverUploadToken: mediaToken.optional()
+    .describe("Instagram Reel only. Completed JPEG upload token for the cover. Omit coverUrl."),
   mediaUploadToken: mediaToken.optional()
     .describe("For one Instagram JPEG or video, pass its completed R2 upload token. Omit mediaUrl."),
   mediaUploadTokens: z.array(mediaToken).min(1).max(carouselLimit).optional()
@@ -96,7 +101,7 @@ export const postInput = z.object({
 });
 export async function savePost(input: z.infer<typeof postInput>, expectedAccountId?: string) {
   const parsed = postInput.parse(input);
-  const { id, revision, requestId, mediaUploadToken, mediaUploadTokens } = parsed;
+  const { id, revision, requestId, mediaUploadToken, mediaUploadTokens, coverUploadToken } = parsed;
   const edit = editTarget(id, revision, "list_posts");
   if (edit && requestId) throw new InputError("Omit requestId when editing a post.");
   if (edit && expectedAccountId && parsed.accountId !== expectedAccountId)
@@ -128,6 +133,12 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const keepMedia = sameMedia && parsed.mediaUrl === undefined && parsed.mediaUrls === undefined && !tokens.length;
   const mediaUrl = keepMedia ? previous.mediaUrl ?? undefined : parsed.mediaUrl ?? undefined;
   const mediaUrls = keepMedia ? previous.mediaUrls ?? undefined : parsed.mediaUrls;
+  const keepCover = sameMedia && parsed.coverUrl === undefined && !coverUploadToken;
+  const coverUrl = keepCover ? previous.coverUrl : parsed.coverUrl ?? null;
+  if ((coverUrl || coverUploadToken) && (channel !== "instagram" || kind !== "video"))
+    throw new InputError("A cover image is only available for an Instagram Reel.");
+  if (coverUploadToken && (!accountId || parsed.coverUrl !== undefined))
+    throw new InputError("For a private cover, choose an Instagram account and omit coverUrl.");
   if (tokens.length && (channel !== "instagram" || !accountId || mediaUrl || mediaUrls ||
     (mediaUploadTokens ? kind !== "carousel" || mediaUploadToken : kind !== "image" && kind !== "video")))
     throw new InputError("Use one upload token for an Instagram photo or Reel, or ordered upload tokens for a carousel, without media URLs.");
@@ -138,28 +149,36 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
       uploadError(error, kind === "carousel", index);
     }
   }) : [];
-  const uploadedMedia = uploads.map(({ id, contentType, locationId }) => ({
-    id, locationId, kind: contentType === "image/jpeg" ? "image" as const : "video" as const,
+  const retained = previous?.r2Media?.filter(({ role }) => role === "cover" ? keepCover : keepMedia) ?? [];
+  const assets: NonNullable<Post["r2Media"]> = uploads.map(({ id, contentType, locationId }) => ({
+    id, locationId, kind: contentType === "image/jpeg" ? "image" : "video",
   }));
-  if (kind !== "carousel" && uploadedMedia.some((media) => media.kind !== kind))
+  if (kind !== "carousel" && assets.some((media) => media.kind !== kind))
     throw new InputError("Use a JPEG upload for an image or a video upload for a Reel.");
-  const mediaIds = uploadedMedia.map((media) => media.id);
+  assets.push(...retained);
+  if (coverUploadToken && accountId) {
+    const cover = readR2Upload(coverUploadToken, accountId);
+    if (cover.contentType !== "image/jpeg") throw new InputError("Upload a JPEG for the Reel cover.");
+    uploads.push(cover);
+    assets.push({ id: cover.id, locationId: cover.locationId, kind: "image", role: "cover" });
+  }
+  const mediaIds = uploads.map((media) => media.id);
   if (new Set(mediaIds).size !== mediaIds.length)
     throw new InputError("Upload a separate copy for each carousel slide.");
-  const retainedUpload = keepMedia ? previous.r2Media : null;
   if (automation && (channel !== "instagram" || (draft && parsed.automation)))
     throw new InputError("Only scheduled or immediate Instagram posts can enable replies.");
   if (kind === "carousel") {
     if (channel !== "instagram" || mediaUrl)
       throw new InputError("Use mediaUrls for Instagram carousels.");
-    if (!draft && (mediaUrls?.length ?? tokens.length) < 2 && !retainedUpload)
+    if (!draft && (mediaUrls?.length ?? assets.length) < 2)
       throw new InputError("Add at least two slides to the carousel.");
   } else if (mediaUrls !== undefined) {
     throw new InputError("Use mediaUrls only for a carousel.");
   }
   if (isAiGenerated && (channel !== "instagram" || kind === "text"))
     throw new InputError("The AI info label applies to Instagram media posts.");
-  for (const url of mediaUrl ? [mediaUrl] : mediaUrls ?? []) {
+  const urls = mediaUrl ? [mediaUrl] : mediaUrls ?? [];
+  for (const url of coverUrl ? [...urls, coverUrl] : urls) {
     if (url.startsWith("https://")) continue;
     const base = process.env.APP_URL;
     if (!draft || !base || !url.startsWith(base + "/api/media/"))
@@ -168,7 +187,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
   if (!id && !draft && !requestId)
     throw new InputError("Provide a fresh requestId UUID for a new delivery.");
-  if ((kind === "text" && mediaUrl) || (!draft && !mediaUrl && !tokens.length && !retainedUpload &&
+  if ((kind === "text" && mediaUrl) || (!draft && !mediaUrl && !assets.some(({ role }) => role !== "cover") &&
     (kind === "image" || kind === "video")))
     throw new InputError("Provide an HTTPS media URL for images and videos only.");
   if (channel === "instagram" && kind === "text" && !draft)
@@ -187,6 +206,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     body,
     kind,
     mediaUrl: mediaUrl ?? null,
+    coverUrl,
     mediaUrls: mediaUrls ?? null,
     isAiGenerated,
     automation: automation ?? null,
@@ -203,6 +223,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (automation) original.push(JSON.stringify(automation));
   if (kind === "carousel" || isAiGenerated) original.push(JSON.stringify({ mediaUrls, isAiGenerated }));
   if (mediaIds.length) original.push(JSON.stringify(mediaIds));
+  if (coverUrl) original.push(JSON.stringify({ coverUrl }));
   const requestHash =
     requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
   async function existingRequest() {
@@ -217,6 +238,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   }
   const existing = await existingRequest();
   if (existing) return existing;
+  if (coverUrl) await checkReelCover(coverUrl);
   if (automation) {
     ruleKeyword(automation.keyword, automation.trigger);
     checkMessages(automation, true);
@@ -232,10 +254,11 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   }
   const [post] = await db.transaction(async (tx) => {
     if (accountId) await requireAccount(accountId, channel, tx);
-    const r2Media = uploadedMedia.length ? uploadedMedia : retainedUpload;
+    const r2Media = assets.length ? assets : null;
+    const retainedExpiry = retained.length ? previous?.r2UploadExpiresAt : null;
     const r2UploadExpiresAt = uploads.length
-      ? new Date(Math.max(...uploads.map((upload) => +upload.expiresAt)))
-      : retainedUpload ? previous?.r2UploadExpiresAt ?? null : null;
+      ? new Date(Math.max(retainedExpiry?.getTime() ?? 0, ...uploads.map((upload) => +upload.expiresAt)))
+      : retainedExpiry;
     if (mediaIds.length) {
       await lockR2Media(tx, mediaIds);
       const [discarded] = await tx.select({ id: r2MediaDiscards.id }).from(r2MediaDiscards)
@@ -250,10 +273,6 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
         throw new InputError("This upload is already attached to a post. Upload a separate copy for another post.");
       }
     }
-    if (!draft && (kind === "image" || kind === "video") && !mediaUrl && !r2Media?.length)
-      throw new InputError("Provide a public HTTPS media URL or upload the file with prepare_media_upload.");
-    if (!draft && kind === "carousel" && (mediaUrls?.length ?? r2Media?.length ?? 0) < 2)
-      throw new InputError("Add at least two slides to the carousel.");
     if (instagramSchedule) {
       if (target) {
         const [locked] = await tx.select({ id: posts.id }).from(posts).where(target).for("update");

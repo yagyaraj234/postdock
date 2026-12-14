@@ -30,6 +30,15 @@ test("batch duplicates use independent IDs and keep the original request on retr
   assert.equal(new Set(prepareBatch(batch, [...accounts]).map((r) => r.requestId)).size, 30);
 });
 
+test("batch review includes public covers only for Instagram Reels", () => {
+  const reel = { ...post, coverUrl: " https://example.test/cover.jpg " };
+  const rows = [reel, { ...newRow(reel), accountId: "b" }, { ...newRow(reel), kind: "image" as const }];
+  assert.deepEqual(prepareBatch(rows, [...accounts]).map((item) => item.coverUrl),
+    [reel.coverUrl.trim(), undefined, undefined]);
+  assert.throws(() => prepareBatch([{ ...reel, coverUrl: "http://example.test/cover.jpg" }], [...accounts]),
+    /HTTPS cover URL/);
+});
+
 test("batch review rejects invalid destinations, dates, media, limits and duplicate posts", () => {
   for (const change of [
     { accountId: "gone" },

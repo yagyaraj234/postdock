@@ -114,7 +114,7 @@ export async function POST(req: Request) {
   if (canSchedule) {
     tool(
       "recover_post_media",
-      "Move all private assets from a definitively unpublished Instagram post to a new private draft on the same account. Use the id, accountId and revision from list_posts and a fresh requestId UUID. Reuse it only for an identical retry. The resulting draft preserves the media order, caption and AI label setting. Schedule the draft separately when approved.",
+      "Move all private assets from a definitively unpublished Instagram post to a new private draft on the same account. Use the id, accountId and revision from list_posts and a fresh requestId UUID. Reuse it only for an identical retry. The resulting draft preserves the media order, Reel cover, caption and AI label setting. Schedule the draft separately when approved.",
       recoverPostMediaInput.extend({ accountId }),
       recoverPostMedia,
     );
@@ -130,7 +130,7 @@ export async function POST(req: Request) {
     && process.env.AWS_REGION && process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY;
   if (canUploadMedia) tool(
     "prepare_media_upload",
-    "Prepare a direct R2 upload of a JPEG, MP4 or MOV for a connected Instagram account. For PNG photos, convert to JPEG on the machine with the file before uploading. Pass exact sizeBytes and contentType, then PUT the raw bytes to uploadUrl using all uploadHeaders. Keep the signed URL and uploadToken out of chat and logs. For one photo or Reel, pass the returned uploadToken as mediaUploadToken to save_post with kind image or video. For a carousel, upload each asset and pass all tokens in slide order as mediaUploadTokens. Do not pass the uploadUrl as mediaUrl. Uploading alone never schedules a post.",
+    "Prepare a direct R2 upload of a JPEG, MP4 or MOV for a connected Instagram account. For PNG photos, convert to JPEG on the machine with the file before uploading. Pass exact sizeBytes and contentType, then PUT the raw bytes to uploadUrl using all uploadHeaders. Keep the signed URL and uploadToken out of chat and logs. For one photo or Reel, pass the returned uploadToken as mediaUploadToken to save_post with kind image or video. For a Reel cover, upload a separate JPEG and pass its token as coverUploadToken. For a carousel, upload each asset and pass all tokens in slide order as mediaUploadTokens. Do not pass the uploadUrl as mediaUrl. Uploading alone never schedules a post.",
     r2UploadInput.extend({ accountId }),
     prepareInstagramUpload,
   );
@@ -155,7 +155,7 @@ export async function POST(req: Request) {
     );
     tool(
       "save_post",
-      "Create or edit a post. Edits require id and revision from list_posts and preserve omitted settings. To clear a public media URL or carousel list pass null or [] respectively. draft saves privately. schedule queues for ISO scheduledAt. To reschedule a held post, explicitly set action schedule and supply a new future ISO scheduledAt with offset. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
+      "Create or edit a post. Edits require id and revision from list_posts and preserve omitted settings. To clear a public media URL or carousel list pass null or [] respectively. draft saves privately. schedule queues for ISO scheduledAt. To reschedule a held post, explicitly set action schedule and supply a new future ISO scheduledAt with offset. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Instagram Reels use kind video with optional coverUrl or coverUploadToken. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
       postInput,
       savePost,
     );
@@ -173,7 +173,7 @@ export async function POST(req: Request) {
     );
     tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
-    const { id, revision, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt, automation } = postInput.shape;
+    const { id, revision, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, coverUrl, coverUploadToken, isAiGenerated, scheduledAt, automation } = postInput.shape;
     const canEdit = canSchedule;
     const action =
       scope === "draft"
@@ -185,10 +185,10 @@ export async function POST(req: Request) {
       "save_post",
       (canEdit ? "Create or edit a pending post. Edits require its id, revision and current accountId from list_posts. Omitted settings are retained. Edits cannot publish immediately. Allowed actions: " : "Create a new draft only. Allowed actions: ") +
         action.options.join(", ") +
-        ". Include a fresh requestId UUID for new deliveries. For schedule, supply a future ISO scheduledAt with offset. To reschedule held posts, explicitly set action schedule and supply a new future scheduledAt. Instagram carousels use kind carousel and ordered mediaUrls." +
+        ". Include a fresh requestId UUID for new deliveries. For schedule, supply a future ISO scheduledAt with offset. To reschedule held posts, explicitly set action schedule and supply a new future scheduledAt. Instagram carousels use kind carousel and ordered mediaUrls. Instagram Reels use kind video with optional coverUrl or coverUploadToken." +
         (attachReplies ? postAutomationHelp : ""),
       z.strictObject({
-        action: canEdit ? action.optional() : action, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt,
+        action: canEdit ? action.optional() : action, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, coverUrl, coverUploadToken, isAiGenerated, scheduledAt,
         accountId: postAccount,
         ...(canEdit ? { id, revision } : {}),
         ...(attachReplies ? { automation } : {}),

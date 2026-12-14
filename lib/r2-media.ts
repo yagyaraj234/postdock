@@ -3,13 +3,13 @@ import { Readable } from "node:stream";
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { z } from "zod";
+import { instagramJpegLimit } from "./channels";
 import { matchesMediaHeader } from "./media";
 import { appOrigin } from "./origin";
 import { InputError, open, seal } from "./security";
 
 const lifetime = 300;
 const identity = "postdock-r2-upload";
-const maxImageSize = 8_000_000;
 const uuid = z.uuid();
 export const r2UploadInput = z.object({
   contentType: z.enum(["image/jpeg", "video/mp4", "video/quicktime"]),
@@ -50,7 +50,7 @@ function storage(id: string, expectedLocationId: string | typeof newUpload | und
 }
 
 export async function prepareR2Upload(input: z.infer<typeof r2UploadInput> & { accountId: string }) {
-  if (input.contentType === "image/jpeg" && input.sizeBytes > maxImageSize)
+  if (input.contentType === "image/jpeg" && input.sizeBytes > instagramJpegLimit)
     throw new InputError("Instagram JPEG images must be 8 MB or smaller.");
   const id = randomUUID();
   const { client, object, locationId } = storage(id, newUpload);

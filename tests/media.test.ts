@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { listMedia, serveMedia, uploadMedia } from "../lib/media";
+import { checkReelCover, listMedia, serveMedia, uploadMedia } from "../lib/media";
 
 const base = "https://example.test/api/media";
 const png = Buffer.from(
@@ -54,6 +54,9 @@ test("uploads validate signatures and actual bytes, then serve only completed fi
   const jpegPage = await listMedia(new Request(base + "?kind=jpeg"));
   const jpegItems = (await jpegPage.json()).items;
   assert.deepEqual(jpegItems.map((item: { url: string }) => item.url), [(await uploadedJpeg.json()).url]);
+  await checkReelCover(jpegItems[0].url);
+  await assert.rejects(checkReelCover(url), /JPEG/);
+  await assert.rejects(checkReelCover("https://user@example.test/cover.jpg"), /credentials/);
 
   const get = (range: string) => serveMedia(new Request(url, { headers: { range } }), id);
   const head = await serveMedia(new Request(url, { method: "HEAD" }), id);

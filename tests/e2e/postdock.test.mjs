@@ -253,6 +253,23 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.deepEqual(deliveries(), []);
 
   const instagram = await connect("instagram");
+  const reel = {
+    accountId: instagram.id, channel: "instagram", kind: "video", body: "Covered Reel",
+    action: "schedule", scheduledAt: future, requestId: randomUUID(),
+    mediaUrl: "https://example.test/video.mp4", coverUrl: "https://example.test/cover.jpg",
+  };
+  await assert.rejects(codexCall(codex, "save_post", { ...reel, kind: "image" }), /only available.*Reel/i);
+  await assert.rejects(codexCall(codex, "save_post", { ...reel, coverUrl: "http://example.test/cover.jpg" }), /HTTPS/);
+  await assert.rejects(codexCall(codex, "save_post", { ...reel, coverUploadToken: "invalid" }), /omit coverUrl/);
+  const savedReel = await codexCall(codex, "save_post", reel);
+  assert.equal(savedReel.coverUrl, reel.coverUrl);
+  await assert.rejects(codexCall(codex, "save_post", { ...reel, coverUrl: null }), /different post/);
+  const reelEdit = { id: savedReel.id, accountId: instagram.id, revision: savedReel.revision };
+  const revised = await codexCall(codex, "save_post", { ...reelEdit, body: "Revised Reel" });
+  assert.equal(revised.coverUrl, reel.coverUrl);
+  const removed = await codexCall(codex, "save_post", { ...reelEdit, revision: revised.revision, coverUrl: null });
+  assert.equal(removed.coverUrl, null);
+  assert.equal(removed.mediaUrl, reel.mediaUrl);
   const carousel = {
     accountId: instagram.id, channel: "instagram", kind: "carousel", body: "Jobs carousel",
     action: "schedule", scheduledAt: future, requestId: randomUUID(), isAiGenerated: true,
@@ -968,6 +985,38 @@ test("upload requires an owner session and origin, then previews and saves a reu
   assert.equal((await call("list_posts", { status: "draft" }))[0].mediaUrl, link);
 });
 
+test("the Instagram composer uploads and removes a Reel cover independently of the video", async (t) => {
+  await connect("instagram");
+  const page = await open(t);
+  await login(page);
+  await click(page, "New post");
+  const dialog = page.getByRole("dialog");
+  const mediaUrl = "https://example.test/movie.mp4";
+  assert.equal(await field(dialog, "coverUrl").count(), 0);
+  await click(dialog, "Reel");
+  await field(dialog, "body").fill("Custom cover");
+  await field(dialog, "mediaUrl").fill(mediaUrl);
+  const jpeg = await page.evaluate(() => document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), click(dialog, "Upload cover")]);
+  await chooser.setFiles({ name: "cover.jpg", mimeType: "image/jpeg", buffer: Buffer.from(jpeg, "base64") });
+  await dialog.getByAltText("Cover preview").waitFor();
+  const coverUrl = await field(dialog, "coverUrl").inputValue();
+  assert.ok(coverUrl.startsWith(base + "/api/media/") && coverUrl.endsWith(".jpg"));
+  await click(dialog, "Save draft");
+  await row(page, "Custom cover").waitFor();
+  const [draft] = await call("list_posts", { status: "draft" });
+  assert.equal(draft.coverUrl, coverUrl);
+  assert.equal(draft.mediaUrl, mediaUrl);
+
+  await chooseAction(page, "Edit post");
+  assert.equal(await field(dialog, "coverUrl").inputValue(), coverUrl);
+  await click(dialog, "Remove cover");
+  await click(dialog, "Schedule post");
+  const scheduled = await status(draft.id, "scheduled");
+  assert.equal(scheduled.coverUrl, null);
+  assert.equal(scheduled.mediaUrl, mediaUrl);
+});
+
 test("the Instagram composer uploads ordered carousel slides and schedules them with the AI label", async (t) => {
   const profile = await connect("instagram");
   const page = await open(t);
@@ -1595,7 +1644,7 @@ async function privateR2({ beforeVerification, canDelete } = {}) {
   }) };
 }
 
-test("MCP schedules a Reel directly from private R2 and cleans up after the publish receipt", async (t) => {
+test("MCP schedules a Reel, adds a private R2 cover and cleans up both after the publish receipt", async (t) => {
   const storage = await privateR2();
   const sql = postgres(target.href);
   await stop();
@@ -1635,6 +1684,25 @@ test("MCP schedules a Reel directly from private R2 and cleans up after the publ
     assert.equal(scheduled.r2UploadExpiresAt, ticket.expiresAt);
     assert.equal((await call("save_post", input)).id, scheduled.id);
     await assert.rejects(call("save_post", { ...input, requestId: randomUUID() }), /upload.*(?:use|bound|attach)|already/i);
+    const jpeg = Buffer.alloc(16);
+    jpeg.set([0xff, 0xd8, 0xff]);
+    const cover = await call("prepare_media_upload", { accountId: ig.id, contentType: "image/jpeg", sizeBytes: jpeg.length });
+    const coverPut = new URL(cover.uploadUrl);
+    assert.equal((await fetch(coverPut, { method: "PUT", headers: cover.uploadHeaders, body: jpeg })).status, 200);
+    await assert.rejects(call("save_post", { ...input, coverUploadToken: ticket.uploadToken }), /JPEG/);
+    await assert.rejects(call("save_post", { ...input, coverUploadToken: cover.uploadToken }), /different post/);
+    const onlyCover = { ...input, mediaUploadToken: undefined, coverUploadToken: cover.uploadToken, requestId: randomUUID() };
+    await assert.rejects(call("save_post", onlyCover), /media URL/);
+    await assert.rejects(call("save_post", { ...onlyCover, accountId: other.id }), /selected account/);
+    const updated = await call("save_post", {
+      id: scheduled.id, revision: scheduled.revision, accountId: ig.id, coverUploadToken: cover.uploadToken,
+    });
+    assert.deepEqual(updated.r2Media[0], scheduled.r2Media[0]);
+    assert.equal(updated.r2Media[1].role, "cover");
+    assert.equal(updated.r2UploadExpiresAt, cover.expiresAt);
+    await assert.rejects(call("save_post", { ...onlyCover, mediaUrl: "https://example.test/another.mp4" }), /already attached/);
+    const revised = await call("save_post", { id: updated.id, revision: updated.revision, body: "Revised Reel" });
+    assert.deepEqual(revised.r2Media, updated.r2Media);
     assert.ok(storage.objects.has(put.pathname));
     assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));
 
@@ -1643,14 +1711,17 @@ test("MCP schedules a Reel directly from private R2 and cleans up after the publ
     await start(storage.env);
     const published = await status(scheduled.id, "published");
     assert.equal(published.remoteId, "701");
-    assert.ok(Date.parse(published.r2CleanupAt) >= Date.parse(ticket.expiresAt));
+    assert.ok(Date.parse(published.r2CleanupAt) >= Date.parse(cover.expiresAt));
     const reel = deliveries().filter(({ media_type }) => media_type === "REELS");
     assert.equal(reel.length, 1);
     assert.equal(reel[0].video_url, put.origin + put.pathname);
+    assert.equal(reel[0].cover_url, coverPut.origin + coverPut.pathname);
     assert.deepEqual(storage.requests.filter(({ method, range }) => method === "GET" && !range), [
       { method: "GET", path: put.pathname, range: undefined, signed: true },
+      { method: "GET", path: coverPut.pathname, range: undefined, signed: true },
     ]);
     assert.ok(storage.objects.has(put.pathname));
+    assert.ok(storage.objects.has(coverPut.pathname));
 
     await stop();
     await sql`update posts set r2_upload_expires_at = now() - interval '2 minutes', r2_cleanup_at = now() - interval '1 second' where id = ${scheduled.id}`;
@@ -1680,14 +1751,14 @@ test("MCP schedules a Reel directly from private R2 and cleans up after the publ
     assert.equal(cleaned.r2CleanupError, null);
     assert.equal(cleaned.remoteId, "701");
     assert.equal(deliveries().filter(({ media_type }) => media_type === "REELS").length, 1);
-    assert.ok(!storage.objects.has(put.pathname));
-    assert.equal(storage.requests.filter(({ method }) => method === "DELETE").length, 1);
+    assert.equal(storage.objects.size, 0);
+    assert.equal(storage.requests.filter(({ method }) => method === "DELETE").length, 2);
     const page = await open(t);
     await login(page);
     await tab(page, "Published");
-    const post = row(page, input.body);
+    const post = row(page, revised.body);
     await post.getByText("Private media deleted from R2").waitFor();
-    assert.equal(await button(post, "Copy caption to draft").count(), 1);
+    assert.equal(await button(post, "Copy without private media").count(), 1);
   } finally {
     await stop();
     await storage.close();
@@ -1834,6 +1905,26 @@ test("MCP recovers definitively unpublished private assets and safely discards u
       action: "schedule", scheduledAt: input.scheduledAt });
     assert.deepEqual(rescheduled.r2Media, draft.r2Media);
     assert.equal(deliveries().length, 0);
+
+    const cover = await upload();
+    const reel = {
+      channel: "instagram", accountId: ig.id, action: "schedule", scheduledAt: input.scheduledAt,
+      requestId: randomUUID(), kind: "video", body: "Recover this Reel",
+      mediaUrl: "https://example.test/reel.mp4", coverUploadToken: cover.expired,
+    };
+    const [created, retry] = await Promise.all([call("save_post", reel), call("save_post", reel)]);
+    assert.equal(created.id, retry.id);
+    assert.equal(created.r2Media[0].role, "cover");
+    const cancelledReel = await call("cancel_post", { id: created.id, revision: created.revision });
+    const recovered = await call("recover_post_media", {
+      id: created.id, revision: cancelledReel.revision, accountId: ig.id, requestId: randomUUID(),
+    });
+    assert.equal(recovered.mediaUrl, reel.mediaUrl);
+    assert.deepEqual(recovered.r2Media, created.r2Media);
+    const cleared = await call("save_post", { id: recovered.id, revision: recovered.revision, coverUrl: null });
+    assert.equal(cleared.mediaUrl, reel.mediaUrl);
+    assert.equal(cleared.r2Media, null);
+    assert.equal(cleared.r2UploadExpiresAt, null);
 
     const verifying = Promise.withResolvers();
     const resumeVerification = Promise.withResolvers();
@@ -3148,7 +3239,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
   ]);
   for (const { name, inputSchema } of tools) {
     for (const field of Object.keys(inputSchema.properties))
-      if (!(name === "save_post" && ["mediaUploadToken", "mediaUploadTokens"].includes(field))
+      if (!(name === "save_post" && ["mediaUploadToken", "mediaUploadTokens", "coverUploadToken"].includes(field))
         && !(name === "discard_media_upload" && field === "mediaUploadToken"))
         assert.doesNotMatch(field, /token|password|secret|credential/i);
   }

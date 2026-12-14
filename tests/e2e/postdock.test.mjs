@@ -2570,3 +2570,80 @@ test("HTTPS configuration marks the owner session secure", async (t) => {
     await start();
   }
 });
+
+test("Codex rotates refresh tokens and the owner can revoke a grant", async (t) => {
+  const page = await open(t);
+  const redirect_uri = "http://127.0.0.1:9372/callback";
+  const resource = base + "/mcp";
+  const client_id = "postdock-codex";
+  await page.route(redirect_uri + "**", (route) => route.fulfill({ body: "Return to Codex" }));
+  const post = (path, body) => fetch(base + path, { method: "POST", body: new URLSearchParams(body) });
+  async function authorize() {
+    const code_verifier = secret();
+    const request = {
+      response_type: "code", client_id, redirect_uri, resource, state: secret(),
+      code_challenge: createHash("sha256").update(code_verifier).digest("base64url"),
+      code_challenge_method: "S256",
+    };
+    await page.goto(base + "/oauth/authorize?" + new URLSearchParams(request));
+    if (await button(page, "Sign in").count()) {
+      await field(page, "email").fill(environment.OWNER_EMAIL);
+      await field(page, "password").fill(environment.OWNER_PASSWORD);
+      await click(page, "Sign in");
+    }
+    await click(page, "Approve");
+    await page.waitForURL(redirect_uri + "**");
+    const code = new URL(page.url()).searchParams.get("code");
+    assert.ok(code);
+    const response = await post("/oauth/token", {
+      grant_type: "authorization_code", code, code_verifier, client_id, redirect_uri, resource,
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const refresh = (refresh_token, requestedResource = resource) => post("/oauth/token", {
+    grant_type: "refresh_token", refresh_token, client_id, resource: requestedResource,
+  });
+  const initialize = (token) => fetch(resource, {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "initialize",
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "codex", version: "1" } },
+    }),
+  });
+
+  const first = await authorize();
+  assert.ok(first.refresh_token);
+  assert.equal((await refresh(first.refresh_token, base + "/accounts")).status, 400);
+  const rotation = await refresh(first.refresh_token);
+  assert.equal(rotation.status, 200);
+  const second = await rotation.json();
+  assert.notEqual(second.access_token, first.access_token);
+  assert.notEqual(second.refresh_token, first.refresh_token);
+  assert.equal((await initialize(first.access_token)).status, 401);
+  assert.equal((await initialize(second.access_token)).status, 200);
+  assert.equal((await refresh(first.refresh_token)).status, 400);
+  assert.equal((await refresh(second.refresh_token)).status, 400);
+  assert.equal((await initialize(second.access_token)).status, 401);
+
+  const third = await authorize();
+  await page.goto(base + "/mcp-server");
+  const grants = page.getByRole("region", { name: "Codex access" });
+  await button(grants, "Revoke Codex access").first().click();
+  await eventually(async () => (await initialize(third.access_token)).status === 401);
+  assert.equal((await refresh(third.refresh_token)).status, 400);
+
+  const fourth = await authorize();
+  const revocation = { client_id, token: fourth.refresh_token, token_type_hint: "refresh_token" };
+  assert.equal((await post("/oauth/revoke", revocation)).status, 200);
+  assert.equal((await post("/oauth/revoke", revocation)).status, 200);
+  assert.equal((await initialize(fourth.access_token)).status, 401);
+  assert.equal((await refresh(fourth.refresh_token)).status, 400);
+
+  const fifth = await authorize();
+  const concurrent = await Promise.all([refresh(fifth.refresh_token), refresh(fifth.refresh_token)]);
+  assert.deepEqual(concurrent.map((response) => response.status).sort(), [200, 400]);
+  const replayed = await concurrent.find((response) => response.ok).json();
+  assert.equal((await initialize(replayed.access_token)).status, 401);
+});

@@ -78,6 +78,13 @@
       "when": 1797250550674,
       "tag": "0010_mcp_oauth_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797250792541,
+      "tag": "0011_mcp_oauth_refresh_tokens",
+      "breakpoints": true
     }
   ]
 }

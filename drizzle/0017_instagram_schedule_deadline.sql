@@ -1,0 +1,1 @@
+ALTER TABLE "posts" ADD COLUMN "hold_after" timestamp with time zone;

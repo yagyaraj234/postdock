@@ -280,9 +280,7 @@ export function Planner() {
                   </b>
                   <small>
                     <span className="status" data-state={p.status}>
-                      {unconfirmed(p)
-                        ? "Unconfirmed"
-                        : p.status}
+                      {unconfirmed(p) ? "Unconfirmed" : p.status === "held" ? "Held" : p.status}
                     </span>{" "}
                     {(p.scheduledAt ?? p.updatedAt).toLocaleString()}
                     {p.remoteId && " · ID " + p.remoteId}
@@ -309,10 +307,11 @@ export function Planner() {
                     </Button>
                   )}
                 </div>
-                {["draft", "scheduled"].includes(p.status) && (
+                {["draft", "scheduled", "held"].includes(p.status) && (
                   <RowActions
                     kind="post"
                     edit={!canPost || p.commentId ? undefined : () => compose(p)}
+                    editLabel={p.status === "held" ? "Reschedule" : undefined}
                     remove={() => setRemoval({ action: "cancel", id: p.id, revision: p.revision, name: p.body })}
                   />
                 )}

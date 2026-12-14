@@ -6,6 +6,7 @@ import {
   approveMcp,
   authorizationRequest,
   consentCallback,
+  mcpGrantScope,
   oauthIssuer,
   type AuthorizationRequest,
 } from "../../../lib/mcp-oauth";
@@ -17,10 +18,10 @@ async function consent(request: AuthorizationRequest, data: FormData) {
   if ((await headers()).get("origin") !== oauthIssuer() || !(await signedIn())) redirect("/oauth/authorize");
   const decision = data.get("decision");
   if (decision === "deny") redirect(consentCallback(request, { error: "access_denied" }));
-  const scope = data.get("scope");
-  if (decision !== "approve" || (scope !== "read" && scope !== "schedule"))
+  const scope = mcpGrantScope.safeParse(data.get("scope"));
+  if (decision !== "approve" || !scope.success)
     redirect(consentCallback(request, { error: "invalid_request" }));
-  const code = await approveMcp(request, scope);
+  const code = await approveMcp(request, scope.data);
   redirect(consentCallback(request, code ? { code } : { error: "invalid_request" }));
 }
 
@@ -65,6 +66,22 @@ export default async function Authorize({
                   <span id="schedule-label">View and schedule</span>
                   <span id="schedule-description" className="block text-sm text-muted-foreground">
                     View accounts, posts, media and automations. Create drafts and schedule future posts.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="scope"
+                  value="schedule_with_replies"
+                  className="mt-1 accent-primary"
+                  aria-labelledby="replies-label"
+                  aria-describedby="replies-description"
+                />
+                <span>
+                  <span id="replies-label">Schedule with comment replies</span>
+                  <span id="replies-description" className="block text-sm text-muted-foreground">
+                    View and schedule posts. Attach automatic public replies or private messages to newly scheduled Instagram posts.
                   </span>
                 </span>
               </label>

@@ -91,6 +91,7 @@ test(
     assert.equal(calls.length, 0);
     await cancelPost(post);
     await assert.rejects(savePost({ ...image, id: post.id, revision: post.revision }));
+    const expectedMessage = "Here are the links:\nhttps://example.org/job-one\nhttps://example.org/job-two";
     for (const account of [profiles[0], a])
       await saveRule({
         requestId: randomUUID(),
@@ -98,7 +99,7 @@ test(
         keyword: "link",
         mediaId: "20",
         reply: "yes",
-        dm: "here",
+        dm: account.id === a.id ? expectedMessage : "https://example.org/other-account",
         enabled: true,
       });
     function hook(secret: string, media = "20", from = "42", id = "7") {
@@ -110,7 +111,12 @@ test(
             changes: [
               {
                 field: "comments",
-                value: { id, text: "LINK please", media: { id: media }, from: { id: from } },
+                value: {
+                  id,
+                  text: "LINK please",
+                  media: { id: media, media_product_type: "FEED" },
+                  from: { id: from },
+                },
               },
             ],
           },
@@ -132,10 +138,9 @@ test(
     await wait(200);
     assert.equal(calls.length, 2);
     assert.ok(calls.every((c) => c.auth === "Bearer replacement-105"));
-    assert.ok(
-      calls.some(
-        (c) => c.url.endsWith("/105/messages") && JSON.parse(c.body).recipient.comment_id === "7",
-      ),
+    assert.deepEqual(
+      calls.filter((c) => c.url.endsWith("/105/messages")).map((c) => JSON.parse(c.body)),
+      [{ recipient: { comment_id: "7" }, message: { text: expectedMessage } }],
     );
     assert.ok(calls.some((c) => c.url.endsWith("/7/replies")));
     assert.equal((await listPosts({ accountId: profiles[0].id })).length, 0);
@@ -333,6 +338,16 @@ test(
       assert.equal(sends, 1);
       delayed.mock.restore();
     }
+    const [carousel] = await db.insert(posts).values({
+      channel: "instagram", accountId: profiles[4].id, kind: "carousel", body: "Open roles",
+      mediaUrls: ["https://example.org/one.jpg", "https://example.org/two.jpg"],
+      status: "scheduled", scheduledAt: new Date(),
+    }).returning();
+    const beforeCarousel = calls.length;
+    await Promise.all([deliver(carousel.id), deliver(carousel.id)]);
+    assert.equal(calls.slice(beforeCarousel).filter((c) => c.url.endsWith("/media_publish")).length, 1);
+    assert.equal((await listPosts()).find((p) => p.id === carousel.id)?.remoteId, "222");
+
     const { checkQueue } = await import("./queue");
     await checkQueue(t, telegram.id, profiles[0].id);
   },

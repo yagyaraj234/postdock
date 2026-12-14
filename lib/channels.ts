@@ -16,7 +16,9 @@ export const statuses = [
   "failed",
   "cancelled",
 ] as const;
-export const kinds = ["text", "image", "video", "reply", "private"] as const;
+export const postKinds = ["text", "image", "video", "carousel"] as const;
+export const kinds = [...postKinds, "reply", "private"] as const;
+export const carouselLimit = 20;
 export function postLimit(channel: Channel, kind: (typeof kinds)[number]) {
   return channel === "telegram" && kind !== "text" ? 1024 : limits[channel];
 }

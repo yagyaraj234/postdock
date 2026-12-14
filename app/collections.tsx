@@ -305,7 +305,7 @@ export function Automations({
         <EmptyHeader>
           <Artwork replies />
           <EmptyTitle>No reply rules yet</EmptyTitle>
-          <EmptyDescription>Reply to new Instagram comments by keyword.</EmptyDescription>
+          <EmptyDescription>Send a private message with your links when someone comments a keyword such as “Link”.</EmptyDescription>
         </EmptyHeader>
         {needsAccount ? (
           <Button onClick={connect}>

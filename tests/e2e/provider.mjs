@@ -131,11 +131,17 @@ globalThis.fetch = async (input, options = {}) => {
   }
   if (["graph.threads.net", "graph.instagram.com"].includes(host)) {
     if ((path.endsWith("/media") && options.method === "POST") || path.endsWith("/threads")) {
-      const { caption, text, image_url, video_url, media_type } = Object.fromEntries(body);
-      record({ path, caption, text, image_url, video_url, media_type });
+      const { caption, text, image_url, video_url, media_type, is_carousel_item, children, is_ai_generated } = Object.fromEntries(body);
+      record({ path, caption, text, image_url, video_url, media_type, is_carousel_item, children, is_ai_generated });
+      if (is_carousel_item === "true") return json({ id: image_url.match(/slide-(\d+)/)?.[1] ?? "799" });
+      if (media_type === "CAROUSEL") return json({ id: "720" });
       return json({ id: "700" });
     }
-    if (path.endsWith("/700")) return json({ [url.searchParams.get("fields")]: "FINISHED" });
+    if (/\/(700|720)$/.test(path)) return json({ [url.searchParams.get("fields")]: "FINISHED" });
+    if (path.endsWith("/media_publish") && body.get("creation_id") === "720") {
+      record({ path, creation_id: "720" });
+      return json({ id: "701" });
+    }
     if (path.endsWith("_publish") && body.get("creation_id") === "700") return json({ id: "701" });
   }
   if (host === "graph.instagram.com") {

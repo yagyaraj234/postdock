@@ -28,7 +28,11 @@ export default async function McpServerPage() {
             {grants.map(({ id, scope, createdAt }) => (
               <li key={id} className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div>
-                  <p className="m-0 font-medium">{scope === "read" ? "View only" : "View and schedule"}</p>
+                  <p className="m-0 font-medium">{{
+                    read: "View only",
+                    schedule: "View and schedule",
+                    schedule_with_replies: "Schedule with comment replies",
+                  }[scope]}</p>
                   <p className="m-0">
                     Approved <time dateTime={createdAt.toISOString()}>{createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</time>
                   </p>

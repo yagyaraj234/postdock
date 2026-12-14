@@ -51,6 +51,8 @@ export const posts = pgTable(
     kind: text({ enum: kinds }).notNull(),
     body: text().notNull(),
     mediaUrl: text("media_url"),
+    mediaUrls: text("media_urls").array(),
+    isAiGenerated: boolean("is_ai_generated").notNull().default(false),
     status: text({ enum: statuses }).notNull(),
     scheduledAt: time("scheduled_at"),
     retryAt: time("retry_at"),
@@ -99,6 +101,7 @@ export const rules = pgTable("rules", {
 export type Post = typeof posts.$inferSelect;
 export type Rule = typeof rules.$inferSelect;
 
+export const mcpGrantScopes = ["read", "schedule", "schedule_with_replies"] as const;
 export const mcpOAuthGrants = pgTable("mcp_oauth_grants", {
   id: uuid().defaultRandom().primaryKey(),
   requestHash: text("request_hash").notNull().unique(),
@@ -107,7 +110,7 @@ export const mcpOAuthGrants = pgTable("mcp_oauth_grants", {
   redirectUri: text("redirect_uri").notNull(),
   resource: text().notNull(),
   challenge: text().notNull(),
-  scope: text({ enum: ["read", "schedule"] }).notNull(),
+  scope: text({ enum: mcpGrantScopes }).notNull(),
   createdAt: time("created_at").defaultNow().notNull(),
   codeExpiresAt: time("code_expires_at").notNull(),
   grantExpiresAt: time("grant_expires_at").notNull(),

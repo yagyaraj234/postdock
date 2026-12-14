@@ -7,6 +7,7 @@ import {
   Send,
   Clock3,
   Image as ImageIcon,
+  Images,
   Video,
   Type,
 } from "lucide-react";
@@ -52,7 +53,7 @@ import { Navigation } from "./navigation";
 import { pageForPath, pageUrl, type Page } from "./dashboard-pages";
 import { accountStatus, type Removal } from "./collections";
 import { change, media, planner } from "./actions";
-import { channels, type Channel, names, postLimit, plannerTabs as tabs } from "../lib/channels";
+import { carouselLimit, channels, type Channel, names, postLimit, plannerTabs as tabs } from "../lib/channels";
 import type { Account, Post, Rule } from "../lib/schema";
 
 type Tab = (typeof tabs)[number];
@@ -334,6 +335,8 @@ export function Dashboard(props: Props) {
   const [kind, setKind] = useState<Post["kind"]>("text");
   const [body, setBody] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [carouselUrls, setCarouselUrls] = useState("");
+  const [isAiGenerated, setIsAiGenerated] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [attach, setAttach] = useState(false);
   const [mode, setMode] = useState("schedule");
@@ -425,6 +428,8 @@ export function Dashboard(props: Props) {
     if (p) setKind(p.kind);
     setBody(p?.body ?? "");
     setMediaUrl(p?.mediaUrl ?? "");
+    setCarouselUrls(p?.mediaUrls?.join("\n") ?? "");
+    setIsAiGenerated(p?.isAiGenerated ?? false);
     setEditing(p);
     setAttach(!!p?.automation);
     setDestinations({});
@@ -483,6 +488,8 @@ export function Dashboard(props: Props) {
     )) return;
     const saved = await mutate("post", {
       channel: p.channel, kind: p.kind, body: p.body, mediaUrl: p.mediaUrl ?? undefined,
+      mediaUrls: p.kind === "carousel" ? p.mediaUrls ?? [] : undefined,
+      isAiGenerated: p.channel === "instagram" ? p.isAiGenerated : undefined,
       accountId: active.find((a) => a.id === p.accountId)?.id,
       action: "draft", requestId: crypto.randomUUID(),
     });
@@ -542,6 +549,8 @@ export function Dashboard(props: Props) {
           body,
           kind,
           mediaUrl: value("mediaUrl"),
+          mediaUrls: kind === "carousel" ? slides : undefined,
+          isAiGenerated: channel === "instagram" && kind !== "text" ? isAiGenerated : undefined,
           automation: attach && !draft && channel === "instagram"
             ? { keyword: value("keyword"), reply: value("reply"), dm: value("dm"), enabled: true }
             : undefined,
@@ -580,6 +589,7 @@ export function Dashboard(props: Props) {
       <Spinner /> Connecting to {names[connecting]}…
     </p>
   );
+  const slides = carouselUrls.split("\n").map((url) => url.trim()).filter(Boolean);
   const retry = missing.length > 0 && (
     <div role="alert" className="flex items-center gap-3 border-b p-4">
       Could not load {missing.join(", ")}.
@@ -756,7 +766,7 @@ export function Dashboard(props: Props) {
                         type="button"
                         aria-pressed={channel === c}
                         key={c}
-                        disabled={busy}
+                        disabled={busy || uploading}
                         onClick={channel === c ? undefined : () => choose(c)}
                       >
                         <Icon channel={c} />
@@ -815,7 +825,7 @@ export function Dashboard(props: Props) {
                     </label>
                     <label>
                       Private message
-                      <Textarea name="dm" defaultValue={rule?.dm ?? ""} />
+                      <Textarea name="dm" placeholder="Here are the links: https://example.com/…" defaultValue={rule?.dm ?? ""} />
                     </label>
                     <Field orientation="horizontal">
                       <Switch
@@ -860,18 +870,20 @@ export function Dashboard(props: Props) {
                       />
                     </label>
                     <div className="types">
-                      {(["text", "image", "video"] as const).map((k) => {
-                        const Glyph = k === "text" ? Type : k === "image" ? ImageIcon : Video;
-                        return channel === "linkedin" && k !== "text" ? null : (
+                      {(["text", "image", "video", "carousel"] as const).map((k) => {
+                        const Glyph = { text: Type, image: ImageIcon, video: Video, carousel: Images }[k];
+                        if ((channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
+                        return (
                           <Button
                             variant="outline"
                             type="button"
                             key={k}
                             aria-pressed={kind === k}
+                            disabled={uploading}
                             onClick={() => setKind(k)}
                           >
                             <Glyph />
-                            {channel === "instagram" && k === "video" ? "Reel" : k}
+                            {channel === "instagram" && k === "video" ? "Reel" : k === "carousel" ? "Carousel" : k}
                           </Button>
                         );
                       })}
@@ -879,7 +891,7 @@ export function Dashboard(props: Props) {
                         {body.length} / {max}
                       </small>
                     </div>
-                    {kind !== "text" && (
+                    {(kind === "image" || kind === "video") && (
                       <label>
                         Public {kind} URL
                         <Input
@@ -896,8 +908,32 @@ export function Dashboard(props: Props) {
                       <MediaLibrary key={kind} kind={kind} mediaUrl={mediaUrl}
                         onChange={setMediaUrl} onBusy={setUploading} />
                     )}
+                    {kind === "carousel" && (
+                      <Field>
+                        <FieldLabel htmlFor="carousel-urls">Carousel slides</FieldLabel>
+                        <Textarea
+                          id="carousel-urls"
+                          name="mediaUrls"
+                          rows={5}
+                          aria-describedby="carousel-help"
+                          disabled={uploading}
+                          placeholder="https://example.com/slide-1.jpg"
+                          value={carouselUrls}
+                          onChange={(e) => setCarouselUrls(e.target.value)}
+                        />
+                        <small id="carousel-help">Add 2–{carouselLimit} publicly accessible JPEG URLs, one per line in slide order. {slides.length} added.</small>
+                        <MediaLibrary kind="carousel" mediaUrls={slides}
+                          onChange={(urls) => setCarouselUrls(urls.join("\n"))} onBusy={setUploading} />
+                      </Field>
+                    )}
                     {channel === "instagram" && (
                       <>
+                        {kind !== "text" && (
+                          <Field orientation="horizontal">
+                            <Switch id="is-ai-generated" checked={isAiGenerated} onCheckedChange={setIsAiGenerated} />
+                            <FieldLabel htmlFor="is-ai-generated">Label as AI-generated</FieldLabel>
+                          </Field>
+                        )}
                         <Field orientation="horizontal">
                           <Switch id="attach" checked={attach} onCheckedChange={setAttach} />
                           <FieldLabel htmlFor="attach">Enable replies when this post publishes</FieldLabel>
@@ -907,7 +943,7 @@ export function Dashboard(props: Props) {
                             <small>Turn off replies to save as a draft. Only new top-level comments on this post. Enter * for every comment. Add a reply, a DM or both.</small>
                             <label>
                               Comment keyword
-                              <Input name="keyword" required maxLength={100} defaultValue={editing?.automation?.keyword} />
+                              <Input name="keyword" required maxLength={100} placeholder="Link" defaultValue={editing?.automation?.keyword} />
                             </label>
                             <label>
                               Public reply
@@ -915,7 +951,7 @@ export function Dashboard(props: Props) {
                             </label>
                             <label>
                               Private message
-                              <Textarea name="dm" maxLength={1000} defaultValue={editing?.automation?.dm} />
+                              <Textarea name="dm" maxLength={1000} placeholder="Here are the links: https://example.com/…" defaultValue={editing?.automation?.dm} />
                             </label>
                           </div>
                         )}

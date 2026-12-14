@@ -83,6 +83,8 @@ For older apps that support Instagram Login, leave `INSTAGRAM_CONFIG_ID` empty a
 
 Choose **New post** and an image or video format to upload JPEG, PNG, MP4 or MOV files up to 100 MiB each. **Media library** reuses prior uploads. Postdock checks the file signature and size. Providers still decide which encodings, dimensions and durations they accept. Loopback HTTP uploads work for previews and drafts. Delivery requires a public HTTPS origin.
 
+For Instagram, choose **Carousel** and put 2–20 JPEG images in slide order. Upload them or use public HTTPS image URLs. Turn on **Label as AI-generated** to request Instagram’s AI info label. Apply migration `0012` before starting this build. Before rolling back to an older build, cancel any pending carousels and AI-labeled posts to avoid incorrect delivery.
+
 Set `MEDIA_DIR` to a private, persistent writable volume outside `public`. It defaults to `.postdock-media` under the working directory. Allow uploads through your proxy, monitor disk space and back up the directory alongside the database. Anyone with an exact file URL can read that file without signing in. Keep media paths out of access logs. Files remain after post cancellation or account disconnection. Remove unused files from storage only after checking scheduled posts and drafts. Changing `APP_URL` does not rewrite previously saved URLs.
 
 **Bulk schedule** accepts up to 50 future posts. Upload multiple files or add rows. Choose a profile, caption and local time per row. Duplicate a row for another account, then review all destinations before confirming. Each row has its own request ID. On a partial failure, correct the remaining rows. On a lost response, retry the unchanged batch before closing it or check the planner.
@@ -125,7 +127,7 @@ Postdock makes one alert attempt when a post or automated reply enters Failed, i
 
 Use Streamable HTTP at `{APP_URL}/mcp`. Codex can sign in through Postdock using OAuth. For bearer-token clients, set the client's token to the value of `MCP_TOKEN`. By default the bearer token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients.
 
-Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. Only `full` without an account list allows edits, cancellation, automation changes or disconnect. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes. These settings also cap what each Codex grant can access.
+Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. A bearer token with `full` and no account list can edit, cancel, manage rules and disconnect. A Codex grant with **Schedule with comment replies** can attach a rule to a new scheduled Instagram post when the server allows `full`. The account list applies to those posts. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes.
 
 The `connect_account` MCP tool has been removed. For new or expired connections, use **Connected accounts → Add account** in the signed-in dashboard to authorize with OAuth or import a token privately. Refresh tool discovery in existing clients and replace onboarding calls with `list_accounts` to verify the connection. Never put provider credentials in tool arguments or chat.
 
@@ -150,7 +152,7 @@ client_id = "postdock-codex"
 callback_url = "http://127.0.0.1/callback"
 ```
 
-Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View and schedule** to view accounts and posts, create drafts and schedule future posts, or **View only** to browse. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
+Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View and schedule** to create drafts and schedule future posts, **Schedule with comment replies** to also attach rules to future Instagram posts, or **View only** to browse. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
 
 Verify with `list_accounts` only. Once verified, you can try creating a private draft with `save_post` if you approved write access. Confirm the returned ID in `list_posts`.
 
@@ -160,7 +162,9 @@ Verify with `list_accounts` only. Once verified, you can try creating a private 
 
 For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Both new delivery actions require a fresh `requestId`. A draft can omit it. On a lost response, retry with the same UUID, action, destination, content and scheduled instant. UUIDs are case-insensitive. This returns the original row in its current state, even after editing. A conflicting request or a key predating request fingerprints is rejected. Check `list_posts` before doing anything else.
 
-With explicit approval, `save_post` can include `"automation":{"keyword":"link","dm":"Here is the link","enabled":true}` on Instagram schedule or publish requests. Include it again on edits to keep it. This creates a media-specific rule only after the matching receipt. The field is unavailable for restricted clients and drafts.
+For an Instagram carousel, send `"kind":"carousel"` and `"mediaUrls":["https://example.org/slide-1.jpg","https://example.org/slide-2.jpg"]` in slide order. Set `"isAiGenerated":true` to request Instagram’s AI info label.
+
+With explicit approval, `save_post` can include `"automation":{"keyword":"Link","dm":"Here are the jobs https://example.org/jobs","enabled":true}` when scheduling Instagram posts with the comment replies grant. The unrestricted bearer client can also attach it when publishing immediately. Put the URLs you want commenters to receive in `dm`. Include the automation again on edits to keep it. This creates a media-specific rule only after the matching receipt. In the dashboard, you can attach the same rule when scheduling or create it under **Automations** for an already published carousel.
 
 For a new `save_rule`, send a fresh UUID in `requestId` and reuse it only for retries of the same creation. An identical retry returns the current rule, even after edits or a pause. Postdock keeps the request UUID, rule ID and original request hash after deletion to prevent a delayed retry from reactivating the rule. Use a new UUID to intentionally create a new rule.
 

@@ -234,6 +234,28 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await assert.rejects(codexCall(codex, "save_post", { ...draft, id: post.id, revision: post.revision }), /Unrecognized/i);
   assert.deepEqual(deliveries(), []);
 
+  const instagram = await connect("instagram");
+  const carousel = {
+    accountId: instagram.id, channel: "instagram", kind: "carousel", body: "Jobs carousel",
+    action: "schedule", scheduledAt: future, requestId: randomUUID(), isAiGenerated: true,
+    mediaUrls: ["https://example.test/one.jpg", "https://example.test/two.jpg"],
+  };
+  const automation = { keyword: "Link", dm: "https://example.test/jobs", enabled: true };
+  await assert.rejects(codexCall(codex, "save_post", { ...carousel, automation }), /Unrecognized/i);
+  const scheduledCarousel = await codexCall(codex, "save_post", carousel);
+  assert.deepEqual(scheduledCarousel.mediaUrls, carousel.mediaUrls);
+  assert.equal(scheduledCarousel.isAiGenerated, true);
+  await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({ ...request, state: secret() }));
+  await page.getByRole("radio", { name: "Schedule with comment replies", exact: true }).check();
+  await click(page, "Approve");
+  await page.waitForURL(redirect_uri + "**");
+  const replies = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
+  assert.deepEqual(await toolNames(replies), [...reads, "save_post"]);
+  const withReplies = { ...carousel, requestId: randomUUID(), automation };
+  assert.deepEqual((await codexCall(replies, "save_post", withReplies)).automation, automation);
+  assert.deepEqual(await codexCall(replies, "list_rules"), []);
+  await assert.rejects(codexCall(replies, "save_post", { ...withReplies, action: "publish" }), /action/i);
+
   await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({ ...request, state: secret() }));
   await page.getByRole("radio", { name: "View only", exact: true }).check();
   await click(page, "Approve");
@@ -262,6 +284,9 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
 
   await stop();
   try {
+    await start({ MCP_SCOPE: "schedule", MCP_ACCOUNT_IDS: instagram.id });
+    await assert.rejects(codexCall(replies, "save_post", { ...withReplies, requestId: randomUUID() }), /Unrecognized/i);
+    await stop();
     await start({ MCP_SCOPE: "draft", MCP_ACCOUNT_IDS: account.id.toUpperCase() });
     assert.deepEqual((await codexCall(codex, "list_accounts")).map(({ id }) => id), [account.id]);
     await assert.rejects(codexCall(codex, "save_post", { ...draft, accountId: other.id }), /outside MCP access/i);
@@ -872,6 +897,47 @@ test("upload requires an owner session and origin, then previews and saves a reu
   await click(dialog, "Save draft");
   await row(page, "Local image").waitFor();
   assert.equal((await call("list_posts", { status: "draft" }))[0].mediaUrl, link);
+});
+
+test("the Instagram composer uploads ordered carousel slides and schedules them with the AI label", async (t) => {
+  const profile = await connect("instagram");
+  const page = await open(t);
+  await login(page);
+  await click(page, "New post");
+  const dialog = page.getByRole("dialog");
+  await click(dialog, "Carousel");
+  await field(dialog, "body").fill("Six-slide carousel");
+  const aiLabel = dialog.getByRole("switch", { name: "Label as AI-generated" });
+  await aiLabel.click();
+
+  const jpeg = Buffer.alloc(16);
+  jpeg.set([0xff, 0xd8, 0xff]);
+  await dialog.locator("input[type=file]").setInputFiles([
+    { name: "slide-1.jpg", mimeType: "image/jpeg", buffer: jpeg },
+    { name: "slide-2.jpg", mimeType: "image/jpeg", buffer: jpeg },
+  ]);
+  await dialog.getByText(/2 added/).waitFor();
+  const uploaded = (await field(dialog, "mediaUrls").inputValue()).split("\n");
+  assert.equal(uploaded.length, 2);
+  assert.notEqual(uploaded[0], uploaded[1]);
+  assert.ok(uploaded.every((url) => url.startsWith(base + "/api/media/") && url.endsWith(".jpg")));
+  await click(dialog, "Save draft");
+  await row(page, "Six-slide carousel").waitFor();
+  const [draft] = await call("list_posts", { status: "draft" });
+  assert.deepEqual(draft.mediaUrls, uploaded);
+
+  await chooseAction(page, "Edit post");
+  assert.equal(await aiLabel.isChecked(), true);
+  assert.equal(await field(dialog, "mediaUrls").inputValue(), uploaded.join("\n"));
+  const slides = Array.from({ length: 6 }, (_, i) => `https://example.test/slide-${i + 1}.jpg`);
+  await field(dialog, "mediaUrls").fill(slides.join("\n"));
+  await click(dialog, "Schedule post");
+  await row(page, "Six-slide carousel").getByText("6 slides").waitFor();
+  const [scheduled] = await call("list_posts", { status: "scheduled" });
+  assert.equal(scheduled.accountId, profile.id);
+  assert.equal(scheduled.kind, "carousel");
+  assert.deepEqual(scheduled.mediaUrls, slides);
+  assert.equal(scheduled.isAiGenerated, true);
 });
 
 test("reviewed bulk schedules retain independent destinations, times and request IDs", async (t) => {
@@ -2000,39 +2066,52 @@ test("the composer keeps pending replies on edits and cancelling prevents activa
   assert.deepEqual(deliveries(), []);
 });
 
-test("a scheduled Reel activates its rule only on publication and attributes replayed replies", async (t) => {
+test("an overdue carousel publishes once after restart and activates its link rule", async (t) => {
   const [a, b] = await instagramPair();
-  const automation = { keyword: "link", reply: "Sent", dm: "Reel link", enabled: true };
+  const dm = "Here are the jobs\nhttps://example.test/jobs/one\nhttps://example.test/jobs/two";
+  const automation = { keyword: "Link", reply: "Sent", dm, enabled: true };
+  const slideIds = [716, 711, 714, 712, 713, 715];
+  const mediaUrls = slideIds.map((id) => `https://example.test/slide-${id}.jpg`);
   const input = {
-    channel: "instagram", accountId: a.id, kind: "video", body: "New Reel", automation,
+    channel: "instagram", accountId: a.id, kind: "carousel", body: "New jobs", automation,
     action: "schedule", scheduledAt: "2035-05-04T10:00:00+05:30",
-    mediaUrl: "https://example.test/clip.mp4", requestId: randomUUID(),
+    mediaUrls, isAiGenerated: true, requestId: randomUUID(),
   };
   await assert.rejects(call("save_post", { ...input, automation: { ...automation, profileWide: true } }));
   await assert.rejects(call("save_post", { ...input, automation: { keyword: "link", enabled: true } }));
   await assert.rejects(call("save_post", { ...input, action: "draft", scheduledAt: undefined }));
-  const post = await call("save_post", input);
+  await assert.rejects(call("save_post", { ...input, mediaUrls: mediaUrls.slice(0, 1) }), /at least two/);
+  await assert.rejects(call("save_post", { ...input, channel: "threads", automation: undefined }), /Instagram carousels/);
+  const [post, retry] = await Promise.all([call("save_post", input), call("save_post", input)]);
+  assert.equal(post.id, retry.id);
+  assert.deepEqual(post.mediaUrls, mediaUrls);
+  assert.equal(post.isAiGenerated, true);
   assert.deepEqual(await call("list_rules"), []);
   await assert.rejects(call("save_post", { ...input, automation: { ...automation, dm: "Other" } }), /request ID/);
-  const payload = event(a, { id: "888", media: { id: "701" } });
+  await assert.rejects(call("save_post", { ...input, mediaUrls: [...mediaUrls].reverse() }), /request ID/);
+  await assert.rejects(call("save_post", { ...input, isAiGenerated: false }), /request ID/);
+  const payload = event(a, { id: "888", media: { id: "701", media_product_type: "FEED" } });
   const sql = postgres(target.href);
   try {
     await sql`update posts set status = 'sending' where id = ${post.id}`;
     assert.equal((await webhook(payload)).status, 503);
-    await sql`update posts set status = 'scheduled' where id = ${post.id}`;
+    await stop();
+    await sql`update posts set status = 'scheduled', scheduled_at = now() - interval '1 second' where id = ${post.id}`;
   } finally {
     await sql.end();
   }
-  await call("save_post", {
-    ...input, id: post.id, revision: post.revision,
-    action: "publish", scheduledAt: undefined, requestId: undefined,
-  });
+  await start();
   const rule = await eventually(async () => (await call("list_rules"))[0]);
   assert.equal(rule.accountId, a.id);
   assert.equal(rule.mediaId, "701");
   assert.equal(rule.enabled, true);
   assert.equal((await call("save_post", input)).status, "published");
   assert.equal((await call("list_rules")).length, 1);
+  assert.deepEqual(deliveries().filter((d) => d.path?.includes("/media")), [
+    ...mediaUrls.map((image_url) => ({ path: "/v25.0/101/media", image_url, is_carousel_item: "true" })),
+    { path: "/v25.0/101/media", caption: input.body, media_type: "CAROUSEL", children: slideIds.join(","), is_ai_generated: "true" },
+    { path: "/v25.0/101/media_publish", creation_id: "720" },
+  ]);
   await call("save_rule", { ...automation, requestId: randomUUID(), accountId: b.id, mediaId: "701" });
   await Promise.all([webhook(payload), webhook(payload), webhook(event(a, { id: "889" }))]);
   await eventually(async () => (await call("list_posts", { status: "published" })).length === 3);
@@ -2040,6 +2119,7 @@ test("a scheduled Reel activates its rule only on publication and attributes rep
   assert.deepEqual(replies.map((r) => r.kind).sort(), ["private", "reply"]);
   assert.ok(replies.every((r) => r.accountId === a.id && r.ruleId === rule.id && r.sourceMediaId === "701"));
   assert.equal(deliveries().filter((d) => d.account).length, 2);
+  assert.deepEqual(deliveries().find((d) => d.path?.endsWith("/messages"))?.message, { text: dm });
   const page = await open(t);
   await login(page);
   await navigate(page, "Analytics");

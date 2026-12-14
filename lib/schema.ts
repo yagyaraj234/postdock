@@ -98,3 +98,20 @@ export const rules = pgTable("rules", {
 });
 export type Post = typeof posts.$inferSelect;
 export type Rule = typeof rules.$inferSelect;
+
+export const mcpOAuthGrants = pgTable("mcp_oauth_grants", {
+  id: uuid().defaultRandom().primaryKey(),
+  requestHash: text("request_hash").notNull().unique(),
+  codeHash: text("code_hash").notNull().unique(),
+  clientId: text("client_id").notNull(),
+  redirectUri: text("redirect_uri").notNull(),
+  resource: text().notNull(),
+  challenge: text().notNull(),
+  scope: text({ enum: ["read", "schedule"] }).notNull(),
+  createdAt: time("created_at").defaultNow().notNull(),
+  codeExpiresAt: time("code_expires_at").notNull(),
+  grantExpiresAt: time("grant_expires_at").notNull(),
+  accessHash: text("access_hash").unique(),
+  accessExpiresAt: time("access_expires_at"),
+  revokedAt: time("revoked_at"),
+});

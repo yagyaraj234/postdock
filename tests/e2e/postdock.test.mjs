@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { randomBytes, randomUUID, createHmac } from "node:crypto";
+import { randomBytes, randomUUID, createHash, createHmac } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,6 +137,94 @@ async function call(name, args = {}) {
   }
   return data;
 }
+
+test("Codex signs in to list accounts with a one-time OAuth code", async (t) => {
+  const unauthorized = await fetch(base + "/mcp", { method: "POST" });
+  assert.equal(unauthorized.status, 401);
+  assert.equal(unauthorized.headers.get("www-authenticate"),
+    'Bearer resource_metadata="' + base + '/.well-known/oauth-protected-resource/mcp"');
+  const resource = base + "/mcp";
+  const discovery = await (await fetch(base + "/.well-known/oauth-protected-resource/mcp")).json();
+  assert.equal(discovery.resource, resource);
+  assert.deepEqual(discovery.authorization_servers, [base]);
+  const metadata = await (await fetch(base + "/.well-known/oauth-authorization-server")).json();
+  assert.equal(metadata.issuer, base);
+  assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
+  assert.equal(metadata.authorization_response_iss_parameter_supported, true);
+
+  const page = await open(t);
+  const verifier = secret();
+  const redirect_uri = "http://127.0.0.1:9371/callback";
+  const state = secret();
+  const request = {
+    response_type: "code",
+    redirect_uri,
+    resource,
+    state,
+    client_id: "postdock-codex",
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+  };
+  await page.route(redirect_uri + "**", (route) => route.fulfill({ body: "Return to Codex" }));
+  await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams(request));
+  await page.getByRole("heading", { name: "Sign in to Postdock" }).waitFor();
+  assert.equal(await button(page, "Approve").count(), 0);
+  await field(page, "email").fill(environment.OWNER_EMAIL);
+  await field(page, "password").fill(environment.OWNER_PASSWORD);
+  await click(page, "Sign in");
+  await click(page, "Approve");
+  await page.waitForURL(redirect_uri + "**");
+  const callback = new URL(page.url()).searchParams;
+  assert.equal(callback.get("state"), state);
+  assert.equal(callback.get("iss"), base);
+  const code = callback.get("code");
+  assert.ok(code);
+  const exchange = (overrides = {}) => fetch(metadata.token_endpoint, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      client_id: request.client_id,
+      redirect_uri,
+      resource,
+      ...overrides,
+    }),
+  });
+  assert.equal((await exchange({ code_verifier: secret() })).status, 400);
+  assert.equal((await exchange({ resource: base + "/accounts" })).status, 400);
+  assert.equal((await exchange({ redirect_uri: "http://127.0.0.1:9372/callback" })).status, 400);
+  const redeemed = await Promise.all([exchange(), exchange()]);
+  assert.deepEqual(redeemed.map((reply) => reply.status).sort(), [200, 400]);
+  const tokens = await redeemed.find((reply) => reply.ok).json();
+  const codex = new Client({ name: "codex-fixture", version: "1" });
+  t.after(() => codex.close());
+  await codex.connect(new StreamableHTTPClientTransport(new URL(resource), {
+    requestInit: { headers: { authorization: "Bearer " + tokens.access_token } },
+  }));
+  const result = await codex.callTool({ name: "list_accounts", arguments: {} });
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(JSON.parse(result.content[0].text), []);
+  assert.ok(!(await codex.listTools()).tools.some((tool) => tool.name === "save_post"));
+
+  const deniedState = secret();
+  await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({
+    ...request, state: deniedState,
+  }));
+  await click(page, "Deny");
+  await page.waitForURL(redirect_uri + "**");
+  const denial = new URL(page.url()).searchParams;
+  assert.equal(denial.get("error"), "access_denied");
+  assert.equal(denial.get("state"), deniedState);
+  assert.equal(denial.get("iss"), base);
+  assert.equal(denial.has("code"), false);
+
+  await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({
+    ...request, redirect_uri: "http://127.0.0.1:9371/callback?forward=anything",
+  }));
+  await page.getByRole("heading", { name: "Invalid access request" }).waitFor();
+  assert.equal(await button(page, "Approve").count(), 0);
+});
 
 test("MCP retries return the same private draft even when submitted concurrently", async () => {
   const input = {

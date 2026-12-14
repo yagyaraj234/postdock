@@ -19,6 +19,7 @@ export async function signIn(_: string, data: FormData) {
   const error = await login(String(data.get("email")), String(data.get("password")));
   if (error) return error;
   revalidatePath("/(dashboard)", "layout");
+  revalidatePath("/oauth/authorize");
   return "";
 }
 export async function signOut() {

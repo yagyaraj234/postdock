@@ -50,7 +50,7 @@ const faq = [
   ],
 ];
 
-function SignInForm() {
+export function SignInForm() {
   const [error, action, busy] = useActionState(signIn, "");
   return (
     <form action={action}>

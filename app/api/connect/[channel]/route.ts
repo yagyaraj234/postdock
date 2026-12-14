@@ -3,8 +3,8 @@ import { cookies } from "next/headers";
 import { randomBytes } from "node:crypto";
 import { signedIn } from "../../../../lib/auth";
 import { equal } from "../../../../lib/security";
-import { connect, RenewalRequired } from "../../../../lib/accounts";
-import { api, linkedinTokenUrl } from "../../../../lib/providers";
+import { connect, InstagramConnectError, RenewalRequired } from "../../../../lib/accounts";
+import { api, facebookGraph, linkedinTokenUrl } from "../../../../lib/providers";
 
 const flows = {
   instagram: [
@@ -35,6 +35,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
   const finish = (result: string) =>
     NextResponse.redirect(base + "/accounts?connection=" + result + "&channel=" + channel);
   if (!client_id || !client_secret) return finish("setup");
+  const configId = channel === "instagram" && process.env.INSTAGRAM_CONFIG_ID;
   const [auth, exchange, scope] = flows[channel];
   const jar = await cookies();
   const query = new URL(req.url).searchParams;
@@ -50,33 +51,38 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
       secure: base.startsWith("https:"),
       path: "/",
     });
-    const url = new URL(auth);
+    const url = new URL(configId ? "https://www.facebook.com/dialog/oauth" : auth);
     url.search = new URLSearchParams({
       state,
       redirect_uri,
       client_id,
       response_type: "code",
-      scope: channel === "instagram" && process.env.INSTAGRAM_INSIGHTS === "true"
-        ? scope + ",instagram_business_manage_insights"
-        : scope,
     }).toString();
-    if (channel === "instagram") {
+    if (configId) {
+      url.searchParams.set("config_id", configId);
+      url.searchParams.set("override_default_response_type", "true");
+      url.searchParams.set("prompt", "login");
+    } else if (channel === "instagram") {
+      url.searchParams.set("scope", process.env.INSTAGRAM_INSIGHTS === "true"
+        ? scope + ",instagram_business_manage_insights" : scope);
       url.searchParams.set("force_authentication", "1");
       url.searchParams.set("enable_fb_login", "0");
+    } else {
+      url.searchParams.set("scope", scope);
     }
     return NextResponse.redirect(url);
   }
   if (!equal(query.get("state") || "", jar.get(key)?.value)) return finish("expired");
   jar.delete(key);
   try {
-    const params = {
-      client_id,
-      client_secret,
-      code,
-      grant_type: "authorization_code",
-      redirect_uri,
-    };
+    const params = { client_id, client_secret, code, redirect_uri };
+    if (configId) {
+      const data = await api(facebookGraph + "/oauth/access_token?" + new URLSearchParams(params));
+      await connect({ channel, token: data.access_token }, data.expires_in);
+      return finish("success");
+    }
     const body = channel === "instagram" ? new FormData() : new URLSearchParams();
+    body.set("grant_type", "authorization_code");
     for (const [key, value] of Object.entries(params)) body.set(key, value);
     let data = await api(exchange, undefined, { method: "POST", body });
     if (channel !== "linkedin") {
@@ -94,6 +100,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
     await connect({ channel, token: data.access_token }, data.expires_in, data.refresh_token);
     return finish("success");
   } catch (error) {
+    if (error instanceof InstagramConnectError) return finish(error.reason);
     return finish(error instanceof RenewalRequired ? "renewal" : "failed");
   }
 }

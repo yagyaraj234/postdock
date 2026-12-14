@@ -67,6 +67,7 @@ export async function refreshAccounts() {
     .where(
       and(
         isNotNull(accounts.token),
+        isNull(accounts.instagramConfigId),
         or(isNull(accounts.expiresAt), lte(accounts.expiresAt, cutoff)),
       ),
     );

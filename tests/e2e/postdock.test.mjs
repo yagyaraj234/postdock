@@ -34,6 +34,7 @@ const environment = {
   MCP_TOKEN: secret(),
   INSTAGRAM_VERIFY_TOKEN: secret(),
   INSTAGRAM_APP_ID: "instagram",
+  INSTAGRAM_CONFIG_ID: "",
   INSTAGRAM_INSIGHTS: "true",
   INSTAGRAM_APP_SECRET: secret(),
   INSTAGRAM_API_VERSION: "v25.0",
@@ -961,6 +962,53 @@ test("OAuth requires a valid state, handles denial and exchanges each supported 
     assert.equal(deliveries().length, 4);
   } finally {
     await sql.end();
+  }
+});
+
+test("Instagram Unified Login connects one assigned account and keeps its system token across restarts", async (t) => {
+  const config = { INSTAGRAM_CONFIG_ID: "123456" };
+  const callback = base + "/api/connect/instagram";
+  await stop();
+  try {
+    await start(config);
+    const page = await open(t);
+    await login(page);
+    for (const code of ["multiple", "unsubscribed", "approved"]) {
+      const url = await authorize(page, "Instagram", button(page, "Connect Instagram"));
+      assert.equal(url.origin + url.pathname, "https://www.facebook.com/dialog/oauth");
+      const query = url.searchParams;
+      assert.equal(query.get("client_id"), environment.INSTAGRAM_APP_ID);
+      assert.equal(query.get("config_id"), config.INSTAGRAM_CONFIG_ID);
+      assert.equal(query.get("prompt"), "login");
+      assert.equal(query.get("response_type"), "code");
+      assert.equal(query.get("redirect_uri"), callback);
+      assert.ok(!query.has("client_secret") && !query.has("scope") && query.get("state"));
+      await page.goto(callback + "?code=" + code + "&state=" + query.get("state"));
+      if (code !== "approved") {
+        await page.getByText(code === "multiple" ? /one Instagram account/i : /comments webhook/i).waitFor();
+        await page.waitForURL(base + "/accounts");
+        assert.deepEqual(await call("list_accounts"), []);
+        assert.deepEqual(deliveries(), []);
+      }
+    }
+    await page.getByText("Account connected.").waitFor();
+    await row(page, "@studio303").waitFor();
+    await stop();
+    await start(config);
+    await eventually(async () => (await fetch(base + "/api/scheduler")).status === 204);
+    assert.deepEqual(deliveries(), [{ path: "/v27.0/303/subscribed_apps" }]);
+    const accounts = await call("list_accounts");
+    assert.equal(accounts.length, 1);
+    const [account] = accounts;
+    assert.equal(account.externalId, "303");
+    assert.equal(account.expiresAt, null);
+    assert.equal(account.refreshFailedAt, null);
+    const [media] = await call("list_instagram_media", { accountId: account.id });
+    assert.equal(media.permalink, "https://www.instagram.com/reel/unified/");
+  } finally {
+    await stop();
+    await reset();
+    await start();
   }
 });
 

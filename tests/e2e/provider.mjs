@@ -14,6 +14,48 @@ globalThis.fetch = async (input, options = {}) => {
   const { hostname: host, pathname: path } = url;
   const auth = new Headers(options.headers).get("authorization");
   const body = options.body;
+  if (host === "graph.facebook.com") {
+    if (path === "/v27.0/oauth/access_token") {
+      const code = url.searchParams.get("code");
+      if (
+        (options.method ?? "GET") !== "GET" ||
+        !["approved", "multiple", "unsubscribed"].includes(code) ||
+        url.searchParams.get("client_id") !== process.env.INSTAGRAM_APP_ID ||
+        url.searchParams.get("client_secret") !== process.env.INSTAGRAM_APP_SECRET ||
+        url.searchParams.get("redirect_uri") !== process.env.APP_URL + "/api/connect/instagram"
+      )
+        return deny();
+      return json({ access_token: randomUUID() + "-" + code });
+    }
+    if (!auth?.startsWith("Bearer ")) return deny();
+    if (
+      path === "/v27.0/me/assigned_instagram_accounts" &&
+      (options.method ?? "GET") === "GET" &&
+      url.searchParams.get("fields") === "id,username"
+    ) {
+      const data = [{ id: "303", username: "studio303" }];
+      if (auth.endsWith("-multiple")) data.push({ id: "404", username: "studio404" });
+      return json({ data });
+    }
+    if (
+      path === "/v27.0/303/subscribed_apps" &&
+      options.method === "POST" &&
+      body.get("subscribed_fields") === "comments"
+    ) {
+      if (auth.endsWith("-unsubscribed")) return deny();
+      record({ path });
+      return json({ success: true });
+    }
+    if (path === "/v27.0/303/media")
+      return json({
+        data: [{
+          id: "30377",
+          permalink: "https://www.instagram.com/reel/unified/",
+          timestamp: "2026-11-30T12:00:00Z",
+        }],
+      });
+    return deny();
+  }
   if (path === "/refresh_access_token") {
     const expected = host === "graph.instagram.com" ? "ig_refresh_token" : "th_refresh_token";
     if (!url.searchParams.get("access_token") || url.searchParams.get("grant_type") !== expected)

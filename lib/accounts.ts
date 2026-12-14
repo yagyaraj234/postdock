@@ -3,7 +3,7 @@ import { z } from "zod";
 import { accounts, accountFields, rules, posts } from "./schema";
 import { db } from "./db";
 import { credentialIdentity, InputError, seal, open } from "./security";
-import { api, cancelPreparations, instagram, threads, telegram, json } from "./providers";
+import { api, cancelPreparations, facebookGraph, instagram, threads, telegram, json } from "./providers";
 import { channels, type Channel } from "./channels";
 
 export function listAccounts() {
@@ -38,16 +38,26 @@ export async function requireAccount(
 }
 export async function activeAccount(id: string, channel: Channel) {
   const [account] = await db
-    .select({ externalId: accounts.externalId, token: accounts.token })
+    .select({
+      externalId: accounts.externalId,
+      token: accounts.token,
+      instagramConfigId: accounts.instagramConfigId,
+    })
     .from(accounts)
     .where(accountCondition(id, channel));
   if (!account?.token) throw new InputError(inactiveAccount);
   return {
     externalId: account.externalId,
+    graph: account.instagramConfigId ? facebookGraph : instagram,
     token: open(account.token, credentialIdentity(channel, account.externalId).access),
   };
 }
 export class RenewalRequired extends InputError {}
+export class InstagramConnectError extends InputError {
+  constructor(readonly reason: "selection" | "subscription", message: string) {
+    super(message);
+  }
+}
 export const connection = z.object({
   channel: z.enum(channels),
   token: z.string().trim().min(8).max(8192).regex(/^\S+$/),
@@ -59,6 +69,7 @@ export async function connect(
   refreshToken?: string,
 ) {
   const { channel, token, chatId } = connection.parse(input);
+  const instagramConfigId = channel === "instagram" ? process.env.INSTAGRAM_CONFIG_ID || null : null;
   let externalId: string, name: string;
   if (channel === "telegram") {
     if (!chatId || !/^\d+:[\w-]+$/.test(token))
@@ -74,20 +85,34 @@ export async function connect(
     name = profile.name || externalId;
   } else {
     const ig = channel === "instagram";
-    const profile = await api(
-      ig ? instagram + "/me?fields=user_id,username" : threads + "/me?fields=id,username",
-      token,
-    );
-    externalId = ig ? profile.user_id : profile.id;
-    if (!profile.username || typeof externalId !== "string" || !/^\d+$/.test(externalId))
+    const graph = instagramConfigId ? facebookGraph : instagram;
+    let profile;
+    if (instagramConfigId) {
+      // Unified Login's /me identifies the system user.
+      const result = await api(graph + "/me/assigned_instagram_accounts?fields=id,username", token);
+      if (!Array.isArray(result.data)) throw new InputError("Missing Instagram account list.");
+      if (result.data.length !== 1 || result.paging?.next)
+        throw new InstagramConnectError("selection", "Select exactly one Instagram account in Meta.");
+      profile = result.data[0];
+      externalId = profile.id;
+    } else {
+      profile = await api(
+        ig ? instagram + "/me?fields=user_id,username" : threads + "/me?fields=id,username",
+        token,
+      );
+      externalId = ig ? profile.user_id : profile.id;
+    }
+    if (typeof profile.username !== "string" || !profile.username ||
+        typeof externalId !== "string" || !/^\d+$/.test(externalId))
       throw new InputError("Missing platform ID or username.");
     name = "@" + profile.username;
     if (ig && process.env.INSTAGRAM_APP_SECRET) {
-      const result = await api(instagram + "/" + externalId + "/subscribed_apps", token, {
+      const result = await api(graph + "/" + externalId + "/subscribed_apps", token, {
         method: "POST",
         body: new URLSearchParams({ subscribed_fields: "comments" }),
-      });
-      if (!result.success) throw new InputError("Instagram comment subscription failed.");
+      }).catch(() => null);
+      if (result?.success !== true)
+        throw new InstagramConnectError("subscription", "Check the Instagram comments webhook in Meta.");
     }
   }
   if (!externalId || !name || !/^[\w-]+$/.test(externalId))
@@ -95,6 +120,7 @@ export async function connect(
   const identity = credentialIdentity(channel, externalId);
   const data = {
     name,
+    instagramConfigId,
     token: seal(token, identity.access),
     refreshToken:
       channel === "linkedin" && refreshToken
@@ -172,7 +198,7 @@ async function cancelAccount(id: string) {
 export async function recentMedia(accountId: string) {
   const account = await activeAccount(accountId, "instagram");
   const response = await api(
-    instagram + "/" + account.externalId + "/media?fields=id,caption,permalink,timestamp&limit=25",
+    account.graph + "/" + account.externalId + "/media?fields=id,caption,permalink,timestamp&limit=25",
     account.token,
   );
   return z

@@ -72,7 +72,7 @@ test("a dropped response body only retries during preparation", async (t) => {
 test("a successful HTTP response still requires a usable receipt", async (t) => {
   const { preparePublication } = await import("../lib/providers");
   const post = { channel: "telegram", kind: "text", body: "Hello" } as Post;
-  const send = await preparePublication(post, "-123", "fixture");
+  const send = await preparePublication(post, { externalId: "-123", token: "fixture", graph: "" });
   assert.ok(send);
   let id: unknown;
   t.mock.method(globalThis, "fetch", async () => Response.json({ result: { message_id: id } }));

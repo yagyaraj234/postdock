@@ -4,6 +4,7 @@ import type { Post } from "./schema";
 
 export const instagram =
   "https://graph.instagram.com/" + (process.env.INSTAGRAM_API_VERSION || "v25.0");
+export const facebookGraph = "https://graph.facebook.com/v27.0";
 export const threads = "https://graph.threads.net/v1.0";
 export const linkedinTokenUrl = "https://www.linkedin.com/oauth/v2/accessToken";
 export const telegram = (token: string) => "https://api.telegram.org/bot" + token;
@@ -92,7 +93,9 @@ function result(id: unknown) {
   if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return String(id);
   throw new InputError("Missing receipt. Check the platform before reposting.");
 }
-async function sendDirect(post: Post, user: string, token: string) {
+export type ProviderAccount = { externalId: string; token: string; graph: string };
+
+async function sendDirect(post: Post, { externalId: user, token, graph }: ProviderAccount) {
   const { channel, kind, body, mediaUrl, commentId } = post;
   if (channel === "telegram") {
     const method = kind === "image" ? "sendPhoto" : kind === "video" ? "sendVideo" : "sendMessage";
@@ -126,10 +129,10 @@ async function sendDirect(post: Post, user: string, token: string) {
   }
   if (kind === "reply")
     return result(
-      (await api(instagram + "/" + commentId + "/replies", token, json({ message: body }))).id,
+      (await api(graph + "/" + commentId + "/replies", token, json({ message: body }))).id,
     );
   const data = await api(
-    instagram + "/" + user + "/messages",
+    graph + "/" + user + "/messages",
     token,
     json({ recipient: { comment_id: commentId }, message: { text: body } }),
   );
@@ -147,15 +150,15 @@ export function cancelPreparations(id: string) {
     if (accountId === id) controller.abort();
 }
 
-export async function preparePublication(post: Post, user: string, token: string) {
+export async function preparePublication(post: Post, account: ProviderAccount) {
   const { channel, kind } = post;
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
-    return () => sendDirect(post, user, token);
+    return () => sendDirect(post, account);
 
   const controller = new AbortController();
   preparations.set(controller, post.accountId);
   try {
-    return await prepareMedia(post, user, token, controller.signal);
+    return await prepareMedia(post, account, controller.signal);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
   } finally {
@@ -163,10 +166,11 @@ export async function preparePublication(post: Post, user: string, token: string
   }
 }
 
-async function prepareMedia(post: Post, user: string, token: string, signal: AbortSignal) {
+async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortSignal) {
+  const { externalId: user, token, graph } = account;
   const { channel, kind, body, mediaUrl } = post;
   const ig = channel === "instagram";
-  const base = ig ? instagram : threads;
+  const base = ig ? graph : threads;
   const endpoint = base + "/" + user + (ig ? "/media" : "/threads");
   const params: Record<string, string> = ig
     ? { caption: body }

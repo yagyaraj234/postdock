@@ -22,7 +22,9 @@ Commit your changes, then run `npm run deploy:prod` from a clean checkout. It de
 
 The command uses temporary SSH credentials and builds on the server while the current release runs. It applies migrations, stops the old scheduler, switches builds, then checks the app, database and scheduler over HTTPS. Expect a brief interruption during the switch. If startup fails, it restores the previous build. Database changes remain in place, so keep migrations compatible with the previous release.
 
-Local `.env` changes stay local. Production uses root-only `/etc/postdock.env` for runtime settings and `/etc/postdock-migrate.env` for `DIRECT_URL`. Keep both pointed at the same Neon database. Uploads stay in `/var/lib/postdock/media`. If SSH disconnects during the build, check `sudo journalctl -u postdock-deploy` on the instance before retrying.
+`npm run deploy:prod` copies non-empty `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_CONFIG_ID` and `INSTAGRAM_VERIFY_TOKEN` values from your ignored local `.env` to the root-only production runtime file `/etc/postdock.env`. Missing or blank values preserve the current production settings. The command sends only those four settings over SSH and keeps their values out of the build and deploy output.
+
+Manage other runtime settings in `/etc/postdock.env` and set `DIRECT_URL` in `/etc/postdock-migrate.env`. Keep both files pointed at the same Neon database. Uploads stay in `/var/lib/postdock/media`. If SSH disconnects during the build, check `sudo journalctl -u postdock-deploy` on the instance before retrying.
 
 ## Deploy on a Node host
 
@@ -56,18 +58,26 @@ The dashboard and MCP return the Postdock account ID (`id`), platform destinatio
 
 For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. For manual import, choose **Add account → Use an access token**, select the platform and choose **Import token**. The server checks credentials at startup and every 12 hours. It renews eligible tokens within seven days of expiry. A failed refresh leaves the existing credential in place for the next check. Connected accounts shows when renewal failed. The first failure for a credential makes one private Telegram alert attempt if configured. Successful renewal, reconnect or disconnect clears the warning. Expired profiles show **Reconnect required** on their enabled rules.
 
-- [Instagram](https://developers.facebook.com/docs/instagram-platform/reference/refresh_access_token/) and [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) need valid long-lived tokens. Imported tokens without an expiry are tried at the next check. Reconnect expired, revoked or short-lived tokens.
+- [Legacy Instagram Login](https://developers.facebook.com/docs/instagram-platform/reference/refresh_access_token/) and [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) need valid long-lived tokens. Imported tokens without an expiry are tried at the next check. Reconnect expired, revoked or short-lived tokens.
 - [LinkedIn](https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens) refresh works only when the OAuth app receives a refresh token. If renewal is active, Postdock rejects access-only imports and reconnects that lack a new refresh token. Reconnect through LinkedIn with a new refresh token to replace the pair. To give up renewal, disconnect first. This also cancels queued posts. Tokens are encrypted with `ACCOUNT_KEY` and removed on disconnect.
 - Replace a revoked Telegram bot token manually.
 
 | Channel | Callback path | Setup and current scope |
 | --- | --- | --- |
-| [Instagram](https://www.postman.com/meta/instagram/collection/6yqw8pt/instagram-api) | `/api/connect/instagram` | Instagram Login for professional accounts. Request `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments` and `instagram_business_manage_messages`. One image or video Reel per post. |
+| [Instagram Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started) | `/api/connect/instagram` | Select one professional account. Configure `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments` and `instagram_manage_messages`. One image or video Reel per post. |
 | [LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) | `/api/connect/linkedin` | Enable [OpenID Connect](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2) and Share on LinkedIn. Use `openid profile w_member_social`. Public personal text posts. |
 | [Telegram](https://core.telegram.org/bots/api) | None | Add the bot to the chat or channel with posting rights. Enter its bot token and numeric chat ID or public @channel. Text posts allow 4,096 characters. Photo and video captions allow 1,024, including drafts without a URL. |
 | [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) | `/api/connect/threads` | Request `threads_basic` and `threads_content_publish`. Text, image or video. |
 
 Provider app roles and approvals can limit which profiles authorize. The app has no per-platform account cap. Each delivery targets one profile. Use a publicly fetchable HTTPS media URL that stays valid until publishing completes. Files are fetched by the provider. Switching formats keeps the edited media URL while the composer is open. Saving as text clears it.
+
+### Instagram login setup
+
+In Meta's **API setup with Unified login**, select an Instagram-compatible configuration with a non-expiring system-user token. Register the exact callback, for example `https://postdock.yagyaraj.com/api/connect/instagram`. Set `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` to the Meta app credentials and `INSTAGRAM_CONFIG_ID` to the configuration ID in the generated login URL. Apply migration `0009` and restart Postdock. Choose one profile per connection. In development mode, use a profile with an accepted tester invitation or another eligible app role.
+
+With a configuration ID set, new Instagram connections and imports use system-user tokens. Postdock skips legacy refresh for these tokens. Reconnect if access expires or is revoked. Existing profiles keep their original API until reconnected.
+
+For older apps that support Instagram Login, leave `INSTAGRAM_CONFIG_ID` empty and use the Instagram app credentials. That flow requests `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments` and `instagram_business_manage_messages`.
 
 ## Upload and schedule
 
@@ -87,7 +97,7 @@ Enabling a rule requires both `INSTAGRAM_APP_SECRET` and `INSTAGRAM_VERIFY_TOKEN
 
 In the Instagram composer, turn on **Enable replies when this post publishes** to attach a keyword, public reply or DM to the resulting media only. Turning it off removes the attachment when saved. The rule appears under Automations when Postdock records a successful publish receipt. During the brief interval between sending and storing the receipt, comment webhooks for this profile return 503 to request redelivery. Recovery of those events depends on provider retries. Check Instagram manually if the publication is unconfirmed.
 
-**Analytics** shows matched comments and delivery outcomes by Instagram account, media and rule. Older rows without attribution are grouped together. For optional on-demand views, reach, likes, shares and saves, enable [Instagram insights](https://developers.facebook.com/documentation/instagram-platform/insights) in the provider app, set `INSTAGRAM_INSIGHTS=true`, restart and reconnect with `instagram_business_manage_insights`. Follower change compares the current profile count with the first successful insights read for that profile.
+**Analytics** shows matched comments and delivery outcomes by Instagram account, media and rule. Older rows without attribution are grouped together. For optional on-demand views, reach, likes, shares and saves, add `instagram_manage_insights` to the Unified Login configuration and reconnect. For legacy Instagram Login, enable [Instagram insights](https://developers.facebook.com/documentation/instagram-platform/insights), set `INSTAGRAM_INSIGHTS=true`, restart and reconnect with `instagram_business_manage_insights`. Follower change compares the current profile count with the first successful insights read for that profile.
 
 Under **Automations → New rule**, choose a profile. Select a recent post or Reel or enter its numeric media ID. Leave that field empty for all media. Enter a case-insensitive substring or `*` for all comments. Supply a public reply, a private message or both. Changing the profile or media in the editor unchecks **Enable for new comments**. Review the new target before enabling.
 

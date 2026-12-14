@@ -59,6 +59,7 @@ export const posts = pgTable(
     isAiGenerated: boolean("is_ai_generated").notNull().default(false),
     status: text({ enum: statuses }).notNull(),
     scheduledAt: time("scheduled_at"),
+    holdAfter: time("hold_after"),
     retryAt: time("retry_at"),
     retryCount: integer("retry_count").notNull().default(0),
     updatedAt: time("updated_at").defaultNow().notNull(),

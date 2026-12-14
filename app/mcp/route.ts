@@ -21,6 +21,9 @@ import {
   explain,
 } from "../../lib/service";
 
+const postAutomationHelp =
+  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Include automation again on edits to keep it.";
+
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
   if (origin && origin !== process.env.APP_URL) return new Response(null, { status: 403 });
@@ -108,7 +111,7 @@ export async function POST(req: Request) {
     );
     tool(
       "save_post",
-      "Create or replace a post. Edits require id and revision from list_posts. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. Only with explicit approval, include automation {keyword, reply?, dm?, enabled:true} on Instagram schedule or publish to activate replies for that media ID only. For comment-to-DM, use keyword Link and place the configured URLs in dm. Include automation again on edits to keep it.",
+      "Create or replace a post. Edits require id and revision from list_posts. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
       postInput,
       savePost,
     );
@@ -120,7 +123,7 @@ export async function POST(req: Request) {
     );
     tool(
       "save_rule",
-      "Create or replace an Instagram rule. Use a fresh requestId UUID to create. Reuse only for identical retries. For edits omit requestId and supply id and revision from list_rules. New top-level comments only. Supply a trigger with type keywords and a keywords array, type any_comment, or a legacy keyword (* for all). Supply reply, dm or both. To enable, provide mediaId for one post or profileWide: true for all posts and Reels. Never send both.",
+      "Create or replace an Instagram rule. Use a fresh requestId UUID to create. Reuse only for identical retries. For edits omit requestId and supply id and revision from list_rules. New top-level comments only. Supply a trigger with type keywords and a keywords array, type any_comment, or a legacy keyword (* for all). Supply publicReplies, dm or both. Legacy reply is accepted instead of publicReplies. A public reply waits for the DM receipt when both are configured. To enable, provide mediaId for one post or profileWide: true for all posts and Reels. Never send both.",
       ruleInput,
       saveRule,
     );
@@ -138,7 +141,7 @@ export async function POST(req: Request) {
       "Create a new post only. Allowed actions: " +
         action.options.join(", ") +
         ". Include a fresh requestId UUID for delivery. For schedule, supply a future ISO scheduledAt with offset. Instagram carousels use kind carousel and ordered mediaUrls." +
-        (attachReplies ? " With explicit approval, include automation {keyword, dm?, reply?, enabled:true} to reply to new comments on this Instagram post after publication." : ""),
+        (attachReplies ? postAutomationHelp : ""),
       z.strictObject({
         action, requestId, channel, body, kind, mediaUrl, mediaUrls, isAiGenerated, scheduledAt,
         accountId: postAccount,

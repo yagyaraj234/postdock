@@ -68,14 +68,20 @@ test("restricted MCP advertises and accepts only permitted actions", async () =>
     process.env.MCP_SCOPE = scope;
     const { result } = await (await request()).json();
     const names = result.tools.map((tool: { name: string }) => tool.name).sort();
-    assert.deepEqual(names, scope === "read" ? reads : [...reads, "save_post"]);
+    assert.deepEqual(names, scope === "schedule" ? ["cancel_post", ...reads, "save_post"] : scope === "draft" ? [...reads, "save_post"] : reads);
     await assert.rejects(call("disconnect_account", { id: accountId }), /not found/);
     if (scope === "read") {
       await assert.rejects(call("save_post", draft), /not found/);
       continue;
     }
     await assert.rejects(call("save_post", { ...draft, action: "publish" }), /action/);
-    await assert.rejects(call("save_post", { ...draft, id: other, revision: 1 }), /Unrecognized/);
+    if (scope === "draft") {
+      await assert.rejects(call("save_post", { ...draft, id: other, revision: 1 }), /Unrecognized/);
+      await assert.rejects(call("cancel_post", { id: other, revision: 1, accountId }), /not found/);
+    } else {
+      await assert.rejects(call("save_post", { id: other, revision: 1, body: "Updated" }), /current account/);
+      await assert.rejects(call("cancel_post", { id: other, revision: 1 }), /accountId/);
+    }
     await assert.rejects(call("save_post", { ...draft, automation: {} }), /Unrecognized/);
     await assert.rejects(call("save_post", { ...draft, action: "schedule" }),
       scope === "draft" ? /action/ : /requestId/);
@@ -87,8 +93,9 @@ test("MCP account restrictions cover listings, writes and replies to replayed re
   process.env.MCP_ACCOUNT_IDS = accountId.toUpperCase();
   await assert.rejects(call("delete_rule", { id: other }), /not found/);
   await assert.rejects(call("list_posts"), /accountId/);
-  for (const name of ["list_posts", "list_instagram_media", "save_post"]) {
-    await assert.rejects(call(name, { ...draft, accountId: other }), /outside MCP access/);
+  for (const name of ["list_posts", "list_instagram_media", "save_post", "cancel_post"]) {
+    await assert.rejects(call(name, name === "cancel_post"
+      ? { id: other, revision: 1, accountId: other } : { ...draft, accountId: other }), /outside MCP access/);
   }
 
   const requestHash = createHash("sha256")

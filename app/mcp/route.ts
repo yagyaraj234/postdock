@@ -42,7 +42,9 @@ export async function POST(req: Request) {
     });
   if (!policy.success) return new Response("Invalid MCP permission settings.", { status: 403 });
   const { accounts } = policy.data;
-  const scope = legacy ? policy.data.scope : "read";
+  let { scope } = policy.data;
+  if (oauthScope === "read") scope = "read";
+  if (oauthScope === "schedule" && scope === "full") scope = "schedule";
   const allowed = (id: string | null) => !accounts || (!!id && accounts.includes(id));
   const accountId = z.uuid().toLowerCase().refine(allowed, "Account outside MCP access.");
   const postAccount = accounts ? accountId : accountId.optional();

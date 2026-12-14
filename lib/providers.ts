@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { InputError } from "./security";
-import type { Post } from "./schema";
+import { instagramContainerStates, type Post } from "./schema";
 import { signR2Media } from "./r2-media";
 
 export const instagram =
@@ -22,6 +22,7 @@ export class RetryableError extends InputError {
     super(message);
   }
 }
+export class ProviderRejectedError extends InputError {}
 
 async function retryAfter(res: Response) {
   const value = res.headers.get("retry-after")?.trim();
@@ -77,7 +78,7 @@ export async function api(
       "Delivery uncertain (HTTP " + res.status + "). Check the platform before reposting.",
     );
   if (!res.ok)
-    throw new InputError(
+    throw new ProviderRejectedError(
       "Provider returned HTTP " + res.status + ". Check account permissions and content.",
     );
   const id = res.headers.get("x-restli-id");
@@ -95,6 +96,19 @@ function result(id: unknown) {
   throw new InputError("Missing receipt. Check the platform before reposting.");
 }
 export type ProviderAccount = { externalId: string; token: string; graph: string };
+type PreparedPublication = (() => Promise<string>) & { instagramContainerId?: string };
+
+export async function readInstagramContainerStatus(id: string, { graph, token }: ProviderAccount) {
+  if (!/^\d{1,50}$/.test(id)) throw new InputError("Invalid Instagram container ID.");
+  try {
+    const data = await api(graph + "/" + id + "?fields=id,status_code", token);
+    const state = instagramContainerStates.find((value) => value === data?.status_code);
+    if (data?.id === id && state) return state;
+  } catch (error) {
+    if (error instanceof InputError) throw error;
+  }
+  throw new InputError("Could not verify the Instagram container status.");
+}
 
 async function sendDirect(post: Post, { externalId: user, token, graph }: ProviderAccount) {
   const { channel, kind, body, mediaUrl, commentId } = post;
@@ -151,7 +165,7 @@ export function cancelPreparations(id: string) {
     if (accountId === id) controller.abort();
 }
 
-export async function preparePublication(post: Post, account: ProviderAccount) {
+export async function preparePublication(post: Post, account: ProviderAccount): Promise<PreparedPublication | undefined> {
   const { channel, kind } = post;
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
     return () => sendDirect(post, account);
@@ -223,12 +237,14 @@ async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortS
   if (ig && kind === "video") params.media_type = "REELS";
   if (ig && isAiGenerated) params.is_ai_generated = "true";
   const creation_id = await createContainer(params);
+  if (ig && !/^\d{1,50}$/.test(creation_id)) throw new InputError("Instagram did not return a valid container ID.");
   await waitForContainers([creation_id]);
-  return async () => {
+  const publish = async () => {
     const data = await api(endpoint + "_publish", token, {
       method: "POST",
       body: new URLSearchParams({ creation_id }),
     });
     return result(data.id);
   };
+  return ig ? Object.assign(publish, { instagramContainerId: creation_id }) : publish;
 }

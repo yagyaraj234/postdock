@@ -42,6 +42,7 @@ export const accountFields = {
 };
 export type Account = SelectResultFields<typeof accountFields>;
 const time = (name: string) => timestamp(name, { withTimezone: true });
+export const instagramContainerStates = ["PUBLISHED", "FINISHED", "IN_PROGRESS", "EXPIRED", "ERROR"] as const;
 export const posts = pgTable(
   "posts",
   {
@@ -62,6 +63,10 @@ export const posts = pgTable(
     retryCount: integer("retry_count").notNull().default(0),
     updatedAt: time("updated_at").defaultNow().notNull(),
     remoteId: text("remote_id"),
+    instagramContainerId: text("instagram_container_id"),
+    instagramPublishStartedAt: time("instagram_publish_started_at"),
+    instagramContainerStatus: text("instagram_container_status", { enum: [...instagramContainerStates, "REJECTED"] }),
+    instagramReconcileAt: time("instagram_reconcile_at"),
     commentId: text("comment_id"),
     publicReplyAfterDm: text("public_reply_after_dm"),
     // Preserve attribution when a rule is edited or deleted.
@@ -82,6 +87,7 @@ export const posts = pgTable(
   (t) => [
     index("due_posts").on(t.status, t.scheduledAt),
     index("due_r2_cleanup").on(t.r2CleanupAt).where(sql`${t.r2CleanupAt} is not null`),
+    index("due_instagram_reconciliation").on(t.instagramReconcileAt).where(sql`${t.instagramReconcileAt} is not null`),
     index("posts_r2_media").using("gin", t.r2Media),
   ],
 );

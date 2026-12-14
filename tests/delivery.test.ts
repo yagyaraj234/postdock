@@ -416,6 +416,85 @@ test(
     assert.equal(calls.slice(beforeCarousel).filter((c) => c.url.endsWith("/media_publish")).length, 1);
     assert.equal((await listPosts()).find((p) => p.id === carousel.id)?.remoteId, "222");
 
+    const { reconcileInstagramPublish, recoverStaleDeliveries } = await import("../lib/delivery");
+    const { eq } = await import("drizzle-orm");
+    const profile = profiles[4];
+    const [unconfirmed] = await db.insert(posts).values({
+      channel: "instagram", accountId: profile.id, kind: "image", body: "Lost Instagram publish response",
+      mediaUrl: "https://example.org/photo.jpg", status: "scheduled", scheduledAt: new Date(),
+      automation: { keyword: "link", dm: "Here are the links." },
+    }).returning();
+    let publishRequests = 0;
+    let reconciliationRequests = 0;
+    let persistedContainer;
+    const fixture = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      if (url.endsWith("/media_publish")) {
+        publishRequests++;
+        const [sending] = await db.select().from(posts).where(eq(posts.id, unconfirmed.id));
+        persistedContainer = sending.instagramContainerId;
+        return new Response(null, { status: 502 });
+      }
+      if (url.includes("/222?fields=id,status_code")) {
+        reconciliationRequests++;
+        return Response.json({ id: "222", status_code: "PUBLISHED" });
+      }
+      if (url.includes("/333?fields=id,status_code"))
+        return Response.json({ id: "333", status_code: "EXPIRED" });
+      return original(url, options);
+    });
+    try {
+      await deliver(unconfirmed.id);
+      assert.equal(persistedContainer, "222");
+      const [failed] = await db.select().from(posts).where(eq(posts.id, unconfirmed.id));
+      assert.equal(failed.status, "failed");
+      assert.ok(failed.instagramReconcileAt);
+      await assert.rejects(reconcileInstagramPublish({ ...failed, accountId: a.id }));
+      await assert.rejects(reconcileInstagramPublish({ ...failed, accountId: profile.id, revision: failed.revision - 1 }));
+      assert.equal(reconciliationRequests, 0);
+      const unresolved = await reconcileInstagramPublish({ ...failed, accountId: profile.id });
+      assert.equal(unresolved.instagramContainerStatus, "PUBLISHED");
+      assert.equal(unresolved.status, "failed");
+      assert.equal(unresolved.remoteId, null);
+      assert.equal(reconciliationRequests, 1);
+      assert.ok(!(await listRules()).some((rule) => rule.mediaId === "222"));
+
+      // A stopped worker may have started the final request without recording its outcome.
+      await db.update(posts).set({ status: "sending", updatedAt: new Date(Date.now() - 16 * 60_000) })
+        .where(eq(posts.id, failed.id));
+      await recoverStaleDeliveries();
+      const [interrupted] = await db.select().from(posts).where(eq(posts.id, failed.id));
+      assert.equal(interrupted.status, "failed");
+      assert.ok(interrupted.instagramReconcileAt);
+
+      // A receipt durably recorded by a late worker is stronger than container status alone.
+      const r2UploadExpiresAt = new Date(Date.now() + 3600_000);
+      await db.update(posts).set({
+        remoteId: "303", r2UploadExpiresAt, r2Media: [{ id: randomUUID(), kind: "image" }],
+      }).where(eq(posts.id, failed.id));
+      const receipt = await reconcileInstagramPublish({ ...interrupted, accountId: profile.id });
+      assert.equal(receipt.status, "published");
+      assert.equal(receipt.remoteId, "303");
+      assert.equal(receipt.instagramReconcileAt, null);
+      assert.equal(+receipt.r2CleanupAt!, +r2UploadExpiresAt + 60_000);
+      assert.equal((await listRules()).filter((rule) => rule.mediaId === "303").length, 1);
+      assert.equal((await reconcileInstagramPublish({ ...receipt, accountId: profile.id })).status, "published");
+      assert.equal((await listRules()).filter((rule) => rule.mediaId === "303").length, 1);
+      assert.equal(publishRequests, 1);
+
+      const [expired] = await db.insert(posts).values({
+        channel: "instagram", accountId: profile.id, kind: "image", body: "Expired publication attempt",
+        status: "failed", instagramContainerId: "333", instagramReconcileAt: new Date(),
+      }).returning();
+      const checked = await reconcileInstagramPublish({ ...expired, accountId: profile.id });
+      assert.equal(checked.status, "failed");
+      assert.equal(checked.instagramContainerStatus, "EXPIRED");
+      assert.equal(checked.instagramReconcileAt, null);
+      assert.equal(checked.r2CleanupAt, null);
+      assert.equal(publishRequests, 1);
+    } finally {
+      fixture.mock.restore();
+    }
+
     const { checkQueue } = await import("./queue");
     await checkQueue(t, telegram.id, profiles[0].id);
   },

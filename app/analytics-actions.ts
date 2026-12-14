@@ -38,6 +38,7 @@ export async function replyStats(accountId: string, page: number) {
       mediaId: posts.sourceMediaId,
       ruleId: posts.ruleId,
       keyword: rules.keyword,
+      trigger: rules.trigger,
       matched: countDistinct(posts.commentId),
       replies: deliveries("reply", "published"),
       dms: deliveries("private", "published"),
@@ -52,7 +53,7 @@ export async function replyStats(accountId: string, page: number) {
       inArray(posts.kind, ["reply", "private"]),
       isNotNull(posts.commentId),
     ))
-    .groupBy(posts.sourceMediaId, posts.ruleId, rules.keyword)
+    .groupBy(posts.sourceMediaId, posts.ruleId, rules.keyword, rules.trigger)
     .orderBy(desc(sql`max(${posts.updatedAt})`), posts.sourceMediaId, posts.ruleId)
     .limit(size + 1)
     .offset(offset);

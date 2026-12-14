@@ -57,7 +57,8 @@ tar -cf - -C "$tmp" source.tar.gz instagram.env |
       tar -xf - -C "$upload"
       src="$upload/source"
       mkdir "$src"
-      tar -xzf "$upload/source.tar.gz" -C "$src"
+      # The build and migration users need to read the staged source after ownership changes.
+      (umask 022; tar -xzf "$upload/source.tar.gz" -C "$src")
       sudo systemd-run --unit=postdock-deploy --wait --collect \
         /bin/bash "$src/scripts/release.sh" "$src" "$upload/instagram.env" || {
           sudo journalctl -u postdock-deploy -n 30 --no-pager

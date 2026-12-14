@@ -1508,7 +1508,7 @@ async function status(id, state) {
 
 const r2MediaPath = /^\/uploads\/postdock\/media\/[a-f0-9-]{36}$/;
 
-async function privateR2() {
+async function privateR2({ beforeVerification } = {}) {
   const objects = new Map();
   const requests = [];
   const fetches = createServer(async (req, res) => {
@@ -1553,8 +1553,10 @@ async function privateR2() {
     }
     const { bytes, type, etag } = object;
     const headers = { "Content-Type": type, "Content-Length": bytes.length, ETag: etag };
-    if (req.method === "HEAD" && headerSigned) res.writeHead(200, headers).end();
-    else if (req.method === "GET" && headerSigned && req.headers.range === "bytes=0-15" && req.headers["if-match"] === etag)
+    if (req.method === "HEAD" && headerSigned) {
+      if (beforeVerification) await beforeVerification();
+      res.writeHead(200, headers).end();
+    } else if (req.method === "GET" && headerSigned && req.headers.range === "bytes=0-15" && req.headers["if-match"] === etag)
       res.writeHead(206, { ...headers, "Content-Length": 16, "Content-Range": `bytes 0-15/${bytes.length}` }).end(bytes.subarray(0, 16));
     else if (req.method === "GET" && signed) res.writeHead(200, headers).end(bytes);
     else res.writeHead(403).end();
@@ -3281,4 +3283,131 @@ test("Codex rotates refresh tokens and the owner can revoke a grant", async (t) 
   assert.deepEqual(concurrent.map((response) => response.status).sort(), [200, 400]);
   const replayed = await concurrent.find((response) => response.ok).json();
   assert.equal((await initialize(replayed.access_token)).status, 401);
+});
+
+test("a held Instagram schedule survives restart and needs a new time", async (t) => {
+  const ig = await connect("instagram");
+  const caption = "Review missed Instagram schedule";
+  const original = new Date(Date.now() - 600_000).toISOString();
+  const input = {
+    channel: "instagram", accountId: ig.id, kind: "image", body: caption,
+    mediaUrl: "https://example.test/held.jpg", isAiGenerated: true, action: "schedule",
+    automation: { trigger: { type: "keywords", keywords: ["link"] }, dm: "https://example.test/jobs", enabled: true },
+    scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
+  };
+  const saved = await call("save_post", input);
+  const sql = postgres(target.href);
+  await stop();
+  try {
+    const deadline = new Date(Date.parse(original) + 300_000).toISOString();
+    await sql`update posts set scheduled_at = ${original}, hold_after = ${deadline} where id = ${saved.id}`;
+    await start();
+    const held = await status(saved.id, "held");
+    assert.equal(held.scheduledAt, original);
+    assert.equal(held.remoteId, null);
+    assert.match(held.error, /missed its scheduled time/);
+    assert.equal((await call("save_post", input)).status, "held");
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+    await assert.rejects(call("save_post", { id: held.id, revision: held.revision, body: "No new time" }), /new future time/i);
+    await assert.rejects(call("save_post", { id: held.id, revision: held.revision, action: "publish" }), /new future time/i);
+
+    const page = await open(t);
+    await login(page);
+    await page.getByRole("tab", { name: /Failed/ }).click();
+    const post = row(page, caption);
+    await post.getByText("Held", { exact: true }).waitFor();
+    await click(post, "Post actions");
+    await page.getByRole("menuitem", { name: "Reschedule" }).click();
+    const dialog = page.getByRole("dialog");
+    assert.equal(await button(dialog, "Publish now").count(), 0);
+    assert.equal(await button(dialog, "Save draft").count(), 0);
+    assert.equal(await field(dialog, "time").inputValue(), "");
+    await field(dialog, "time").fill("2035-10-05T12:00");
+    await click(dialog, "Reschedule post");
+    const rescheduled = await status(held.id, "scheduled");
+    assert.equal(rescheduled.scheduledAt, "2035-10-05T06:30:00.000Z");
+    assert.ok(rescheduled.revision > held.revision);
+    assert.equal(rescheduled.mediaUrl, held.mediaUrl);
+    assert.equal(rescheduled.isAiGenerated, true);
+    assert.equal(rescheduled.automation?.dm, input.automation.dm);
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+  } finally {
+    await sql.end();
+  }
+});
+
+test("an Instagram schedule that expires during upload verification is rejected", async () => {
+  let passes;
+  let scheduledAt;
+  const storage = await privateR2({ beforeVerification: async () => {
+    passes = Date.now() < Date.parse(scheduledAt);
+    await wait(Math.max(0, Date.parse(scheduledAt) - Date.now() + 50));
+  } });
+  await stop();
+  try {
+    await start(storage.env);
+    const ig = await connect("instagram");
+    const bytes = Buffer.alloc(16);
+    bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+    const ticket = await call("prepare_media_upload", { accountId: ig.id, contentType: "image/jpeg", sizeBytes: bytes.length });
+    assert.equal((await fetch(ticket.uploadUrl, { method: "PUT", headers: ticket.uploadHeaders, body: bytes })).status, 200);
+    scheduledAt = new Date(Date.now() + 1400).toISOString();
+    const input = {
+      channel: "instagram", kind: "image", accountId: ig.id, body: "Verification missed the time",
+      action: "schedule", scheduledAt,
+      requestId: randomUUID(), mediaUploadToken: ticket.uploadToken,
+    };
+    await assert.rejects(call("save_post", input), /new future time/i);
+    assert.equal(passes, true, "Upload verification began before the scheduled time");
+    assert.equal((await call("list_posts")).some(({ body }) => body === input.body), false);
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+  } finally {
+    await stop();
+    await storage.close();
+    await start();
+  }
+});
+
+test("an Instagram edit that expires waiting for the post lock preserves the draft", async () => {
+  const ig = await connect("instagram");
+  const draft = await call("save_post", {
+    channel: "instagram", kind: "image", accountId: ig.id, body: "Lock protects the draft",
+    action: "draft", mediaUrl: "https://example.test/locked.jpg",
+  });
+  const sql = postgres(target.href);
+  const locked = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const transaction = sql.begin(async (tx) => {
+    await tx`select id from posts where id = ${draft.id} for update`;
+    locked.resolve();
+    await release.promise;
+  });
+  try {
+    await Promise.race([transaction, locked.promise]);
+    const scheduledAt = new Date(Date.now() + 1800).toISOString();
+    const attempts = assert.rejects(call("save_post", {
+      id: draft.id, revision: draft.revision, action: "schedule", scheduledAt,
+    }), /new future time/i);
+    // Confirm the scheduling transaction is waiting on the draft rather than rejecting before the lock.
+    try {
+      await eventually(async () => {
+        const [waiter] = await sql`select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+            and query like 'select % from "posts"%for update'`;
+        return !!waiter;
+      }, 1500);
+      assert.ok(Date.now() < Date.parse(scheduledAt));
+      await wait(Math.max(0, Date.parse(scheduledAt) - Date.now() + 50));
+    } finally {
+      release.resolve();
+      await Promise.all([attempts, transaction]);
+    }
+    const unchanged = await status(draft.id, "draft");
+    assert.equal(unchanged.revision, draft.revision);
+    assert.equal(unchanged.scheduledAt, null);
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+  } finally {
+    release.resolve();
+    await sql.end();
+  }
 });

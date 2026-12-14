@@ -14,6 +14,7 @@ export const statuses = [
   "sending",
   "published",
   "failed",
+  "held",
   "cancelled",
 ] as const;
 export const postKinds = ["text", "image", "video", "carousel"] as const;

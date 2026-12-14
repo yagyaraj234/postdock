@@ -419,6 +419,43 @@ test(
     const { reconcileInstagramPublish, recoverStaleDeliveries } = await import("../lib/delivery");
     const { eq } = await import("drizzle-orm");
     const profile = profiles[4];
+    const pendingDeadline = await savePost({
+      ...image, accountId: profile.id, requestId: randomUUID(), scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    assert.equal(+pendingDeadline.holdAfter!, +pendingDeadline.scheduledAt! + 300_000);
+    const deadlineGate = Promise.withResolvers<void>();
+    const deadlineLock = withAccountLock(profile.id, () => deadlineGate.promise);
+    const beforeDeadline = calls.length;
+    await db.update(posts).set({ scheduledAt: new Date(Date.now() - 1000) })
+      .where(eq(posts.id, pendingDeadline.id));
+    const concurrent = [deliver(pendingDeadline.id), deliver(pendingDeadline.id)];
+    try {
+      const readScheduled = async () =>
+        (await listPosts({ accountId: profile.id })).find((row) => row.id === pendingDeadline.id)!;
+      for (let i = 0; i < 50 && (await readScheduled()).status === "scheduled"; i++) await wait(10);
+      assert.equal((await readScheduled()).status, "preparing");
+      await db.update(posts).set({ holdAfter: new Date(Date.now() - 1000) })
+        .where(eq(posts.id, pendingDeadline.id));
+    } finally {
+      deadlineGate.resolve();
+      await Promise.all([deadlineLock, ...concurrent]);
+    }
+    const heldSchedule = (await listPosts({ accountId: profile.id, status: "held" }))[0];
+    assert.equal(heldSchedule.id, pendingDeadline.id);
+    assert.equal(heldSchedule.remoteId, null);
+    assert.equal(calls.length, beforeDeadline);
+    assert.equal((await cancelPost(heldSchedule)).status, "cancelled");
+
+    const [retryable] = await db.insert(posts).values({
+      accountId: profile.id, channel: "instagram", kind: "image", mediaUrl: image.mediaUrl,
+      body: "Safe retry past the original schedule window", status: "scheduled",
+      scheduledAt: new Date(Date.now() - 600_000), holdAfter: new Date(Date.now() - 300_000),
+      retryAt: new Date(Date.now() - 1000), retryCount: 1,
+    }).returning();
+    const beforeSafeRetry = calls.length;
+    await Promise.all([deliver(retryable.id), deliver(retryable.id)]);
+    assert.equal(calls.slice(beforeSafeRetry).filter(({ url }) => url.endsWith("/media_publish")).length, 1);
+
     const [unconfirmed] = await db.insert(posts).values({
       channel: "instagram", accountId: profile.id, kind: "image", body: "Lost Instagram publish response",
       mediaUrl: "https://example.org/photo.jpg", status: "scheduled", scheduledAt: new Date(),

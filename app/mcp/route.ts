@@ -85,7 +85,7 @@ export async function POST(req: Request) {
   );
   tool(
     "list_posts",
-    "List 100 latest posts and reply deliveries, including errors and provider receipts. Use offset for more.",
+    "List 100 latest posts and reply deliveries, including errors and provider receipts. Use status held to find Instagram posts that missed their schedule. Use offset for more.",
     filters.extend({ accountId: postAccount }),
     listPosts,
   );
@@ -138,13 +138,13 @@ export async function POST(req: Request) {
     );
     tool(
       "save_post",
-      "Create or edit a post. Edits require id and revision from list_posts and preserve omitted settings. To clear a public media URL or carousel list pass null or [] respectively. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
+      "Create or edit a post. Edits require id and revision from list_posts and preserve omitted settings. To clear a public media URL or carousel list pass null or [] respectively. draft saves privately. schedule queues for ISO scheduledAt. To reschedule a held post, explicitly set action schedule and supply a new future ISO scheduledAt with offset. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
       postInput,
       savePost,
     );
     tool(
       "cancel_post",
-      "Cancel a scheduled post or discard a draft using id and revision from list_posts.",
+      "Cancel a scheduled or held post or discard a draft using id and revision from list_posts.",
       reviewed,
       cancelPost,
     );
@@ -168,7 +168,7 @@ export async function POST(req: Request) {
       "save_post",
       (canEdit ? "Create or edit a pending post. Edits require its id, revision and current accountId from list_posts. Omitted settings are retained. Edits cannot publish immediately. Allowed actions: " : "Create a new draft only. Allowed actions: ") +
         action.options.join(", ") +
-        ". Include a fresh requestId UUID for delivery. For schedule, supply a future ISO scheduledAt with offset. Instagram carousels use kind carousel and ordered mediaUrls." +
+        ". Include a fresh requestId UUID for new deliveries. For schedule, supply a future ISO scheduledAt with offset. To reschedule held posts, explicitly set action schedule and supply a new future scheduledAt. Instagram carousels use kind carousel and ordered mediaUrls." +
         (attachReplies ? postAutomationHelp : ""),
       z.strictObject({
         action: canEdit ? action.optional() : action, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt,
@@ -179,7 +179,7 @@ export async function POST(req: Request) {
       async (input) => {
         const parsed = postInput.parse(input);
         if ((parsed.id || parsed.revision) && (!parsed.accountId || parsed.action === "publish"))
-          throw new InputError("Supply the post's current account to edit a draft or scheduled post.");
+          throw new InputError("Supply the post's current account to edit a draft, scheduled or held post.");
         const post = await savePost(parsed, parsed.id ? parsed.accountId : undefined);
         // A request replay returns the current row, which the owner may have moved.
         if (!allowed(post.accountId)) throw new InputError("Account outside MCP access.");
@@ -188,7 +188,7 @@ export async function POST(req: Request) {
     );
     if (canEdit) tool(
       "cancel_post",
-      "Cancel a scheduled post or discard a draft on an allowed account. Supply accountId, id and revision from list_posts.",
+      "Cancel a scheduled or held post or discard a draft on an allowed account. Supply accountId, id and revision from list_posts.",
       reviewed.extend({ accountId }),
       ({ id, revision, accountId }) => cancelPost({ id, revision }, accountId),
     );

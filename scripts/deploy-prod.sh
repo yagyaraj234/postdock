@@ -11,6 +11,25 @@ echo "Deploying $revision to https://postdock.yagyaraj.com"
 umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+: > "$tmp/instagram.env"
+if [[ -e .env || -L .env ]]; then
+  node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { parseEnv } from "node:util";
+    const settings = parseEnv(readFileSync(".env", "utf8"));
+    for (const key of [
+      "INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET", "INSTAGRAM_CONFIG_ID", "INSTAGRAM_VERIFY_TOKEN",
+    ]) {
+      const value = settings[key];
+      if (!value?.trim()) continue;
+      if (/[\x00-\x1f\x7f]/.test(value)) throw Error("Invalid characters in " + key);
+      process.stdout.write(key + "=" + JSON.stringify(value) + "\n");
+    }
+  ' > "$tmp/instagram.env" 2>/dev/null || {
+    echo "Could not read the Instagram settings from .env." >&2
+    exit 1
+  }
+fi
 aws lightsail get-instance-access-details --region ap-southeast-2 \
   --instance-name postdock-vm --protocol ssh --output json |
   node --input-type=module -e '
@@ -26,16 +45,21 @@ aws lightsail get-instance-access-details --region ap-southeast-2 \
 
 echo '52.63.122.134 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICey1nIFIxbHK3nJNOe3el7QsooK3VnP4d74XMigzORC' > "$tmp/known_hosts"
 echo "Building on Lightsail. This can take a few minutes."
-git archive --format=tar.gz "$revision" -- . ':(exclude).env*' |
+git archive --format=tar.gz --output="$tmp/source.tar.gz" "$revision" -- . ':(exclude).env*'
+tar -cf - -C "$tmp" source.tar.gz instagram.env |
   ssh -i "$tmp/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=12 \
     -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" \
     ubuntu@52.63.122.134 '
       set -eu
-      src=$(mktemp -d)
-      trap '\''rm -rf "$src"'\'' EXIT
-      tar -xzf - -C "$src"
+      umask 077
+      upload=$(mktemp -d)
+      trap '\''rm -rf "$upload"'\'' EXIT
+      tar -xf - -C "$upload"
+      src="$upload/source"
+      mkdir "$src"
+      tar -xzf "$upload/source.tar.gz" -C "$src"
       sudo systemd-run --unit=postdock-deploy --wait --collect \
-        /bin/bash "$src/scripts/release.sh" "$src" || {
+        /bin/bash "$src/scripts/release.sh" "$src" "$upload/instagram.env" || {
           sudo journalctl -u postdock-deploy -n 30 --no-pager
           exit 1
         }

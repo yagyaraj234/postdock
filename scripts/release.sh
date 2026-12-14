@@ -4,8 +4,14 @@ set -euo pipefail
 
 live=/opt/postdock
 previous=/opt/postdock.previous
+runtime_env=/etc/postdock.env
 stage=$(mktemp -d /opt/postdock-build.XXXXXXXX)
-trap 'rm -rf "$stage"' EXIT
+env_stage=
+trap 'rm -rf "$stage"; [[ -z $env_stage ]] || rm -rf "$env_stage"' EXIT
+if [[ -s ${2:-} ]]; then
+  env_stage=$(mktemp -d /etc/.postdock-env.XXXXXXXX)
+  install -m 600 "$2" "$env_stage/instagram"
+fi
 test -s /etc/postdock-migrate.env
 cp -a "$1/." "$stage/"
 chown -R postdock:postdock "$stage"
@@ -41,6 +47,16 @@ wait_for_startup() {
 
 cd /opt
 test -d "$live"
+if [[ -n $env_stage ]]; then
+  cp -p "$runtime_env" "$env_stage/previous"
+  cp -p "$runtime_env" "$env_stage/next"
+  awk -F= '
+    NR == FNR { keys[$1] = 1; next }
+    { key = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", key) }
+    NF < 2 || !(key in keys)
+  ' "$env_stage/instagram" "$runtime_env" > "$env_stage/next"
+  cat "$env_stage/instagram" >> "$env_stage/next"
+fi
 rm -rf "$previous"
 systemctl stop postdock
 rollback() {
@@ -50,6 +66,7 @@ rollback() {
     if [[ -d $live ]]; then mv "$live" "$stage"; fi
     mv "$previous" "$live"
   fi
+  if [[ -n $env_stage ]]; then mv -f "$env_stage/previous" "$runtime_env"; fi
   systemctl start postdock
   wait_for_startup
   echo "Previous release is healthy." >&2
@@ -57,5 +74,6 @@ rollback() {
 trap rollback ERR
 mv "$live" "$previous"
 mv "$stage" "$live"
+if [[ -n $env_stage ]]; then mv -f "$env_stage/next" "$runtime_env"; fi
 systemctl start postdock
 wait_for_startup

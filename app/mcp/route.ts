@@ -4,10 +4,12 @@ import { z } from "zod";
 import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp-oauth";
 import { equal, InputError } from "../../lib/security";
 import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
+import { r2UploadInput } from "../../lib/r2-media";
 import {
   byId,
   reviewed,
   postInput,
+  prepareInstagramUpload,
   filters,
   savePost,
   listPosts,
@@ -96,6 +98,13 @@ export async function POST(req: Request) {
     z.object({}),
     async () => (await listRules()).filter((row) => allowed(row.accountId)),
   );
+  if ((scope === "schedule" || scope === "full") && process.env.STORAGE_BUCKET && process.env.AWS_ENDPOINT_URL_S3
+    && process.env.AWS_REGION && process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) tool(
+    "prepare_media_upload",
+    "Prepare a direct R2 upload of a JPEG, MP4 or MOV for a connected Instagram account. For PNG photos, convert to JPEG on the machine with the file before uploading. Pass exact sizeBytes and contentType, then PUT the raw bytes to uploadUrl using all uploadHeaders. Keep the signed URL and uploadToken out of chat and logs. For one photo or Reel, pass the returned uploadToken as mediaUploadToken to save_post with kind image or video. For a carousel, upload each asset and pass all tokens in slide order as mediaUploadTokens. Do not pass the uploadUrl as mediaUrl. Uploading alone never schedules a post.",
+    r2UploadInput.extend({ accountId }),
+    prepareInstagramUpload,
+  );
   if (manageReplies) tool(
     "set_instagram_comment_dm",
     "Create, edit or pause a private reply rule for one published Instagram post. Supply accountId and postId from list_posts (Postdock UUID) or list_instagram_media (numeric ID). Set trigger to {type: keywords, keywords: [...]}, {type: any_comment}, or supply a single keyword. Optional publicReplies supplies variations; one is sent after the DM receipt. Send [] to clear public replies, or omit it to preserve them on edits. Set enabled only with approval. For a new rule provide a fresh requestId UUID, reused only for identical retries. To edit or pause, omit requestId and supply the id and revision reviewed in list_rules.",
@@ -129,7 +138,7 @@ export async function POST(req: Request) {
     );
     tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
-    const { requestId, channel, body, kind, mediaUrl, mediaUrls, isAiGenerated, scheduledAt, automation } = postInput.shape;
+    const { requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt, automation } = postInput.shape;
     const action =
       scope === "draft"
         ? z.enum(["draft"])
@@ -143,7 +152,7 @@ export async function POST(req: Request) {
         ". Include a fresh requestId UUID for delivery. For schedule, supply a future ISO scheduledAt with offset. Instagram carousels use kind carousel and ordered mediaUrls." +
         (attachReplies ? postAutomationHelp : ""),
       z.strictObject({
-        action, requestId, channel, body, kind, mediaUrl, mediaUrls, isAiGenerated, scheduledAt,
+        action, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt,
         accountId: postAccount,
         ...(attachReplies ? { automation } : {}),
       }),

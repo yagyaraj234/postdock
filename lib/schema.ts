@@ -52,6 +52,9 @@ export const posts = pgTable(
     body: text().notNull(),
     mediaUrl: text("media_url"),
     mediaUrls: text("media_urls").array(),
+    r2Media: jsonb("r2_media").$type<{ id: string; kind: "image" | "video" }[]>(),
+    r2UploadExpiresAt: time("r2_upload_expires_at"),
+    r2CleanupAt: time("r2_cleanup_at"),
     isAiGenerated: boolean("is_ai_generated").notNull().default(false),
     status: text({ enum: statuses }).notNull(),
     scheduledAt: time("scheduled_at"),
@@ -76,7 +79,11 @@ export const posts = pgTable(
     revision: integer().default(1).notNull(),
     error: text(),
   },
-  (t) => [index("due_posts").on(t.status, t.scheduledAt)],
+  (t) => [
+    index("due_posts").on(t.status, t.scheduledAt),
+    index("due_r2_cleanup").on(t.r2CleanupAt).where(sql`${t.r2CleanupAt} is not null`),
+    index("posts_r2_media").using("gin", t.r2Media),
+  ],
 );
 export const instagramComments = pgTable(
   "instagram_comments",

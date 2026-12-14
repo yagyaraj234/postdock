@@ -24,7 +24,7 @@ The command uses temporary SSH credentials and builds on the server while the cu
 
 `npm run deploy:prod` copies non-empty `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_CONFIG_ID` and `INSTAGRAM_VERIFY_TOKEN` values from your ignored local `.env` to the root-only production runtime file `/etc/postdock.env`. Missing or blank values preserve the current production settings. The command sends only those four settings over SSH and keeps their values out of the build and deploy output.
 
-Manage other runtime settings in `/etc/postdock.env` and set `DIRECT_URL` in `/etc/postdock-migrate.env`. Keep both files pointed at the same Neon database. Uploads stay in `/var/lib/postdock/media`. If SSH disconnects during the build, check `sudo journalctl -u postdock-deploy` on the instance before retrying.
+Manage other runtime settings in `/etc/postdock.env` and set `DIRECT_URL` in `/etc/postdock-migrate.env`. Keep both files pointed at the same Neon database. Dashboard uploads stay in `/var/lib/postdock/media`. Set the R2 variables in `/etc/postdock.env` to enable direct MCP uploads for Instagram. If SSH disconnects during the build, check `sudo journalctl -u postdock-deploy` on the instance before retrying.
 
 ## Deploy on a Node host
 
@@ -64,7 +64,7 @@ For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Reg
 
 | Channel | Callback path | Setup and current scope |
 | --- | --- | --- |
-| [Instagram Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started) | `/api/connect/instagram` | Select one professional account. Configure `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments` and `instagram_manage_messages`. One image, one video Reel, or a carousel of 2–20 JPEG slides per post. |
+| [Instagram Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started) | `/api/connect/instagram` | Select one professional account. Configure `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments` and `instagram_manage_messages`. One photo, one video Reel, or a carousel of 2–20 slides per post. Direct MCP uploads support photo and video slides in the same carousel. |
 | [LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) | `/api/connect/linkedin` | Enable [OpenID Connect](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2) and Share on LinkedIn. Use `openid profile w_member_social`. Public personal text posts. |
 | [Telegram](https://core.telegram.org/bots/api) | None | Add the bot to the chat or channel with posting rights. Enter its bot token and numeric chat ID or public @channel. Text posts allow 4,096 characters. Photo and video captions allow 1,024, including drafts without a URL. |
 | [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) | `/api/connect/threads` | Request `threads_basic` and `threads_content_publish`. Text, image or video. |
@@ -83,7 +83,7 @@ For older apps that support Instagram Login, leave `INSTAGRAM_CONFIG_ID` empty a
 
 Choose **New post** and an image or video format to upload JPEG, PNG, MP4 or MOV files up to 100 MiB each. **Media library** reuses prior uploads. Postdock checks the file signature and size. Providers still decide which encodings, dimensions and durations they accept. Loopback HTTP uploads work for previews and drafts. Delivery requires a public HTTPS origin.
 
-For Instagram, choose **Carousel** and put 2–20 JPEG images in slide order. Upload them or use public HTTPS image URLs. Turn on **Label as AI-generated** to request Instagram’s AI info label. Apply migrations `0012` through `0014` before starting this build. Before rolling back to an older build, cancel any pending carousels and AI-labeled posts to avoid incorrect delivery.
+In the Instagram dashboard, choose **Carousel** and put 2–20 JPEG images in slide order. Upload them or use public HTTPS image URLs. Turn on **Label as AI-generated** to request Instagram’s AI info label. Apply migrations `0012` through `0015` before starting this build. Before rolling back to an older build, cancel any pending carousels and AI-labeled posts to avoid incorrect delivery.
 
 Set `MEDIA_DIR` to a private, persistent writable volume outside `public`. It defaults to `.postdock-media` under the working directory. Allow uploads through your proxy, monitor disk space and back up the directory alongside the database. Anyone with an exact file URL can read that file without signing in. Keep media paths out of access logs. Files remain after post cancellation or account disconnection. Remove unused files from storage only after checking scheduled posts and drafts. Changing `APP_URL` does not rewrite previously saved URLs.
 
@@ -181,6 +181,26 @@ For every enabled `save_rule` request, including edits, send a numeric `mediaId`
 For `cancel_post` and `delete_rule`, supply `id` and `revision` from the reviewed row in `list_posts` or `list_rules`. Refresh and review again if either operation reports a conflict.
 
 To replace a draft, scheduled post or Instagram rule, send both `id` and `revision` from the record you reviewed in `list_posts` or `list_rules`, plus all desired fields. Omit `requestId` on edits. On conflict, review the latest record before applying any changes. A stale save cannot overwrite a more recent edit.
+
+### Upload Instagram media directly from MCP
+
+Use a private [Cloudflare R2 bucket](https://developers.cloudflare.com/r2/api/tokens/) and a bucket-scoped token that can read, write and delete objects. Set these variables in the Postdock server environment. Keep the R2 credentials out of chat and MCP arguments.
+
+| Variable | Value |
+| --- | --- |
+| `AWS_ACCESS_KEY_ID` | R2 access key ID |
+| `AWS_SECRET_ACCESS_KEY` | R2 secret access key |
+| `AWS_ENDPOINT_URL_S3` | R2 S3 endpoint, such as `https://<account-id>.r2.cloudflarestorage.com` |
+| `AWS_REGION` | `auto` |
+| `STORAGE_BUCKET` | Private bucket name, such as `uploads` |
+
+1. For each file, call `prepare_media_upload` with the target Instagram `accountId`, the file’s `contentType` and its exact `sizeBytes`. Use `image/jpeg` up to 8 MB, or `video/mp4` or `video/quicktime` up to 100 MiB. Convert PNG photos to JPEG on the local machine before requesting an upload. The tool returns `uploadUrl`, `uploadHeaders`, `uploadToken` and `expiresAt`.
+2. From the machine with the file, send an HTTP `PUT` to `uploadUrl` before `expiresAt`. Use all returned `uploadHeaders` and send the raw file bytes as the body. The file goes straight to R2. Keep the signed URL and upload token out of chat and logs.
+3. After all uploads succeed, call `save_post` with the same `accountId` and `channel: "instagram"`. For one photo or Reel, use `kind: "image"` or `kind: "video"` and pass its token as `mediaUploadToken`. For a carousel, use `kind: "carousel"` and pass 2–20 photo or video tokens as `mediaUploadTokens` in slide order. Choose either upload tokens or public media URLs for the entire carousel. Each upload attaches to one post. Set the caption, schedule and `isAiGenerated` as needed, then verify the post with `list_posts`.
+
+When editing a post without changing its Instagram account or kind, omit all media fields to keep its existing R2 uploads. At delivery, Postdock creates fresh download URLs for Instagram. It deletes all objects attached to the post after recording a successful publish receipt and after the last upload URL expires. Failed or uncertain deliveries retain the files for recovery. Unused uploads remain in R2. Dashboard uploads continue to use the server's `MEDIA_DIR`.
+
+Apply migration `0015` before enabling R2 uploads. Before rolling back to an older build, let scheduled posts using R2 and their cleanup finish or cancel the posts and manage their uploads separately.
 
 ## Verification
 

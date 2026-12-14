@@ -86,7 +86,7 @@ export async function deliver(id: string) {
     if (!started) return;
     dispatched = true;
     remoteId = await started.response;
-    if (post.automation && !/^\d{1,50}$/.test(remoteId))
+    if ((post.automation || post.r2Media?.length) && !/^\d{1,50}$/.test(remoteId))
       throw new InputError("Delivery uncertain. Check Instagram before reposting.");
   } catch (error) {
     if (error instanceof RetryableError && post.retryCount < backoff.length) {
@@ -145,10 +145,15 @@ async function persistOutcome(id: string, write: () => Promise<unknown>) {
 }
 
 async function saveReceipt(revision: SQL, remoteId: string, post: Post) {
-  const { automation, publicReplyAfterDm, commentId, requestId, ruleId, sourceMediaId } = post;
+  const { automation, publicReplyAfterDm, commentId, requestId, ruleId, sourceMediaId, r2Media, r2UploadExpiresAt } = post;
+  const now = new Date();
+  // A still-valid PUT could recreate the media after deletion.
+  const r2CleanupAt = r2Media?.length && r2UploadExpiresAt
+    ? new Date(Math.max(+now, +r2UploadExpiresAt + 60_000))
+    : undefined;
   const publish = (tx: Pick<typeof db, "update">) => tx
     .update(posts)
-    .set({ status: "published", remoteId, updatedAt: new Date() })
+    .set({ status: "published", remoteId, updatedAt: now, r2CleanupAt })
     .where(and(revision, eq(posts.status, "sending")))
     .returning({ accountId: posts.accountId });
   // Follow-up work is only eligible when the receipt commits.

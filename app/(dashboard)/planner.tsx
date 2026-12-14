@@ -290,7 +290,7 @@ export function Planner() {
                   </small>
                   <p>{p.body}</p>
                   {p.mediaUrl && <small>{p.mediaUrl}</small>}
-                  {p.kind === "carousel" && <small>{p.mediaUrls?.length ?? 0} slides</small>}
+                  {p.kind === "carousel" && <small>{p.r2Media?.length ?? p.mediaUrls?.length ?? 0} slides</small>}
                   {p.isAiGenerated && <small>AI-generated label requested</small>}
                   {p.automation && p.status === "scheduled" && (
                     <small>After publication · Reply rule for “{p.automation.keyword}”</small>

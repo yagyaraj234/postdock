@@ -131,13 +131,30 @@ globalThis.fetch = async (input, options = {}) => {
   }
   if (["graph.threads.net", "graph.instagram.com"].includes(host)) {
     if ((path.endsWith("/media") && options.method === "POST") || path.endsWith("/threads")) {
-      const { caption, text, image_url, video_url, media_type, is_carousel_item, children, is_ai_generated } = Object.fromEntries(body);
+      let { caption, text, image_url, video_url, media_type, is_carousel_item, children, is_ai_generated } = Object.fromEntries(body);
+      let fixtureChildId;
+      const mediaUrl = video_url || image_url;
+      if (mediaUrl && process.env.AWS_ENDPOINT_URL_S3) {
+        const asset = new URL(mediaUrl);
+        if (asset.origin === process.env.AWS_ENDPOINT_URL_S3 && asset.hostname === "127.0.0.1") {
+          const file = await local(asset, { redirect: "error" });
+          if (!file.ok) return deny();
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          if (bytes.length < 16) return deny();
+          if (is_carousel_item === "true") fixtureChildId = String(800 + bytes[15]);
+          if (video_url) video_url = asset.origin + asset.pathname;
+          else image_url = asset.origin + asset.pathname;
+        }
+      }
       record({ path, caption, text, image_url, video_url, media_type, is_carousel_item, children, is_ai_generated });
-      if (is_carousel_item === "true") return json({ id: image_url.match(/slide-(\d+)/)?.[1] ?? "799" });
+      if (is_carousel_item === "true") return json({ id: fixtureChildId ?? image_url.match(/slide-(\d+)/)?.[1] ?? "799" });
       if (media_type === "CAROUSEL") return json({ id: "720" });
       return json({ id: "700" });
     }
-    if (/\/(700|720)$/.test(path)) return json({ [url.searchParams.get("fields")]: "FINISHED" });
+    if (/\/(700|720|800)$/.test(path)) {
+      if (path.endsWith("/800")) record({ fixtureVideoReady: true });
+      return json({ [url.searchParams.get("fields")]: "FINISHED" });
+    }
     if (path.endsWith("/media_publish") && body.get("creation_id") === "720") {
       record({ path, creation_id: "720" });
       return json({ id: "701" });

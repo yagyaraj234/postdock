@@ -16,8 +16,16 @@ Call `list_accounts` to match the platform and profile. Use the connected accoun
 - Use `save_post` with `channel`, `kind`, `body` and `action`. Keep drafts private with `action: "draft"` until the user authorizes delivery.
 - For each authorized destination, supply its `accountId`. Use `action: "schedule"` with a future ISO `scheduledAt` including an explicit UTC offset. Resolve ambiguous times first. For immediate delivery use `action: "publish"` and omit `scheduledAt`.
 - Create one post per destination with a fresh UUID in `requestId`. Both new delivery actions require it. If a response is lost, retry the exact same creation with that UUID. A conflict requires checking `list_posts` before proceeding. To replace a draft or scheduled post, pass its `id` and `revision` from `list_posts` and all desired fields. On conflict, review the latest version with the user before editing again. Use `cancel_post` with the reviewed `id` and `revision` to discard a draft or cancel a scheduled post.
-- LinkedIn accepts text only. Instagram accepts an image, Reel, or carousel. For carousels, use `kind: "carousel"` and `mediaUrls` with 2–20 JPEG URLs in slide order. Threads and Telegram accept text, an image, or a video. For an individual image or video use `mediaUrl`. Media URLs must use public HTTPS and stay accessible through delivery.
+- LinkedIn accepts text only. Instagram accepts a photo, Reel, or carousel. For carousels already hosted on the web, use `kind: "carousel"` and `mediaUrls` with 2–20 JPEG URLs in slide order. Threads and Telegram accept text, an image, or a video. For an individual image or video already hosted on the web, use `mediaUrl`. Media URLs must use public HTTPS and stay accessible through delivery. For local Instagram photos or videos, use the direct upload flow below.
 - Check `list_posts` for the saved ID, destination, content, time and status. Advance `offset` by 100 for more results. Report publication only with `status: "published"` and a provider receipt in `remoteId`. Check the platform before retrying uncertain delivery.
+
+### Upload local Instagram photos and videos
+
+1. For each file, call `prepare_media_upload` with the target `accountId`, `contentType` and exact `sizeBytes`. Use `image/jpeg` up to 8 MB, or `video/mp4` or `video/quicktime` up to 100 MiB. Convert PNG photos to JPEG locally before uploading.
+2. Send the raw file bytes in an HTTP `PUT` from the machine holding the file. Use the returned `uploadUrl` and all `uploadHeaders` before `expiresAt`. The file goes straight to R2. Keep the signed URL and upload token out of chat and logs.
+3. After all uploads succeed, call `save_post` with the same `accountId` and `channel: "instagram"`. For one photo or Reel, use `kind: "image"` or `kind: "video"` and the returned `uploadToken` as `mediaUploadToken`. For an ordered carousel of 2–20 photo or video slides, use `kind: "carousel"` and pass the tokens in slide order as `mediaUploadTokens`. Use either upload tokens or public URLs for the entire carousel. Each upload attaches to one post. Set the caption, schedule and `isAiGenerated` as requested, then check the scheduled row in `list_posts`.
+
+On an edit that keeps the Instagram account and kind, omit all media fields to keep the existing R2 uploads. Postdock deletes the objects attached to the post after recording a successful publish receipt and after the last upload URL expires. A failed or uncertain send retains the files for recovery. Unused uploads remain in R2.
 
 ## Instagram automations
 

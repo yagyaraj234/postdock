@@ -2,6 +2,7 @@ import { asc } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
 import { deliver as deliverPost, due, recoverStaleDeliveries, scheduled } from "./delivery";
+import { cleanR2Media, nextR2Cleanup } from "./r2-cleanup";
 
 // Next.js can load instrumentation and request handlers from separate bundles.
 type Queue = {
@@ -12,6 +13,7 @@ type Queue = {
   again: boolean;
   retryAfter: number;
   active: Map<Promise<void>, number>;
+  cleanup?: { task: Promise<void>; startedAt: number };
   expectedAt: number;
 };
 const runtime = globalThis as typeof globalThis & { postdockQueue?: Queue };
@@ -32,6 +34,7 @@ export function schedulerHealthy() {
   return (
     !queue.stopping &&
     now - queue.expectedAt < 2 * 60_000 &&
+    now - (queue.cleanup?.startedAt ?? now) < 15 * 60_000 &&
     [...queue.active.values()].every((start) => now - start < 15 * 60_000)
   );
 }
@@ -43,7 +46,7 @@ export async function deliver(id: string) {
 export function drain() {
   queue.stopping = true;
   clearTimeout(queue.timer);
-  return Promise.allSettled([queue.running, ...queue.active.keys()]);
+  return Promise.allSettled([queue.running, queue.cleanup?.task, ...queue.active.keys()]);
 }
 
 // Wake on changes and deadlines so an idle Neon compute can suspend.
@@ -88,6 +91,17 @@ async function scan() {
     delay = await recoverStaleDeliveries();
     const free = 4 - queue.active.size;
     if (queue.stopping) return;
+    const cleanup = queue.cleanup ? undefined : await nextR2Cleanup();
+    if (queue.stopping) return;
+    if (cleanup && +cleanup.at <= Date.now()) {
+      const task = cleanR2Media(cleanup)
+        .catch(backOffAfterError)
+        .finally(() => {
+          queue.cleanup = undefined;
+          wake();
+        });
+      queue.cleanup = { task, startedAt: Date.now() };
+    }
     const batch = await db
       .select({ id: posts.id, time: due })
       .from(posts)
@@ -111,6 +125,8 @@ async function scan() {
         });
       queue.active.set(task, Date.now());
     }
+    if (cleanup && !queue.cleanup)
+      delay = Math.min(delay ?? Infinity, Math.max(0, +cleanup.at - Date.now()));
     queue.expectedAt = Math.min(waiting?.getTime() ?? Infinity, Date.now() + (delay ?? Infinity));
   } catch {
     backOffAfterError();

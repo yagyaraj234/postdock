@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { randomBytes, randomUUID, createHash, createHmac } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
@@ -44,6 +45,11 @@ const environment = {
   THREADS_APP_SECRET: secret(),
   MEDIA_DIR: join(dir, "media"),
   RECEIPTS: join(dir, "receipts"),
+  AWS_ENDPOINT_URL_S3: "",
+  AWS_ACCESS_KEY_ID: "",
+  AWS_SECRET_ACCESS_KEY: "",
+  AWS_REGION: "",
+  STORAGE_BUCKET: "",
 };
 let server, client;
 async function eventually(check, timeout = 10000) {
@@ -1476,6 +1482,232 @@ async function status(id, state) {
     (await call("list_posts", { status: state })).find((p) => p.id === id),
   );
 }
+
+const r2MediaPath = /^\/uploads\/postdock\/media\/[a-f0-9-]{36}$/;
+
+async function privateR2() {
+  const objects = new Map();
+  const requests = [];
+  const fetches = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const signed = /^[a-f0-9]{64}$/.test(url.searchParams.get("X-Amz-Signature") ?? "");
+    const headerSigned = req.headers.authorization?.startsWith("AWS4-HMAC-SHA256 ");
+    if (!r2MediaPath.test(url.pathname) || !(signed || headerSigned)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const object = objects.get(url.pathname);
+    requests.push({ method: req.method, path: url.pathname, range: req.headers.range, signed });
+    if (req.method === "PUT" && signed && req.headers["if-none-match"] === "*") {
+      if (object) {
+        req.resume();
+        res.writeHead(412).end();
+        return;
+      }
+      try {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        if (Number(req.headers["content-length"]) !== bytes.length) {
+          res.writeHead(400).end();
+          return;
+        }
+        objects.set(url.pathname, { bytes, type: req.headers["content-type"], etag: '"fixture-media"' });
+        res.writeHead(200).end();
+      } catch {
+        res.writeHead(400).end();
+      }
+      return;
+    }
+    if (req.method === "DELETE" && headerSigned) {
+      objects.delete(url.pathname);
+      res.writeHead(204).end();
+      return;
+    }
+    if (!object) {
+      res.writeHead(404).end();
+      return;
+    }
+    const { bytes, type, etag } = object;
+    const headers = { "Content-Type": type, "Content-Length": bytes.length, ETag: etag };
+    if (req.method === "HEAD" && headerSigned) res.writeHead(200, headers).end();
+    else if (req.method === "GET" && headerSigned && req.headers.range === "bytes=0-15" && req.headers["if-match"] === etag)
+      res.writeHead(206, { ...headers, "Content-Length": 16, "Content-Range": `bytes 0-15/${bytes.length}` }).end(bytes.subarray(0, 16));
+    else if (req.method === "GET" && signed) res.writeHead(200, headers).end(bytes);
+    else res.writeHead(403).end();
+  });
+  fetches.listen(0, "127.0.0.1");
+  await once(fetches, "listening");
+  const env = {
+    AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${fetches.address().port}`,
+    AWS_ACCESS_KEY_ID: "fixture-access-key",
+    AWS_SECRET_ACCESS_KEY: "fixture-secret-key",
+    AWS_REGION: "auto",
+    STORAGE_BUCKET: "uploads",
+  };
+  return { env, objects, requests, close: () => new Promise((resolve, reject) => {
+    fetches.close((error) => error ? reject(error) : resolve());
+    fetches.closeAllConnections();
+  }) };
+}
+
+test("MCP schedules a Reel directly from private R2 and cleans up after the publish receipt", async () => {
+  const storage = await privateR2();
+  const sql = postgres(target.href);
+  await stop();
+  try {
+    await start(storage.env);
+    const ig = await connect("instagram");
+    const other = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+    const body = Buffer.from("000000186674797069736f6d0000000069736f6d6d703431", "hex");
+    assert.ok((await client.listTools()).tools.some(({ name }) => name === "prepare_media_upload"));
+    const ticket = await call("prepare_media_upload", { accountId: ig.id, contentType: "video/mp4", sizeBytes: body.length });
+    const put = new URL(ticket.uploadUrl);
+    assert.equal(put.origin, storage.env.AWS_ENDPOINT_URL_S3);
+    assert.match(put.pathname, r2MediaPath);
+    const headers = new Headers(ticket.uploadHeaders);
+    assert.equal(headers.get("Content-Type"), "video/mp4");
+    assert.equal(headers.get("Content-Length"), String(body.length));
+    assert.equal(headers.get("If-None-Match"), "*");
+    assert.match(put.searchParams.get("X-Amz-SignedHeaders"), /if-none-match/);
+    const input = {
+      channel: "instagram", kind: "video", accountId: ig.id, body: "Private Reel",
+      action: "schedule", scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
+      mediaUploadToken: ticket.uploadToken,
+    };
+    await assert.rejects(call("save_post", input), /upload/i);
+    assert.equal((await fetch(put, { method: "PUT", headers, body })).status, 200);
+    assert.equal((await fetch(put, { method: "PUT", headers, body })).status, 412);
+    assert.equal((await fetch(put.origin + put.pathname)).status, 403);
+    await assert.rejects(call("save_post", { ...input, accountId: other.id }), /account/i);
+    await assert.rejects(call("save_post", { ...input, mediaUrl: "https://example.test/clip.mp4" }), /media|upload/i);
+    const scheduled = await call("save_post", input);
+    assert.deepEqual(scheduled.r2Media, [{ id: put.pathname.split("/").at(-1), kind: "video" }]);
+    assert.equal(scheduled.r2UploadExpiresAt, ticket.expiresAt);
+    assert.equal((await call("save_post", input)).id, scheduled.id);
+    await assert.rejects(call("save_post", { ...input, requestId: randomUUID() }), /upload.*(?:use|bound|attach)|already/i);
+    assert.ok(storage.objects.has(put.pathname));
+    assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));
+
+    await stop();
+    await sql`update posts set scheduled_at = now() - interval '1 second' where id = ${scheduled.id}`;
+    await start(storage.env);
+    const published = await status(scheduled.id, "published");
+    assert.equal(published.remoteId, "701");
+    assert.ok(Date.parse(published.r2CleanupAt) >= Date.parse(ticket.expiresAt));
+    const reel = deliveries().filter(({ media_type }) => media_type === "REELS");
+    assert.equal(reel.length, 1);
+    assert.equal(reel[0].video_url, put.origin + put.pathname);
+    assert.deepEqual(storage.requests.filter(({ method, range }) => method === "GET" && !range), [
+      { method: "GET", path: put.pathname, range: undefined, signed: true },
+    ]);
+    assert.ok(storage.objects.has(put.pathname));
+
+    await stop();
+    await sql`update posts set r2_upload_expires_at = now() - interval '1 second', r2_cleanup_at = now() - interval '1 second' where id = ${scheduled.id}`;
+    await start(storage.env);
+    await eventually(async () => (await status(scheduled.id, "published")).r2CleanupAt === null);
+    assert.ok(!storage.objects.has(put.pathname));
+    assert.equal(storage.requests.filter(({ method }) => method === "DELETE").length, 1);
+  } finally {
+    await stop();
+    await storage.close();
+    await sql.end();
+    await start();
+  }
+});
+
+test("MCP publishes private R2 JPEG photos and mixed carousels in the selected order", async (t) => {
+  const storage = await privateR2();
+  const sql = postgres(target.href);
+  await stop();
+  try {
+    await start(storage.env);
+    const ig = await connect("instagram");
+    const upload = async (contentType, body) => {
+      const ticket = await call("prepare_media_upload", { accountId: ig.id, contentType, sizeBytes: body.length });
+      const target = new URL(ticket.uploadUrl);
+      assert.equal(target.origin, storage.env.AWS_ENDPOINT_URL_S3);
+      assert.match(target.pathname, r2MediaPath);
+      assert.equal((await fetch(target, { method: "PUT", headers: ticket.uploadHeaders, body })).status, 200);
+      return { ...ticket, id: target.pathname.split("/").at(-1), path: target.pathname, url: target.origin + target.pathname };
+    };
+    const jpeg = (marker) => {
+      const body = Buffer.alloc(16);
+      body.set([0xff, 0xd8, 0xff, 0xe0]);
+      body[15] = marker;
+      return upload("image/jpeg", body);
+    };
+    const [photo, first, second] = await Promise.all([jpeg(3), jpeg(1), jpeg(2)]);
+    const video = await upload("video/mp4", Buffer.from("000000186674797069736f6d0000000069736f6d6d703431", "hex"));
+    const input = {
+      channel: "instagram", accountId: ig.id, action: "schedule", scheduledAt: "2035-10-04T12:00:00+05:30",
+    };
+    const photoInput = {
+      ...input, kind: "image", body: "Private photo", requestId: randomUUID(), mediaUploadToken: photo.uploadToken,
+    };
+    const carouselInput = {
+      ...input, kind: "carousel", body: "Private carousel", requestId: randomUUID(),
+      mediaUploadTokens: [second.uploadToken, video.uploadToken, first.uploadToken],
+    };
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken] }), /at least|2|two/i);
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken, first.uploadToken] }),
+      /separate copy/i);
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUrls: [photo.url, first.url] }), /media|upload/i);
+    const savedPhoto = await call("save_post", photoInput);
+    const [savedCarousel, retry] = await Promise.all([call("save_post", carouselInput), call("save_post", carouselInput)]);
+    assert.equal(retry.id, savedCarousel.id);
+    assert.deepEqual(savedPhoto.r2Media, [{ id: photo.id, kind: "image" }]);
+    assert.deepEqual(savedCarousel.r2Media, [
+      { id: second.id, kind: "image" }, { id: video.id, kind: "video" }, { id: first.id, kind: "image" },
+    ]);
+    await assert.rejects(call("save_post", { ...photoInput, requestId: randomUUID(), mediaUploadToken: first.uploadToken }),
+      /already attached/i);
+    assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));
+
+    const page = await open(t);
+    await login(page);
+    await row(page, carouselInput.body).getByText("3 slides").waitFor();
+
+    await stop();
+    await sql`update posts set scheduled_at = now() - interval '1 second' where id in (${savedPhoto.id}, ${savedCarousel.id})`;
+    await start(storage.env);
+    const publishedPhoto = await status(savedPhoto.id, "published");
+    const publishedCarousel = await status(savedCarousel.id, "published");
+    assert.ok(publishedPhoto.remoteId && publishedCarousel.remoteId);
+    assert.ok(Date.parse(publishedPhoto.r2CleanupAt) >= Date.parse(photo.expiresAt));
+    assert.ok(Date.parse(publishedCarousel.r2CleanupAt) >= Math.max(...[first, second, video].map(({ expiresAt }) => Date.parse(expiresAt))));
+    const sent = deliveries();
+    assert.equal(sent.find(({ caption }) => caption === photoInput.body)?.image_url, photo.url);
+    const parent = sent.findIndex(({ caption }) => caption === carouselInput.body);
+    const ready = sent.findIndex(({ fixtureVideoReady }) => fixtureVideoReady);
+    assert.equal(sent[parent]?.children, "802,800,801");
+    assert.ok(ready >= 0 && ready < parent);
+    const slides = sent.filter(({ is_carousel_item }) => is_carousel_item === "true");
+    assert.deepEqual(slides.map(({ image_url, video_url }) => image_url ?? video_url), [second.url, video.url, first.url]);
+    assert.equal(slides[1].media_type, "VIDEO");
+    const downloads = storage.requests.filter(({ method, range }) => method === "GET" && !range);
+    assert.ok(downloads.every(({ signed }) => signed));
+    assert.deepEqual(downloads.map(({ path }) => path).sort(), [photo.path, first.path, second.path, video.path].sort());
+    assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));
+
+    await stop();
+    await sql`update posts set r2_upload_expires_at = now() - interval '1 second', r2_cleanup_at = now() - interval '1 second'
+      where id in (${savedPhoto.id}, ${savedCarousel.id})`;
+    await start(storage.env);
+    await eventually(async () => (await status(savedPhoto.id, "published")).r2CleanupAt === null &&
+      (await status(savedCarousel.id, "published")).r2CleanupAt === null);
+    assert.deepEqual(storage.requests.filter(({ method }) => method === "DELETE").map(({ path }) => path).sort(),
+      [photo.path, first.path, second.path, video.path].sort());
+    assert.deepEqual([...storage.objects.keys()], []);
+  } finally {
+    await stop();
+    await storage.close();
+    await sql.end();
+    await start();
+  }
+});
+
 test("readiness times out safely when the queue is unavailable, liveness stays cheap", async () => {
   const sql = postgres(target.href);
   const ready = () => fetch(base + "/api/ready", { signal: AbortSignal.timeout(5000) });
@@ -2648,9 +2880,10 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "save_rule",
     "set_instagram_comment_dm",
   ]);
-  for (const { inputSchema } of tools) {
+  for (const { name, inputSchema } of tools) {
     for (const field of Object.keys(inputSchema.properties))
-      assert.doesNotMatch(field, /token|password|secret|credential/i);
+      if (name !== "save_post" || !["mediaUploadToken", "mediaUploadTokens"].includes(field))
+        assert.doesNotMatch(field, /token|password|secret|credential/i);
   }
   await assert.rejects(call("connect_account"));
   const ig = await connect("instagram");

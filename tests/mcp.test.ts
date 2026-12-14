@@ -4,6 +4,15 @@ import test from "node:test";
 
 process.env.DATABASE_URL = "postgres://127.0.0.1:1/postdock_test";
 process.env.MCP_TOKEN = randomUUID();
+const r2Environment = {
+  AWS_ENDPOINT_URL_S3: "http://127.0.0.1:1",
+  AWS_ACCESS_KEY_ID: "fixture-access-key",
+  AWS_SECRET_ACCESS_KEY: "fixture-secret-key",
+  AWS_REGION: "auto",
+  STORAGE_BUCKET: "uploads",
+};
+const disableR2 = () => Object.assign(process.env, Object.fromEntries(Object.keys(r2Environment).map((key) => [key, ""])));
+disableR2();
 const { POST } = await import("../app/mcp/route");
 const { db } = await import("../lib/db");
 
@@ -97,4 +106,22 @@ test("MCP account restrictions cover listings, writes and replies to replayed re
   assert.deepEqual(await call("save_post", retry), moved);
   moved.accountId = other;
   await assert.rejects(call("save_post", retry), /outside MCP access/);
+});
+
+test("private Reel upload discovery requires configured R2 and scheduling permission", async (t) => {
+  Object.assign(process.env, r2Environment);
+  t.after(disableR2);
+  delete process.env.MCP_ACCOUNT_IDS;
+  for (const scope of ["read", "draft", "schedule", "full"]) {
+    process.env.MCP_SCOPE = scope;
+    const { result } = await (await request()).json();
+    const tool = result.tools.find(({ name }: { name: string }) => name === "prepare_media_upload");
+    if (scope === "read" || scope === "draft") assert.equal(tool, undefined);
+    else assert.ok(tool?.inputSchema.required.includes("accountId"));
+  }
+  process.env.MCP_ACCOUNT_IDS = accountId;
+  const upload = { accountId, contentType: "video/mp4", sizeBytes: 16 };
+  await assert.rejects(call("prepare_media_upload", { ...upload, sizeBytes: 100 * 1024 * 1024 + 1 }));
+  await assert.rejects(call("prepare_media_upload", { ...upload, accountId: other }), /outside MCP access/);
+  await assert.rejects(call("prepare_media_upload", { ...upload, contentType: "image/png" }), /contentType/);
 });

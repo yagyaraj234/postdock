@@ -1,6 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { InputError } from "./security";
 import type { Post } from "./schema";
+import { signR2Media } from "./r2-media";
 
 export const instagram =
   "https://graph.instagram.com/" + (process.env.INSTAGRAM_API_VERSION || "v25.0");
@@ -168,8 +169,9 @@ export async function preparePublication(post: Post, account: ProviderAccount) {
 
 async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortSignal) {
   const { externalId: user, token, graph } = account;
-  const { channel, kind, body, mediaUrl, mediaUrls, isAiGenerated } = post;
+  const { channel, kind, body, mediaUrls, isAiGenerated, r2Media } = post;
   const ig = channel === "instagram";
+  const privateMedia = ig ? r2Media : null;
   const base = ig ? graph : threads;
   const endpoint = base + "/" + user + (ig ? "/media" : "/threads");
   const params: Record<string, string> = ig
@@ -179,35 +181,54 @@ async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortS
     const create = { method: "POST", body: new URLSearchParams(values), signal };
     return result((await api(endpoint, token, create, "prepare")).id);
   }
-  if (ig && kind === "carousel") {
-    if (!mediaUrls || mediaUrls.length < 2) throw new InputError("Carousel images are missing.");
-    const children = [];
-    for (const image_url of mediaUrls) {
-      children.push(await createContainer({ image_url, is_carousel_item: "true" }));
+  async function waitForContainers(ids: string[]) {
+    const field = ig ? "status_code" : "status";
+    let pending = ids;
+    for (let i = 0; i < 30 && pending.length; i++) {
+      await wait(i === 0 ? 1500 : 5000, undefined, { signal });
+      const states = await Promise.all(pending.map(async (id) =>
+        (await api(base + "/" + id + "?fields=" + field, token, { signal }, "prepare"))[field],
+      ));
+      pending = pending.filter((_, index) => {
+        const status = states[index];
+        if (status === "FINISHED") return false;
+        if (status !== "IN_PROGRESS")
+          throw new InputError("Container not ready. Check media format and public access.");
+        return true;
+      });
     }
+    if (pending.length) throw new RetryableError("Media processing timed out.");
+  }
+  if (ig && kind === "carousel") {
+    const slides = privateMedia ?? mediaUrls?.map((url) => ({ kind: "image" as const, url }));
+    if (!slides || slides.length < 2) throw new InputError("Carousel media is missing.");
+    const children: string[] = [];
+    const videos: string[] = [];
+    for (const slide of slides) {
+      const url = "id" in slide ? await signR2Media(slide.id) : slide.url;
+      const child = await createContainer(slide.kind === "video"
+        ? { video_url: url, media_type: "VIDEO", is_carousel_item: "true" }
+        : { image_url: url, is_carousel_item: "true" });
+      children.push(child);
+      if (slide.kind === "video") videos.push(child);
+    }
+    await waitForContainers(videos);
     params.media_type = "CAROUSEL";
     params.children = children.join(",");
+  } else {
+    const mediaId = privateMedia?.[0]?.id;
+    const mediaUrl = mediaId ? await signR2Media(mediaId) : post.mediaUrl;
+    if (mediaUrl) params[kind + "_url"] = mediaUrl;
   }
   if (ig && kind === "video") params.media_type = "REELS";
   if (ig && isAiGenerated) params.is_ai_generated = "true";
-  if (mediaUrl) params[kind + "_url"] = mediaUrl;
   const creation_id = await createContainer(params);
-  const field = ig ? "status_code" : "status";
-  for (let i = 0; i < 30; i++) {
-    await wait(i === 0 ? 1500 : 5000, undefined, { signal });
-    const url = base + "/" + creation_id + "?fields=" + field;
-    const status = (await api(url, token, { signal }, "prepare"))[field];
-    if (status === "FINISHED") {
-      return async () => {
-        const data = await api(endpoint + "_publish", token, {
-          method: "POST",
-          body: new URLSearchParams({ creation_id }),
-        });
-        return result(data.id);
-      };
-    }
-    if (status !== "IN_PROGRESS")
-      throw new InputError("Container not ready. Check media format and public access.");
-  }
-  throw new RetryableError("Media processing timed out.");
+  await waitForContainers([creation_id]);
+  return async () => {
+    const data = await api(endpoint + "_publish", token, {
+      method: "POST",
+      body: new URLSearchParams({ creation_id }),
+    });
+    return result(data.id);
+  };
 }

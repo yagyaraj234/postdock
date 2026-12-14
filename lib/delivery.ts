@@ -7,6 +7,7 @@ import { sendAlert } from "./health-alert";
 import { preparePublication, ProviderRejectedError, readInstagramContainerStatus, RetryableError } from "./providers";
 import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
+import { missedScheduleReason } from "./missed-schedules";
 
 export const scheduled = eq(posts.status, "scheduled");
 export const due = sql`coalesce(${posts.retryAt}, ${posts.scheduledAt})`.mapWith(posts.scheduledAt);
@@ -48,18 +49,23 @@ async function failDelivery(condition: SQL, error: string, instagramOutcome?: "u
 }
 
 export async function deliver(id: string) {
+  const missed = and(
+    eq(posts.channel, "instagram"),
+    eq(posts.retryCount, 0),
+    lte(posts.holdAfter, sql`statement_timestamp()`),
+  );
   const [post] = await db
     .update(posts)
     .set({
-      status: "preparing",
+      status: sql`case when ${missed} then 'held' else 'preparing' end`,
       revision: sql`${posts.revision} + 1`,
       updatedAt: new Date(),
       retryAt: null,
-      error: null,
+      error: sql`case when ${missed} then ${missedScheduleReason} else null end`,
     })
     .where(and(eq(posts.id, id), scheduled, lte(due, new Date().toISOString())))
     .returning();
-  if (!post) return;
+  if (!post || post.status === "held") return;
   const revision = and(eq(posts.id, id), eq(posts.revision, post.revision))!;
   const preparing = and(revision, eq(posts.status, "preparing"))!;
   const claim = and(revision, inProgress)!;
@@ -68,8 +74,16 @@ export async function deliver(id: string) {
   try {
     preparation = await withAccountLock(accountId, async () => {
       const account = await activeAccount(accountId, post.channel);
-      const [current] = await db.select({ id: posts.id }).from(posts).where(preparing);
-      if (current) return { ready: preparePublication(post, account) };
+      const [current] = await db.select({ missed: sql<boolean | null>`${missed}` }).from(posts).where(preparing);
+      if (!current) return;
+      // Preparation has not started if waiting for this account exhausted the window.
+      if (current.missed) {
+        await db.update(posts).set({
+          status: "held", error: missedScheduleReason, updatedAt: new Date(),
+        }).where(preparing);
+        return;
+      }
+      return { ready: preparePublication(post, account) };
     });
     if (!preparation) return;
   } catch (error) {

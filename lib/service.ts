@@ -10,6 +10,7 @@ import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
 import { inspectR2Upload, prepareR2Upload, r2UploadInput, readR2Upload, verifyR2Upload } from "./r2-media";
 import { wake } from "./queue";
+import { holdDeadline, missedScheduleReason } from "./missed-schedules";
 
 export const byId = z.object({ id: z.uuid() });
 export const reviewed = byId.extend({ revision: z.int().positive() });
@@ -65,7 +66,7 @@ function uploadError(error: unknown, carousel: boolean, index: number): never {
 }
 export const postInput = z.object({
   revision,
-  id: z.uuid().optional().describe("Existing draft or scheduled post to edit. Omit to create."),
+  id: z.uuid().optional().describe("Existing draft, scheduled or held post to edit. Omit to create."),
   requestId: z
     .uuid()
     .toLowerCase()
@@ -102,10 +103,12 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const target = edit && and(
     eq(posts.id, edit.id), eq(posts.revision, edit.revision),
     expectedAccountId ? eq(posts.accountId, expectedAccountId) : undefined,
-    inArray(posts.status, ["draft", "scheduled"]), inArray(posts.kind, postKinds),
+    inArray(posts.status, ["draft", "scheduled", "held"]), inArray(posts.kind, postKinds),
   );
   const [previous] = target ? await db.select().from(posts).where(target) : [];
   if (edit && !previous) throw new InputError("Post changed or already queued. Refresh the list.");
+  if (previous?.status === "held" && (parsed.action !== "schedule" || !parsed.scheduledAt))
+    throw new InputError(missedScheduleReason);
   const accountId = parsed.accountId ?? previous?.accountId ?? undefined;
   const channel = parsed.channel ?? previous?.channel;
   const body = parsed.body ?? previous?.body;
@@ -176,6 +179,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (action !== "schedule" && scheduledAt)
     throw new InputError("Only scheduled posts take a date.");
   const time = scheduledAt ? new Date(scheduledAt) : new Date();
+  const instagramSchedule = channel === "instagram" && action === "schedule";
   const data = {
     accountId: accountId ?? null,
     channel,
@@ -187,6 +191,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     automation: automation ?? null,
     status: draft ? ("draft" as const) : ("scheduled" as const),
     scheduledAt: draft ? null : time,
+    holdAfter: instagramSchedule ? holdDeadline(time) : null,
     retryAt: null,
     retryCount: 0,
     error: null,
@@ -216,7 +221,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     checkMessages(automation, true);
   }
   if (action === "schedule" && (!scheduledAt || time.getTime() <= Date.now()))
-    throw new InputError("Choose a future time with a timezone.");
+    throw new InputError(previous?.status === "held" ? missedScheduleReason : "Choose a future time with a timezone.");
   for (const [index, upload] of uploads.entries()) {
     try {
       await verifyR2Upload(upload);
@@ -247,6 +252,18 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
       throw new InputError("Provide a public HTTPS media URL or upload the file with prepare_media_upload.");
     if (!draft && kind === "carousel" && (mediaUrls?.length ?? r2Media?.length ?? 0) < 2)
       throw new InputError("Add at least two slides to the carousel.");
+    if (instagramSchedule) {
+      if (target) {
+        const [locked] = await tx.select({ id: posts.id }).from(posts).where(target).for("update");
+        if (!locked) return [];
+      }
+      // Account, media and existing post locks can take longer than the requested lead time.
+      if (time.getTime() <= Date.now()) {
+        // A concurrent creation may already have saved this request before its deadline.
+        if (requestId) return [];
+        throw new InputError("Choose a new future time with a timezone.");
+      }
+    }
     const changes = { ...data, r2Media, r2UploadExpiresAt };
     return edit
       ? tx
@@ -266,6 +283,8 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (!post) {
     const existing = await existingRequest();
     if (existing) return existing;
+    if (requestId && instagramSchedule && time.getTime() <= Date.now())
+      throw new InputError("Choose a new future time with a timezone.");
     throw new InputError("Post changed or already queued. Refresh the list.");
   }
   return post;
@@ -290,9 +309,9 @@ export function listPosts(input: z.input<typeof filters> = {}) {
 export async function cancelPost({ id, revision }: z.infer<typeof reviewed>, expectedAccountId?: string) {
   const [post] = await db
     .update(posts)
-    .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
+    .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, holdAfter: null, error: null })
     .where(and(
-      eq(posts.id, id), eq(posts.revision, revision), inArray(posts.status, ["draft", "scheduled"]),
+      eq(posts.id, id), eq(posts.revision, revision), inArray(posts.status, ["draft", "scheduled", "held"]),
       expectedAccountId ? and(eq(posts.accountId, expectedAccountId), inArray(posts.kind, postKinds)) : undefined,
     ))
     .returning();

@@ -1,0 +1,1 @@
+ALTER TABLE "posts" ADD COLUMN "instagram_dispatch_disconnected" boolean DEFAULT false NOT NULL;

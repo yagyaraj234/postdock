@@ -1,23 +1,38 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { and, eq, inArray, notInArray, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
-import { posts, rules, type Post } from "./schema";
-import { activeAccount, withAccountLock } from "./accounts";
+import { accounts, posts, rules, type Post } from "./schema";
+import { activeAccount, activeCredential, withAccountLock } from "./accounts";
 import { sendAlert } from "./health-alert";
-import { preparePublication, RetryableError } from "./providers";
+import { preparePublication, ProviderRejectedError, readInstagramContainerStatus, RetryableError } from "./providers";
 import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
+import { missedScheduleReason } from "./missed-schedules";
 
 export const scheduled = eq(posts.status, "scheduled");
 export const due = sql`coalesce(${posts.retryAt}, ${posts.scheduledAt})`.mapWith(posts.scheduledAt);
 const inProgress = inArray(posts.status, ["preparing", "sending"]);
 const recoveryWindow = 15 * 60_000;
 const backoff = [30_000, 120_000, 600_000];
+const reconciliationInterval = 60_000;
+const reconciliationWindow = 5 * reconciliationInterval;
 
-async function failDelivery(condition: SQL, error: string) {
+async function failDelivery(condition: SQL, error: string, instagramOutcome?: "uncertain" | "rejected") {
+  const now = new Date();
   const failed = await db
     .update(posts)
-    .set({ status: "failed", error, updatedAt: new Date() })
+    .set({
+      status: "failed", error, updatedAt: now,
+      r2MediaRecoverable: instagramOutcome === undefined
+        ? sql`case when ${posts.channel} = 'instagram' and ${posts.status} = 'preparing'
+          and ${posts.r2Media} is not null and ${posts.remoteId} is null and ${posts.instagramPublishStartedAt} is null
+          then true else ${posts.r2MediaRecoverable} end`
+        : undefined,
+      instagramContainerStatus: instagramOutcome === "rejected" ? "REJECTED" : undefined,
+      instagramReconcileAt: instagramOutcome === "uncertain"
+        ? sql`case when ${posts.instagramContainerId} is not null then now() + interval '1 minute' end`
+        : undefined,
+    })
     .where(and(inProgress, condition))
     .returning({
       id: posts.id,
@@ -39,18 +54,23 @@ async function failDelivery(condition: SQL, error: string) {
 }
 
 export async function deliver(id: string) {
+  const missed = and(
+    eq(posts.channel, "instagram"),
+    eq(posts.retryCount, 0),
+    lte(posts.holdAfter, sql`statement_timestamp()`),
+  );
   const [post] = await db
     .update(posts)
     .set({
-      status: "preparing",
+      status: sql`case when ${missed} then 'held' else 'preparing' end`,
       revision: sql`${posts.revision} + 1`,
       updatedAt: new Date(),
       retryAt: null,
-      error: null,
+      error: sql`case when ${missed} then ${missedScheduleReason} else null end`,
     })
     .where(and(eq(posts.id, id), scheduled, lte(due, new Date().toISOString())))
     .returning();
-  if (!post) return;
+  if (!post || post.status === "held") return;
   const revision = and(eq(posts.id, id), eq(posts.revision, post.revision))!;
   const preparing = and(revision, eq(posts.status, "preparing"))!;
   const claim = and(revision, inProgress)!;
@@ -59,8 +79,16 @@ export async function deliver(id: string) {
   try {
     preparation = await withAccountLock(accountId, async () => {
       const account = await activeAccount(accountId, post.channel);
-      const [current] = await db.select({ id: posts.id }).from(posts).where(preparing);
-      if (current) return { ready: preparePublication(post, account) };
+      const [current] = await db.select({ missed: sql<boolean | null>`${missed}` }).from(posts).where(preparing);
+      if (!current) return;
+      // Preparation has not started if waiting for this account exhausted the window.
+      if (current.missed) {
+        await db.update(posts).set({
+          status: "held", error: missedScheduleReason, updatedAt: new Date(),
+        }).where(preparing);
+        return;
+      }
+      return { ready: preparePublication(post, account) };
     });
     if (!preparation) return;
   } catch (error) {
@@ -70,14 +98,22 @@ export async function deliver(id: string) {
     return persistOutcome(id, () => failDelivery(preparing, detail));
   }
   let dispatched = false;
+  let instagramContainerId: string | undefined;
   let remoteId: string;
   try {
     const send = await preparation.ready;
     if (!send) return;
+    instagramContainerId = send.instagramContainerId;
     const started = await withAccountLock(accountId, async () => {
+      const now = new Date();
       const [current] = await db
         .update(posts)
-        .set({ status: "sending", updatedAt: new Date() })
+        .set({
+          status: "sending", updatedAt: now,
+          instagramContainerId,
+          instagramPublishStartedAt: instagramContainerId ? now : undefined,
+          instagramContainerStatus: instagramContainerId ? "FINISHED" : undefined,
+        })
         .where(preparing)
         .returning({ id: posts.id });
       // Start the request inside the lock, release it before waiting for the provider.
@@ -86,25 +122,42 @@ export async function deliver(id: string) {
     if (!started) return;
     dispatched = true;
     remoteId = await started.response;
-    if (post.automation && !/^\d{1,50}$/.test(remoteId))
+    if (instagramContainerId && !/^\d{1,50}$/.test(remoteId))
       throw new InputError("Delivery uncertain. Check Instagram before reposting.");
   } catch (error) {
     if (error instanceof RetryableError && post.retryCount < backoff.length) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
       const retryAt = new Date(Date.now() + delay);
       if (Number.isFinite(+retryAt)) {
-        return persistOutcome(id, () =>
-          db
-            .update(posts)
-            .set({
-              status: "scheduled",
-              retryCount: post.retryCount + 1,
-              retryAt,
-              updatedAt: new Date(),
-              error: error.message,
+        const instagramDispatched = dispatched && !!instagramContainerId;
+        const retry = () => db
+          .update(posts)
+          .set({
+            status: "scheduled",
+            retryCount: post.retryCount + 1,
+            retryAt,
+            updatedAt: new Date(),
+            error: error.message,
+            // The provider definitively refused this request before a safe retry.
+            instagramContainerId: instagramDispatched ? null : undefined,
+            instagramPublishStartedAt: instagramDispatched ? null : undefined,
+            instagramContainerStatus: instagramDispatched ? null : undefined,
+          })
+          .where(and(claim, instagramDispatched ? and(
+            eq(posts.instagramDispatchDisconnected, false),
+            exists(db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), activeCredential()))),
+          ) : undefined))
+          .returning({ id: posts.id });
+        return persistOutcome(id, () => instagramDispatched
+          ? withAccountLock(accountId, async () => {
+              if ((await retry()).length) return;
+              await db.update(posts).set({
+                status: "cancelled", updatedAt: new Date(), holdAfter: null, retryAt: null,
+                instagramContainerStatus: "REJECTED", instagramReconcileAt: null,
+                error: "Instagram rejected this delivery. The account disconnected or its credentials expired before retry.",
+              }).where(claim);
             })
-            .where(claim),
-        );
+          : retry());
       }
     }
     const detail =
@@ -113,10 +166,13 @@ export async function deliver(id: string) {
         : dispatched
           ? "Delivery uncertain. Check the platform before reposting."
           : "Could not prepare delivery. Check the database and media before retrying.";
-    return persistOutcome(id, () => failDelivery(claim, detail));
+    const instagramOutcome = dispatched && instagramContainerId
+      ? error instanceof ProviderRejectedError || error instanceof RetryableError ? "rejected" : "uncertain"
+      : undefined;
+    return persistOutcome(id, () => failDelivery(claim, detail, instagramOutcome));
   }
-  const save = () => saveReceipt(revision, remoteId, post);
-  // Disconnect must either cancel the delivery first or see its newly created rule or reply.
+  const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null });
+  // Disconnect and creation of a rule or reply must observe each other.
   await persistOutcome(id, () => post.automation || post.publicReplyAfterDm
     ? withAccountLock(accountId, save) : save());
 }
@@ -144,13 +200,28 @@ async function persistOutcome(id: string, write: () => Promise<unknown>) {
   }
 }
 
-async function saveReceipt(revision: SQL, remoteId: string, post: Post) {
-  const { automation, publicReplyAfterDm, commentId, requestId, ruleId, sourceMediaId } = post;
+async function saveReceipt(revision: SQL, remoteId: string, post: Post, recovering = false) {
+  const { automation, publicReplyAfterDm, commentId, requestId, ruleId, sourceMediaId, r2Media, r2UploadExpiresAt } = post;
+  const now = new Date();
+  // A still-valid PUT could recreate the media after deletion.
+  const r2CleanupAt = r2Media?.length && r2UploadExpiresAt
+    ? new Date(Math.max(+now, +r2UploadExpiresAt + 60_000))
+    : undefined;
   const publish = (tx: Pick<typeof db, "update">) => tx
     .update(posts)
-    .set({ status: "published", remoteId, updatedAt: new Date() })
-    .where(and(revision, eq(posts.status, "sending")))
-    .returning({ accountId: posts.accountId });
+    .set({
+      status: "published", remoteId, updatedAt: now, r2CleanupAt, error: null,
+      instagramContainerStatus: post.instagramContainerId ? "PUBLISHED" : undefined,
+      instagramReconcileAt: null,
+    })
+    .where(and(
+      revision,
+      recovering || post.instagramContainerId
+        ? inArray(posts.status, ["sending", "failed"])
+        : eq(posts.status, "sending"),
+      post.instagramContainerId ? eq(posts.instagramContainerId, post.instagramContainerId) : undefined,
+    ))
+    .returning({ accountId: posts.accountId, instagramDispatchDisconnected: posts.instagramDispatchDisconnected });
   // Follow-up work is only eligible when the receipt commits.
   const [published] = automation || publicReplyAfterDm
     ? await db.transaction(async (tx) => {
@@ -158,6 +229,8 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post) {
         const accountId = rows[0]?.accountId;
         if (accountId && automation) {
           const { keyword, trigger, reply, publicReplies, dm } = automation;
+          const [active] = await tx.select({ id: accounts.id }).from(accounts)
+            .where(and(eq(accounts.id, accountId), activeCredential()));
           await tx.insert(rules).values({
             accountId,
             keyword: ruleKeyword(keyword, trigger),
@@ -165,7 +238,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post) {
             reply,
             publicReplies,
             dm,
-            enabled: true,
+            enabled: !!active && !rows[0].instagramDispatchDisconnected,
             mediaId: remoteId,
           });
         }
@@ -186,7 +259,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post) {
         return rows;
       })
     : await publish(db);
-  // A late receipt helps reconciliation, but cannot reverse recovery or cancellation.
+  // A late receipt can confirm a failed Instagram post, but never reverses cancellation.
   if (!published)
     await db
       .update(posts)
@@ -216,6 +289,69 @@ export async function recoverStaleDeliveries() {
     oldest.status === "preparing"
       ? "Preparation stopped before publishing. Review the account and media before retrying."
       : "Delivery interrupted. Check the platform before reposting.",
+    oldest.status === "sending" ? "uncertain" : undefined,
   );
   return 0;
+}
+
+type InstagramPublishReview = { id: string; accountId: string; revision: number };
+const instagramPublication = and(eq(posts.channel, "instagram"), inArray(posts.kind, ["image", "video", "carousel"]));
+const instagramUnconfirmed = and(instagramPublication, eq(posts.status, "failed"));
+
+export async function reconcileInstagramPublish({ id, accountId, revision }: InstagramPublishReview) {
+  const review = and(eq(posts.id, id), eq(posts.accountId, accountId), eq(posts.revision, revision),
+    instagramPublication, inArray(posts.status, ["failed", "published"]))!;
+  const [post] = await db.select().from(posts).where(review);
+  if (!post) throw new InputError("Review the Instagram post and its revision before checking publication.");
+  if (post.status === "published") return post;
+  if (post.remoteId && /^\d{1,50}$/.test(post.remoteId)) {
+    const receipt = post.remoteId;
+    await withAccountLock(accountId, () => saveReceipt(review, receipt, post, true));
+  } else {
+    if (!post.instagramContainerId) throw new InputError("No Instagram publication attempt is available to check.");
+    if (post.instagramContainerStatus === "REJECTED" || post.instagramContainerStatus === "ERROR" ||
+        post.instagramContainerStatus === "EXPIRED") return post;
+    const account = await activeAccount(accountId, "instagram");
+    const status = await readInstagramContainerStatus(post.instagramContainerId, account);
+    const terminal = status === "PUBLISHED" || status === "ERROR" || status === "EXPIRED";
+    const error = status === "PUBLISHED"
+      ? "Delivery uncertain. Instagram says it published, but did not provide a media ID. Check Instagram before reposting."
+      : status === "ERROR" || status === "EXPIRED"
+        ? "Instagram reports that the container " + (status === "ERROR" ? "failed" : "expired before publishing") + "."
+        : "Delivery uncertain. Instagram has not confirmed publication. Check Instagram before reposting.";
+    await db.update(posts).set({
+      error, instagramContainerStatus: status,
+      instagramReconcileAt: !terminal && Date.now() < +post.updatedAt + reconciliationWindow
+        ? new Date(Date.now() + reconciliationInterval) : null,
+    }).where(and(
+      review, instagramUnconfirmed, isNull(posts.remoteId), eq(posts.instagramContainerId, post.instagramContainerId),
+      post.instagramContainerStatus ? eq(posts.instagramContainerStatus, post.instagramContainerStatus) : isNull(posts.instagramContainerStatus),
+    ));
+  }
+  const [current] = await db.select().from(posts).where(review);
+  if (!current) throw new InputError("Post changed while checking Instagram. Refresh the post first.");
+  return current;
+}
+
+export async function nextInstagramReconciliation() {
+  const [post] = await db.select({
+    id: posts.id, accountId: posts.accountId, revision: posts.revision, at: posts.instagramReconcileAt,
+    failedAt: posts.updatedAt,
+  }).from(posts).where(and(instagramUnconfirmed, isNotNull(posts.instagramReconcileAt)))
+    .orderBy(asc(posts.instagramReconcileAt)).limit(1);
+  if (post?.accountId && post.at) return { ...post, accountId: post.accountId, at: post.at };
+}
+
+export async function checkInstagramReconciliation(job: NonNullable<Awaited<ReturnType<typeof nextInstagramReconciliation>>>) {
+  try {
+    await reconcileInstagramPublish(job);
+  } catch (error) {
+    if (!(error instanceof InputError)) throw error;
+    const now = new Date();
+    await db.update(posts).set({
+      instagramReconcileAt: +now < +job.failedAt + reconciliationWindow
+        ? new Date(+now + reconciliationInterval) : null,
+    }).where(and(instagramUnconfirmed, eq(posts.id, job.id), eq(posts.revision, job.revision),
+      lte(posts.instagramReconcileAt, now)));
+  }
 }

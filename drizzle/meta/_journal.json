@@ -106,6 +106,41 @@
       "when": 1797255380145,
       "tag": "0014_instagram_public_replies",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797257168647,
+      "tag": "0015_sleepy_viper",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797258561160,
+      "tag": "0016_free_mindworm",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797258815500,
+      "tag": "0017_instagram_schedule_deadline",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797259117261,
+      "tag": "0018_safe_r2_media_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797259379174,
+      "tag": "0019_preserve_dispatched_instagram_posts",
+      "breakpoints": true
     }
   ]
 }

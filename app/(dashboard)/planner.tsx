@@ -280,9 +280,7 @@ export function Planner() {
                   </b>
                   <small>
                     <span className="status" data-state={p.status}>
-                      {unconfirmed(p)
-                        ? "Unconfirmed"
-                        : p.status}
+                      {unconfirmed(p) ? "Unconfirmed" : p.status === "held" ? "Held" : p.status}
                     </span>{" "}
                     {(p.scheduledAt ?? p.updatedAt).toLocaleString()}
                     {p.remoteId && " · ID " + p.remoteId}
@@ -290,7 +288,15 @@ export function Planner() {
                   </small>
                   <p>{p.body}</p>
                   {p.mediaUrl && <small>{p.mediaUrl}</small>}
-                  {p.kind === "carousel" && <small>{p.mediaUrls?.length ?? 0} slides</small>}
+                  {p.kind === "carousel" && <small>{p.r2Media?.length ?? p.mediaUrls?.length ?? 0} slides</small>}
+                  {p.status === "published" && p.remoteId && !!p.r2Media?.length && (
+                    <small>
+                      {p.r2CleanupCompletedAt ? "Private media deleted from R2"
+                        : p.r2CleanupError ? "R2 cleanup retrying. " + p.r2CleanupError
+                        : p.r2CleanupAt ? "R2 cleanup pending"
+                        : "R2 cleanup status unavailable"}
+                    </small>
+                  )}
                   {p.isAiGenerated && <small>AI-generated label requested</small>}
                   {p.automation && p.status === "scheduled" && (
                     <small>After publication · Reply rule for “{p.automation.keyword}”</small>
@@ -305,14 +311,15 @@ export function Planner() {
                   {!p.commentId && ["failed", "published", "cancelled"].includes(p.status) && (
                     <Button variant="outline" size="sm" className="mt-2" disabled={busy || !canPost}
                       onClick={() => duplicate(p)}>
-                      Copy to draft
+                      {p.r2Media?.length ? "Copy caption to draft" : "Copy to draft"}
                     </Button>
                   )}
                 </div>
-                {["draft", "scheduled"].includes(p.status) && (
+                {["draft", "scheduled", "held"].includes(p.status) && (
                   <RowActions
                     kind="post"
                     edit={!canPost || p.commentId ? undefined : () => compose(p)}
+                    editLabel={p.status === "held" ? "Reschedule" : undefined}
                     remove={() => setRemoval({ action: "cancel", id: p.id, revision: p.revision, name: p.body })}
                   />
                 )}

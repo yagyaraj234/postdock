@@ -73,10 +73,12 @@ export function SearchBox({
 export function RowActions({
   kind,
   edit,
+  editLabel = `Edit ${kind}`,
   remove,
 }: {
   kind: "rule" | "post";
   edit?: () => void;
+  editLabel?: string;
   remove: () => void;
 }) {
   return (
@@ -94,7 +96,7 @@ export function RowActions({
         {edit && (
           <DropdownMenuItem onSelect={edit}>
             <SquarePen />
-            Edit {kind}
+            {editLabel}
           </DropdownMenuItem>
         )}
         <DropdownMenuItem variant="destructive" onSelect={remove}>

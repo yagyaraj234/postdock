@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { accounts, accountFields, rules, posts } from "./schema";
 import { db } from "./db";
@@ -187,10 +187,23 @@ async function cancelAccount(id: string) {
       .update(rules)
       .set({ enabled: false, revision: sql`${rules.revision} + 1` })
       .where(eq(rules.accountId, id));
+    const dispatchedInstagram = and(
+      eq(posts.channel, "instagram"), inArray(posts.kind, ["image", "video", "carousel"]),
+      eq(posts.status, "sending"), isNotNull(posts.instagramContainerId), isNotNull(posts.instagramPublishStartedAt),
+    )!;
+    // Keep the attempt available for its receipt or reconciliation. A reconnect must not requeue it.
+    await tx.update(posts).set({ instagramDispatchDisconnected: true })
+      .where(and(eq(posts.accountId, id), dispatchedInstagram));
     await tx
       .update(posts)
-      .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
-      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "preparing", "sending"])));
+      .set({
+        status: "cancelled", updatedAt: new Date(), retryAt: null, holdAfter: null, error: null,
+        r2MediaRecoverable: sql`case when ${posts.channel} = 'instagram' and ${posts.r2Media} is not null
+          and ${posts.status} <> 'sending' and ${posts.remoteId} is null and ${posts.instagramPublishStartedAt} is null
+          then true else ${posts.r2MediaRecoverable} end`,
+      })
+      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "held", "preparing", "sending"]),
+        not(dispatchedInstagram)));
     return account;
   });
 }

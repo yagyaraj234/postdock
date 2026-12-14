@@ -18,7 +18,7 @@ const states: Record<(typeof plannerTabs)[number], Post["status"][]> = {
   Upcoming: ["scheduled", "preparing", "sending"],
   Drafts: ["draft"],
   Published: ["published"],
-  Failed: ["failed"],
+  Failed: ["failed", "held"],
   Cancelled: ["cancelled"],
 };
 const pageSize = 100;

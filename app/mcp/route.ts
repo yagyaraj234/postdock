@@ -5,9 +5,17 @@ import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp
 import { equal, InputError } from "../../lib/security";
 import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
 import {
+  discardMediaUpload, discardMediaUploadInput, recoverPostMedia, recoverPostMediaInput,
+} from "../../lib/r2-recovery";
+import { r2UploadInput } from "../../lib/r2-media";
+import { reconcileInstagramPublish } from "../../lib/delivery";
+import {
   byId,
   reviewed,
   postInput,
+  inspectInstagramUpload,
+  inspectMediaUploadInput,
+  prepareInstagramUpload,
   filters,
   savePost,
   listPosts,
@@ -22,7 +30,7 @@ import {
 } from "../../lib/service";
 
 const postAutomationHelp =
-  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Include automation again on edits to keep it.";
+  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Omit automation when editing a post on the same account to keep its configured replies, including when returning it to a private draft. Pass null to clear them.";
 
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
@@ -80,7 +88,7 @@ export async function POST(req: Request) {
   );
   tool(
     "list_posts",
-    "List 100 latest posts and reply deliveries, including errors and provider receipts. Use offset for more.",
+    "List 100 latest posts and reply deliveries, including errors, provider receipts and R2 cleanup progress. Use status held to find Instagram posts that missed their schedule. Use offset for more.",
     filters.extend({ accountId: postAccount }),
     listPosts,
   );
@@ -95,6 +103,42 @@ export async function POST(req: Request) {
     "List Instagram comment automations.",
     z.object({}),
     async () => (await listRules()).filter((row) => allowed(row.accountId)),
+  );
+  const canSchedule = scope === "schedule" || scope === "full";
+  if (canSchedule) tool(
+    "reconcile_instagram_publish",
+    "Check an uncertain Instagram publication using the id, accountId and revision from list_posts. This checks the existing attempt without publishing again. Publication requires an Instagram media ID receipt.",
+    reviewed.extend({ accountId }).strict(),
+    reconcileInstagramPublish,
+  );
+  if (canSchedule) {
+    tool(
+      "recover_post_media",
+      "Move all private assets from a definitively unpublished Instagram post to a new private draft on the same account. Use the id, accountId and revision from list_posts and a fresh requestId UUID. Reuse it only for an identical retry. The resulting draft preserves the media order, caption and AI label setting. Schedule the draft separately when approved.",
+      recoverPostMediaInput.extend({ accountId }),
+      recoverPostMedia,
+    );
+    tool(
+      "discard_media_upload",
+      "Permanently remove an unattached private Instagram upload after its PUT URL expires and one additional minute passes. Use the original mediaUploadToken and accountId. Only discard with approval. If deletion fails, repeat with the same token. Keep tokens out of chat and logs.",
+      discardMediaUploadInput.extend({ accountId }),
+      discardMediaUpload,
+    );
+  }
+  const canUploadMedia = canSchedule
+    && process.env.STORAGE_BUCKET && process.env.AWS_ENDPOINT_URL_S3
+    && process.env.AWS_REGION && process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY;
+  if (canUploadMedia) tool(
+    "prepare_media_upload",
+    "Prepare a direct R2 upload of a JPEG, MP4 or MOV for a connected Instagram account. For PNG photos, convert to JPEG on the machine with the file before uploading. Pass exact sizeBytes and contentType, then PUT the raw bytes to uploadUrl using all uploadHeaders. Keep the signed URL and uploadToken out of chat and logs. For one photo or Reel, pass the returned uploadToken as mediaUploadToken to save_post with kind image or video. For a carousel, upload each asset and pass all tokens in slide order as mediaUploadTokens. Do not pass the uploadUrl as mediaUrl. Uploading alone never schedules a post.",
+    r2UploadInput.extend({ accountId }),
+    prepareInstagramUpload,
+  );
+  if (canUploadMedia) tool(
+    "inspect_media_upload",
+    "Check whether an Instagram media upload is ready using its original upload token and account. Use this after a lost PUT response or before scheduling. Reuse the original token when status is uploaded. This checks the object without changing it or scheduling a post. Keep the token out of chat and logs.",
+    inspectMediaUploadInput.extend({ accountId }),
+    inspectInstagramUpload,
   );
   if (manageReplies) tool(
     "set_instagram_comment_dm",
@@ -111,13 +155,13 @@ export async function POST(req: Request) {
     );
     tool(
       "save_post",
-      "Create or replace a post. Edits require id and revision from list_posts. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
+      "Create or edit a post. Edits require id and revision from list_posts and preserve omitted settings. To clear a public media URL or carousel list pass null or [] respectively. draft saves privately. schedule queues for ISO scheduledAt. To reschedule a held post, explicitly set action schedule and supply a new future ISO scheduledAt with offset. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
       postInput,
       savePost,
     );
     tool(
       "cancel_post",
-      "Cancel a scheduled post or discard a draft using id and revision from list_posts.",
+      "Cancel a scheduled or held post or discard a draft using id and revision from list_posts.",
       reviewed,
       cancelPost,
     );
@@ -129,30 +173,41 @@ export async function POST(req: Request) {
     );
     tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
-    const { requestId, channel, body, kind, mediaUrl, mediaUrls, isAiGenerated, scheduledAt, automation } = postInput.shape;
+    const { id, revision, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt, automation } = postInput.shape;
+    const canEdit = canSchedule;
     const action =
       scope === "draft"
         ? z.enum(["draft"])
         : scope === "schedule"
           ? z.enum(["draft", "schedule"])
-          : postInput.shape.action;
+          : postInput.shape.action.unwrap();
     tool(
       "save_post",
-      "Create a new post only. Allowed actions: " +
+      (canEdit ? "Create or edit a pending post. Edits require its id, revision and current accountId from list_posts. Omitted settings are retained. Edits cannot publish immediately. Allowed actions: " : "Create a new draft only. Allowed actions: ") +
         action.options.join(", ") +
-        ". Include a fresh requestId UUID for delivery. For schedule, supply a future ISO scheduledAt with offset. Instagram carousels use kind carousel and ordered mediaUrls." +
+        ". Include a fresh requestId UUID for new deliveries. For schedule, supply a future ISO scheduledAt with offset. To reschedule held posts, explicitly set action schedule and supply a new future scheduledAt. Instagram carousels use kind carousel and ordered mediaUrls." +
         (attachReplies ? postAutomationHelp : ""),
       z.strictObject({
-        action, requestId, channel, body, kind, mediaUrl, mediaUrls, isAiGenerated, scheduledAt,
+        action: canEdit ? action.optional() : action, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, isAiGenerated, scheduledAt,
         accountId: postAccount,
+        ...(canEdit ? { id, revision } : {}),
         ...(attachReplies ? { automation } : {}),
       }),
       async (input) => {
-        const post = await savePost(postInput.parse(input));
+        const parsed = postInput.parse(input);
+        if ((parsed.id || parsed.revision) && (!parsed.accountId || parsed.action === "publish"))
+          throw new InputError("Supply the post's current account to edit a draft, scheduled or held post.");
+        const post = await savePost(parsed, parsed.id ? parsed.accountId : undefined);
         // A request replay returns the current row, which the owner may have moved.
         if (!allowed(post.accountId)) throw new InputError("Account outside MCP access.");
         return post;
       },
+    );
+    if (canEdit) tool(
+      "cancel_post",
+      "Cancel a scheduled or held post or discard a draft on an allowed account. Supply accountId, id and revision from list_posts.",
+      reviewed.extend({ accountId }),
+      ({ id, revision, accountId }) => cancelPost({ id, revision }, accountId),
     );
   }
   const transport = new WebStandardStreamableHTTPServerTransport({

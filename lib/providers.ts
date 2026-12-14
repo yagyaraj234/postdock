@@ -1,6 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { InputError } from "./security";
-import type { Post } from "./schema";
+import { instagramContainerStates, type Post } from "./schema";
+import { signR2Media } from "./r2-media";
 
 export const instagram =
   "https://graph.instagram.com/" + (process.env.INSTAGRAM_API_VERSION || "v25.0");
@@ -21,6 +22,7 @@ export class RetryableError extends InputError {
     super(message);
   }
 }
+export class ProviderRejectedError extends InputError {}
 
 async function retryAfter(res: Response) {
   const value = res.headers.get("retry-after")?.trim();
@@ -76,7 +78,7 @@ export async function api(
       "Delivery uncertain (HTTP " + res.status + "). Check the platform before reposting.",
     );
   if (!res.ok)
-    throw new InputError(
+    throw new ProviderRejectedError(
       "Provider returned HTTP " + res.status + ". Check account permissions and content.",
     );
   const id = res.headers.get("x-restli-id");
@@ -94,6 +96,19 @@ function result(id: unknown) {
   throw new InputError("Missing receipt. Check the platform before reposting.");
 }
 export type ProviderAccount = { externalId: string; token: string; graph: string };
+type PreparedPublication = (() => Promise<string>) & { instagramContainerId?: string };
+
+export async function readInstagramContainerStatus(id: string, { graph, token }: ProviderAccount) {
+  if (!/^\d{1,50}$/.test(id)) throw new InputError("Invalid Instagram container ID.");
+  try {
+    const data = await api(graph + "/" + id + "?fields=id,status_code", token);
+    const state = instagramContainerStates.find((value) => value === data?.status_code);
+    if (data?.id === id && state) return state;
+  } catch (error) {
+    if (error instanceof InputError) throw error;
+  }
+  throw new InputError("Could not verify the Instagram container status.");
+}
 
 async function sendDirect(post: Post, { externalId: user, token, graph }: ProviderAccount) {
   const { channel, kind, body, mediaUrl, commentId } = post;
@@ -150,7 +165,7 @@ export function cancelPreparations(id: string) {
     if (accountId === id) controller.abort();
 }
 
-export async function preparePublication(post: Post, account: ProviderAccount) {
+export async function preparePublication(post: Post, account: ProviderAccount): Promise<PreparedPublication | undefined> {
   const { channel, kind } = post;
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
     return () => sendDirect(post, account);
@@ -168,8 +183,9 @@ export async function preparePublication(post: Post, account: ProviderAccount) {
 
 async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortSignal) {
   const { externalId: user, token, graph } = account;
-  const { channel, kind, body, mediaUrl, mediaUrls, isAiGenerated } = post;
+  const { channel, kind, body, mediaUrls, isAiGenerated, r2Media } = post;
   const ig = channel === "instagram";
+  const privateMedia = ig ? r2Media : null;
   const base = ig ? graph : threads;
   const endpoint = base + "/" + user + (ig ? "/media" : "/threads");
   const params: Record<string, string> = ig
@@ -179,35 +195,56 @@ async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortS
     const create = { method: "POST", body: new URLSearchParams(values), signal };
     return result((await api(endpoint, token, create, "prepare")).id);
   }
-  if (ig && kind === "carousel") {
-    if (!mediaUrls || mediaUrls.length < 2) throw new InputError("Carousel images are missing.");
-    const children = [];
-    for (const image_url of mediaUrls) {
-      children.push(await createContainer({ image_url, is_carousel_item: "true" }));
+  async function waitForContainers(ids: string[]) {
+    const field = ig ? "status_code" : "status";
+    let pending = ids;
+    for (let i = 0; i < 30 && pending.length; i++) {
+      await wait(i === 0 ? 1500 : 5000, undefined, { signal });
+      const states = await Promise.all(pending.map(async (id) =>
+        (await api(base + "/" + id + "?fields=" + field, token, { signal }, "prepare"))[field],
+      ));
+      pending = pending.filter((_, index) => {
+        const status = states[index];
+        if (status === "FINISHED") return false;
+        if (status !== "IN_PROGRESS")
+          throw new InputError("Container not ready. Check media format and public access.");
+        return true;
+      });
     }
+    if (pending.length) throw new RetryableError("Media processing timed out.");
+  }
+  if (ig && kind === "carousel") {
+    const slides = privateMedia ?? mediaUrls?.map((url) => ({ kind: "image" as const, url }));
+    if (!slides || slides.length < 2) throw new InputError("Carousel media is missing.");
+    const children: string[] = [];
+    const videos: string[] = [];
+    for (const slide of slides) {
+      const url = "id" in slide ? await signR2Media(slide.id, slide.locationId) : slide.url;
+      const child = await createContainer(slide.kind === "video"
+        ? { video_url: url, media_type: "VIDEO", is_carousel_item: "true" }
+        : { image_url: url, is_carousel_item: "true" });
+      children.push(child);
+      if (slide.kind === "video") videos.push(child);
+    }
+    await waitForContainers(videos);
     params.media_type = "CAROUSEL";
     params.children = children.join(",");
+  } else {
+    const asset = privateMedia?.[0];
+    const mediaUrl = asset ? await signR2Media(asset.id, asset.locationId) : post.mediaUrl;
+    if (mediaUrl) params[kind + "_url"] = mediaUrl;
   }
   if (ig && kind === "video") params.media_type = "REELS";
   if (ig && isAiGenerated) params.is_ai_generated = "true";
-  if (mediaUrl) params[kind + "_url"] = mediaUrl;
   const creation_id = await createContainer(params);
-  const field = ig ? "status_code" : "status";
-  for (let i = 0; i < 30; i++) {
-    await wait(i === 0 ? 1500 : 5000, undefined, { signal });
-    const url = base + "/" + creation_id + "?fields=" + field;
-    const status = (await api(url, token, { signal }, "prepare"))[field];
-    if (status === "FINISHED") {
-      return async () => {
-        const data = await api(endpoint + "_publish", token, {
-          method: "POST",
-          body: new URLSearchParams({ creation_id }),
-        });
-        return result(data.id);
-      };
-    }
-    if (status !== "IN_PROGRESS")
-      throw new InputError("Container not ready. Check media format and public access.");
-  }
-  throw new RetryableError("Media processing timed out.");
+  if (ig && !/^\d{1,50}$/.test(creation_id)) throw new InputError("Instagram did not return a valid container ID.");
+  await waitForContainers([creation_id]);
+  const publish = async () => {
+    const data = await api(endpoint + "_publish", token, {
+      method: "POST",
+      body: new URLSearchParams({ creation_id }),
+    });
+    return result(data.id);
+  };
+  return ig ? Object.assign(publish, { instagramContainerId: creation_id }) : publish;
 }

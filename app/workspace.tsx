@@ -550,12 +550,12 @@ export function Dashboard(props: Props) {
           channel,
           body,
           kind,
-          mediaUrl: value("mediaUrl"),
-          mediaUrls: kind === "carousel" ? slides : undefined,
+          mediaUrl: value("mediaUrl") ?? (editing?.mediaUrl && (kind === "image" || kind === "video") ? null : undefined),
+          mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
           isAiGenerated: channel === "instagram" && kind !== "text" ? isAiGenerated : undefined,
           automation: attach && !draft && channel === "instagram"
             ? { trigger: readCommentTrigger(form), publicReplies: readPublicReplies(form), dm: value("dm"), enabled: true }
-            : undefined,
+            : null,
           action: draft ? "draft" : mode,
           scheduledAt,
         }, draft ? "draft" : mode)
@@ -578,6 +578,7 @@ export function Dashboard(props: Props) {
   const initialTime =
     editing?.scheduledAt ??
     (selected && selected > new Date() ? selected : new Date(Date.now() + 3600000));
+  const held = editing?.status === "held";
   const max = postLimit(channel, kind);
   const preferredAccount = editing?.accountId ?? filter;
   const confirmLabel =
@@ -592,6 +593,9 @@ export function Dashboard(props: Props) {
     </p>
   );
   const slides = carouselUrls.split("\n").map((url) => url.trim()).filter(Boolean);
+  const retainedMedia = editing?.kind === kind && editing.channel === channel &&
+    editing.accountId === (destinations[channel] ?? preferredAccount) && !mediaUrl && !slides.length
+    ? editing.r2Media?.length : undefined;
   const retry = missing.length > 0 && (
     <div role="alert" className="flex items-center gap-3 border-b p-4">
       Could not load {missing.join(", ")}.
@@ -713,7 +717,9 @@ export function Dashboard(props: Props) {
               <SheetTitle>
                 {modal === "post"
                   ? editing
-                    ? "Edit post"
+                    ? held
+                      ? "Reschedule held post"
+                      : "Edit post"
                     : "New post"
                   : modal === "account"
                     ? "Connect account"
@@ -725,7 +731,9 @@ export function Dashboard(props: Props) {
                 {modal === "rule"
                   ? "Reply to new top-level Instagram comments."
                   : modal === "post"
-                    ? "Choose a destination or keep your draft private."
+                    ? held
+                      ? "Choose a new publication time for this post."
+                      : "Choose a destination or keep your draft private."
                     : pickingProvider
                       ? "Choose the platform you want to connect."
                       : "Postdock checks the profile and encrypts the token before saving it."}
@@ -845,7 +853,8 @@ export function Dashboard(props: Props) {
                       />
                     ) : (
                       <p>
-                        Connect {names[channel]} in Connected accounts to publish. You can save a draft now.
+                        Connect {names[channel]} in Connected accounts to publish.
+                        {!held && " You can save a draft now."}
                       </p>
                     )}
                     <label>
@@ -881,6 +890,9 @@ export function Dashboard(props: Props) {
                         {body.length} / {max}
                       </small>
                     </div>
+                    {!!retainedMedia && (
+                      <small>{retainedMedia} private {retainedMedia === 1 ? "upload" : "uploads"} attached. Adding new media replaces the uploads.</small>
+                    )}
                     {(kind === "image" || kind === "video") && (
                       <label>
                         Public {kind} URL
@@ -930,7 +942,10 @@ export function Dashboard(props: Props) {
                         </Field>
                         {attach && (
                           <div className="grid gap-3 rounded-lg border p-3">
-                            <small>Turn off replies to save as a draft. This rule applies to new top-level comments on this post.</small>
+                            <small>
+                              {!held && "Turn off replies to save as a draft. "}
+                              This rule applies to new top-level comments on this post.
+                            </small>
                             <CommentTriggerFields keyword={editing?.automation?.keyword} trigger={editing?.automation?.trigger} />
                             <PublicRepliesFields replies={editing?.automation?.publicReplies ??
                               (editing?.automation?.reply ? [editing.automation.reply] : undefined)} />
@@ -951,33 +966,36 @@ export function Dashboard(props: Props) {
                         </div>
                       </details>
                     )}
-                    <div className="modes">
-                      <Button
-                        variant="outline"
-                        type="button"
-                        aria-pressed={mode === "schedule"}
-                        onClick={() => setMode("schedule")}
-                      >
-                        <Clock3 />
-                        Schedule
-                      </Button>
-                      <Button
-                        variant="outline"
-                        type="button"
-                        aria-pressed={mode === "publish"}
-                        onClick={() => setMode("publish")}
-                      >
-                        <Send />
-                        Publish now
-                      </Button>
-                    </div>
+                    {!held && (
+                      <div className="modes">
+                        <Button
+                          variant="outline"
+                          type="button"
+                          aria-pressed={mode === "schedule"}
+                          onClick={() => setMode("schedule")}
+                        >
+                          <Clock3 />
+                          Schedule
+                        </Button>
+                        <Button
+                          variant="outline"
+                          type="button"
+                          aria-pressed={mode === "publish"}
+                          onClick={() => setMode("publish")}
+                        >
+                          <Send />
+                          Publish now
+                        </Button>
+                      </div>
+                    )}
                     <label hidden={mode !== "schedule"}>
                       Local time · {Intl.DateTimeFormat().resolvedOptions().timeZone}
                       <Input
                         type="datetime-local"
                         disabled={mode !== "schedule"}
                         name="time"
-                        defaultValue={localDate(initialTime)}
+                        required={held}
+                        defaultValue={held ? "" : localDate(initialTime)}
                       />
                     </label>
                   </>
@@ -996,7 +1014,7 @@ export function Dashboard(props: Props) {
                 </Alert>
               )}
               {!pickingProvider && <footer>
-                {modal === "post" && (
+                {modal === "post" && !held && (
                   <Button disabled={busy || uploading || disabled || attach} variant="outline" type="submit" value="draft">
                     {pending === "draft" && <Spinner aria-hidden />}
                     {pending === "draft" ? "Saving draft…" : "Save draft"}
@@ -1012,7 +1030,9 @@ export function Dashboard(props: Props) {
                         ? "Save rule"
                         : mode === "publish"
                           ? "Publish now"
-                          : "Schedule post"}
+                          : held
+                            ? "Reschedule post"
+                            : "Schedule post"}
                 </Button>
               </footer>}
             </form>

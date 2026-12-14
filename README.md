@@ -24,7 +24,7 @@ The command uses temporary SSH credentials and builds on the server while the cu
 
 `npm run deploy:prod` copies non-empty `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_CONFIG_ID` and `INSTAGRAM_VERIFY_TOKEN` values from your ignored local `.env` to the root-only production runtime file `/etc/postdock.env`. Missing or blank values preserve the current production settings. The command sends only those four settings over SSH and keeps their values out of the build and deploy output.
 
-Manage other runtime settings in `/etc/postdock.env` and set `DIRECT_URL` in `/etc/postdock-migrate.env`. Keep both files pointed at the same Neon database. Uploads stay in `/var/lib/postdock/media`. If SSH disconnects during the build, check `sudo journalctl -u postdock-deploy` on the instance before retrying.
+Manage other runtime settings in `/etc/postdock.env` and set `DIRECT_URL` in `/etc/postdock-migrate.env`. Keep both files pointed at the same Neon database. Dashboard uploads stay in `/var/lib/postdock/media`. Set the R2 variables in `/etc/postdock.env` to enable direct MCP uploads for Instagram. If SSH disconnects during the build, check `sudo journalctl -u postdock-deploy` on the instance before retrying.
 
 ## Deploy on a Node host
 
@@ -52,7 +52,7 @@ The planner loads up to 100 posts per page. Search, filters, totals and local ca
 
 ## Connect accounts
 
-Open **Connected accounts → Add account** for each identity. Select Instagram, LinkedIn or Threads to sign in with the provider. For Telegram, enter the bot token and chat ID or @channel. Use the Disconnected status filter to find previous profiles. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. In the single Node process, disconnect and the start of each publish request take turns for that account. Media preparation and provider responses do not hold up disconnect. A request already sent to a provider can still complete. Check its receipt and the platform before reposting, even if the local row is cancelled. Revoke access at the provider if needed.
+Open **Connected accounts → Add account** for each identity. Select Instagram, LinkedIn or Threads to sign in with the provider. For Telegram, enter the bot token and chat ID or @channel. Use the Disconnected status filter to find previous profiles. Reconnecting the same platform ID updates its credentials. Disconnecting removes the local credential, cancels pending deliveries and pauses that profile's rules. Reconnecting never resumes cancelled work. In the single Node process, disconnect and the start of each publish request take turns for that account. Media preparation and provider responses do not hold up disconnect. An Instagram publication already dispatched remains eligible for receipt verification and private-media cleanup. Its comment rule stays paused, even if you reconnect before the receipt arrives. Other provider requests already sent can also complete. Check the receipt and the platform before reposting. Revoke access at the provider if needed.
 
 The dashboard and MCP return the Postdock account ID (`id`), platform destination ID (`externalId`), channel, display name, connection status, expiry and first renewal failure time (`refreshFailedAt`). For Telegram, `externalId` is the chat ID. Use it to distinguish chats that share a bot, then supply the Postdock `id` as `accountId`. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
 
@@ -64,7 +64,7 @@ For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Reg
 
 | Channel | Callback path | Setup and current scope |
 | --- | --- | --- |
-| [Instagram Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started) | `/api/connect/instagram` | Select one professional account. Configure `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments` and `instagram_manage_messages`. One image, one video Reel, or a carousel of 2–20 JPEG slides per post. |
+| [Instagram Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started) | `/api/connect/instagram` | Select one professional account. Configure `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments` and `instagram_manage_messages`. One photo, one video Reel, or a carousel of 2–20 slides per post. Direct MCP uploads support photo and video slides in the same carousel. |
 | [LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) | `/api/connect/linkedin` | Enable [OpenID Connect](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2) and Share on LinkedIn. Use `openid profile w_member_social`. Public personal text posts. |
 | [Telegram](https://core.telegram.org/bots/api) | None | Add the bot to the chat or channel with posting rights. Enter its bot token and numeric chat ID or public @channel. Text posts allow 4,096 characters. Photo and video captions allow 1,024, including drafts without a URL. |
 | [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) | `/api/connect/threads` | Request `threads_basic` and `threads_content_publish`. Text, image or video. |
@@ -83,7 +83,7 @@ For older apps that support Instagram Login, leave `INSTAGRAM_CONFIG_ID` empty a
 
 Choose **New post** and an image or video format to upload JPEG, PNG, MP4 or MOV files up to 100 MiB each. **Media library** reuses prior uploads. Postdock checks the file signature and size. Providers still decide which encodings, dimensions and durations they accept. Loopback HTTP uploads work for previews and drafts. Delivery requires a public HTTPS origin.
 
-For Instagram, choose **Carousel** and put 2–20 JPEG images in slide order. Upload them or use public HTTPS image URLs. Turn on **Label as AI-generated** to request Instagram’s AI info label. Apply migrations `0012` through `0014` before starting this build. Before rolling back to an older build, cancel any pending carousels and AI-labeled posts to avoid incorrect delivery.
+In the Instagram dashboard, choose **Carousel** and put 2–20 JPEG images in slide order. Upload them or use public HTTPS image URLs. Turn on **Label as AI-generated** to request Instagram’s AI info label. Apply migrations `0012` through `0015` before starting this build. Before rolling back to an older build, cancel any pending carousels and AI-labeled posts to avoid incorrect delivery.
 
 Set `MEDIA_DIR` to a private, persistent writable volume outside `public`. It defaults to `.postdock-media` under the working directory. Allow uploads through your proxy, monitor disk space and back up the directory alongside the database. Anyone with an exact file URL can read that file without signing in. Keep media paths out of access logs. Files remain after post cancellation or account disconnection. Remove unused files from storage only after checking scheduled posts and drafts. Changing `APP_URL` does not rewrite previously saved URLs.
 
@@ -111,11 +111,11 @@ Before rolling back to a build that predates migration `0014`, pause rules that 
 
 Run one persistent Node process. Use `npm start -- -H 127.0.0.1` locally behind an HTTPS reverse proxy for remote access. Forward the original host. Keep request logs free of authorization headers, OAuth codes and webhook query strings. Serve the app and MCP only to trusted clients. Instagram needs a publicly reachable HTTPS webhook.
 
-The browser displays local time. Postgres stores instants. Editing a caption preserves the exact delivery instant unless you change the local time field. The server wakes at the next deadline and resumes overdue work on startup. A sleeping computer or stopped process delays delivery. Avoid hosts that freeze between requests. Rate limits, connection failures before transmission and temporary media preparation errors get up to three retries after 30 seconds, 2 minutes and 10 minutes. A longer provider wait takes precedence. The planner and MCP show the next attempt in `retryAt` and preserve `scheduledAt`. Editing a post resets the retry count.
+The browser displays local time. Postgres stores instants. Editing a caption preserves the exact delivery instant unless you change the local time field. Newly scheduled Instagram posts have five minutes to begin preparation after their scheduled time. A post that misses that window before starting appears as **Held** in the planner’s **Failed** tab and keeps its media and settings. Use **Reschedule** in the planner or send `save_post` with the current `id`, `revision`, `action: "schedule"` and a new future `scheduledAt`. Existing schedules without a deadline keep their original behavior. Rate limits, connection failures before transmission and temporary media preparation errors get up to three retries after 30 seconds, 2 minutes and 10 minutes. The planner and MCP show the next attempt in `retryAt` and preserve `scheduledAt`. Editing a post resets the retry count.
 
 After a successful send, Postdock keeps retrying the receipt write while the process runs. It never sends the post again. Time spent preparing media does not reduce the retry period. If the process stops before the receipt is saved, only the claim survives. Postdock also retries writes for known failures and retry schedules without repeating the provider request.
 
-The planner and MCP show `preparing` during account lookup and media preparation. The post moves to `sending` immediately before the publish request starts. After a restart, the scheduler moves unresolved claims to Failed once their current phase is 15 minutes old and the database is available. A stopped preparation means no publish request started. A stopped send may have reached the provider. An ambiguous final response or missing receipt also goes to Failed. Wait for recovery and check the platform before creating another post. A late receipt may be recorded on the original failed or cancelled post.
+The planner and MCP show `preparing` during account lookup and media preparation. The post moves to `sending` immediately before the publish request starts. After a restart, the scheduler moves unresolved claims to Failed once their current phase is 15 minutes old and the database is available. A stopped preparation means no publish request started. A stopped send may have reached the provider. For an uncertain Instagram publish, `reconcile_instagram_publish` checks the saved container using the post’s `accountId`, `id` and `revision`. The scheduler also checks recent uncertain attempts. Instagram can report `PUBLISHED` without providing a media ID. Postdock keeps the outcome unresolved without a verified receipt. Check Instagram before creating another post.
 
 ## Private Telegram failure alerts
 
@@ -129,7 +129,7 @@ Postdock makes one alert attempt when a post or automated reply enters Failed, i
 
 Use Streamable HTTP at `{APP_URL}/mcp`. Codex can sign in through Postdock using OAuth. For bearer-token clients, set the client's token to the value of `MCP_TOKEN`. By default the bearer token grants full access to every profile. Store it in the client's secret store and rotate it by changing the server value, restarting and updating clients.
 
-Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. A bearer token with `full` and no account list can edit, cancel, manage rules and disconnect. A Codex grant with **Schedule with comment replies** can attach a rule to a new scheduled Instagram post when the server allows `full`. The account list applies to those posts. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes.
+Set `MCP_SCOPE` on the server to `read` for listings, `draft` to also create private drafts, `schedule` to also schedule future posts and edit or cancel pending posts, or `full` for unrestricted access. Optionally set `MCP_ACCOUNT_IDS` to comma-separated Postdock account UUIDs. When set, supply one allowed `accountId` for `list_posts` and each new post, including drafts. A bearer token with `full` and no account list can also manage rules and disconnect. A Codex grant with **Schedule with comment replies** can attach a rule to a new scheduled Instagram post when the server allows `full`. The account list applies to those posts. Invalid or blank permission settings deny MCP access. Restart and refresh tool discovery after changes.
 
 The `connect_account` MCP tool has been removed. For new or expired connections, use **Connected accounts → Add account** in the signed-in dashboard to authorize with OAuth or import a token privately. Refresh tool discovery in existing clients and replace onboarding calls with `list_accounts` to verify the connection. Never put provider credentials in tool arguments or chat.
 
@@ -154,7 +154,7 @@ client_id = "postdock-codex"
 callback_url = "http://127.0.0.1/callback"
 ```
 
-Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule future posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
+Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule, edit or cancel pending posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
 
 Verify with `list_accounts` only. Once verified, you can try creating a private draft with `save_post` if you approved write access. Confirm the returned ID in `list_posts`.
 
@@ -166,7 +166,7 @@ For scheduling, use a connected `accountId`, `action: "schedule"`, a future `sch
 
 For an Instagram carousel, send `"kind":"carousel"` and `"mediaUrls":["https://example.org/slide-1.jpg","https://example.org/slide-2.jpg"]` in slide order. Set `"isAiGenerated":true` to request Instagram’s AI info label.
 
-With explicit approval, attach a rule in `save_post` when scheduling an Instagram post with a comment replies grant. An unrestricted bearer client can also attach it when publishing immediately. Use `automation` with `enabled: true`, a `trigger`, and `dm`, `publicReplies` or both. Legacy `keyword` and `reply` fields are accepted in place of `trigger` and `publicReplies`. Put the URLs you want commenters to receive in `dm`. Include the full automation again on edits to keep it. The rule activates for the post after its publish receipt. In the dashboard, attach the same rule while scheduling or create it under **Automations** for an already published carousel.
+With explicit approval, attach a rule in `save_post` when scheduling an Instagram post with a comment replies grant. An unrestricted bearer client can also attach it when publishing immediately. Use `automation` with `enabled: true`, a `trigger`, and `dm`, `publicReplies` or both. Legacy `keyword` and `reply` fields are accepted in place of `trigger` and `publicReplies`. Put the URLs you want commenters to receive in `dm`. Omit automation when editing a scheduled post to keep the existing rule. Pass `automation: null` to clear it. The rule activates for the post after its publish receipt. In the dashboard, attach the same rule while scheduling or create it under **Automations** for an already published carousel.
 
 Use `set_instagram_comment_dm` for a published Instagram post. Supply its `accountId`, `postId` (Postdock UUID or numeric Instagram media ID), `dm` and `enabled`. Set `trigger` to `{"type":"keywords","keywords":["Link","Jobs"]}` or `{"type":"any_comment"}`. A legacy `keyword` string is also accepted on its own. Use a fresh `requestId` UUID to create. To edit or pause, supply the rule’s reviewed `id` and `revision` from `list_rules`. The server must allow `MCP_SCOPE=full`, and the tool honors the allowed account list.
 
@@ -178,9 +178,35 @@ For a new `save_rule`, send a fresh UUID in `requestId` and reuse it only for re
 
 For every enabled `save_rule` request, including edits, send a numeric `mediaId` string for one post or Reel, or set `profileWide: true` for all media. Sending both or neither is rejected. A disabled rule can omit both.
 
-For `cancel_post` and `delete_rule`, supply `id` and `revision` from the reviewed row in `list_posts` or `list_rules`. Refresh and review again if either operation reports a conflict.
+For `cancel_post` and `delete_rule`, supply `id` and `revision` from the reviewed row in `list_posts` or `list_rules`. On a scheduling grant or account-limited connection, also pass the existing `accountId` to `cancel_post`. Refresh and review again on a conflict.
 
-To replace a draft, scheduled post or Instagram rule, send both `id` and `revision` from the record you reviewed in `list_posts` or `list_rules`, plus all desired fields. Omit `requestId` on edits. On conflict, review the latest record before applying any changes. A stale save cannot overwrite a more recent edit.
+To edit a draft or scheduled post, send its reviewed `id` and `revision` from `list_posts` and the fields you want to change. On a scheduling grant or account-limited connection, also pass the existing `accountId`. Omit `requestId` on edits. Omitted fields are retained. Pass `isAiGenerated: false` to turn off the AI label request. When saving a draft, attached comment automation is cleared. For edits with `save_rule`, provide the reviewed rule revision and all desired fields. On conflict, review the current record before retrying.
+
+### Upload Instagram media directly from MCP
+
+Use a private [Cloudflare R2 bucket](https://developers.cloudflare.com/r2/api/tokens/) and a bucket-scoped token that can read, write and delete objects. Set these variables in the Postdock server environment. Keep the R2 credentials out of chat and MCP arguments.
+
+| Variable | Value |
+| --- | --- |
+| `AWS_ACCESS_KEY_ID` | R2 access key ID |
+| `AWS_SECRET_ACCESS_KEY` | R2 secret access key |
+| `AWS_ENDPOINT_URL_S3` | R2 S3 endpoint, such as `https://<account-id>.r2.cloudflarestorage.com` |
+| `AWS_REGION` | `auto` |
+| `STORAGE_BUCKET` | Private bucket name, such as `uploads` |
+
+1. For each file, call `prepare_media_upload` with the target Instagram `accountId`, the file’s `contentType` and its exact `sizeBytes`. Use `image/jpeg` up to 8 MB, or `video/mp4` or `video/quicktime` up to 100 MiB. Convert PNG photos to JPEG on the local machine before requesting an upload. The tool returns `uploadUrl`, `uploadHeaders`, `uploadToken` and `expiresAt`.
+2. From the machine with the file, send an HTTP `PUT` to `uploadUrl` before `expiresAt`. Use all returned `uploadHeaders` and send the raw file bytes as the body. The file goes straight to R2. Keep the signed URL and upload token out of chat and logs.
+3. After all uploads succeed, call `save_post` with the same `accountId` and `channel: "instagram"`. For one photo or Reel, use `kind: "image"` or `kind: "video"` and pass its token as `mediaUploadToken`. For a carousel, use `kind: "carousel"` and pass 2–20 photo or video tokens as `mediaUploadTokens` in slide order. Choose either upload tokens or public media URLs for the entire carousel. Each upload attaches to one post. Set the caption, schedule and `isAiGenerated` as needed, then verify the post with `list_posts`.
+
+If the upload response is lost, call `inspect_media_upload` with the same `accountId` and `mediaUploadToken`. A completed file remains usable after its upload URL expires. Request a new upload link for an expired, missing file. When editing a post without changing its Instagram account or kind, omit all media fields to keep its existing R2 uploads. At delivery, Postdock verifies the original storage identity before creating fresh download URLs for Instagram. Restore the original R2 configuration before processing assets bound to it. Assets created before location tracking require explicit migration. Dashboard uploads continue to use the server’s `MEDIA_DIR`.
+
+Postdock deletes attached R2 objects after a verified publish receipt and after the upload URLs expire. The planner and `list_posts` show pending cleanup and errors. If a bucket change blocks cleanup, restore the original configuration. Postdock keeps failed, cancelled and uncertain assets available while their outcome is reviewed.
+
+To reuse assets from a cancelled or definitively unpublished post, call `recover_post_media` with the existing `accountId`, `id`, `revision` and a fresh `requestId`. The ordered assets move to a new private draft for that account. The original post keeps its delivery history. Use the same request ID on an identical retry. If publication remains uncertain, check the original post before creating another delivery.
+
+To delete an unattached object with the owner’s approval, call `discard_media_upload` with its original `accountId` and `mediaUploadToken` once the upload URL has been expired for a minute. If R2 deletion fails or its response is lost, retry with the same token. A recorded discard keeps the asset from being attached during retries.
+
+Apply migrations `0015` through `0019` before starting this build. Before rolling back, let scheduled posts using R2 and their cleanup finish or cancel the posts and manage their uploads separately.
 
 ## Verification
 

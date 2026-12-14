@@ -42,6 +42,7 @@ export const accountFields = {
 };
 export type Account = SelectResultFields<typeof accountFields>;
 const time = (name: string) => timestamp(name, { withTimezone: true });
+export const instagramContainerStates = ["PUBLISHED", "FINISHED", "IN_PROGRESS", "EXPIRED", "ERROR"] as const;
 export const posts = pgTable(
   "posts",
   {
@@ -52,13 +53,25 @@ export const posts = pgTable(
     body: text().notNull(),
     mediaUrl: text("media_url"),
     mediaUrls: text("media_urls").array(),
+    r2Media: jsonb("r2_media").$type<{ id: string; kind: "image" | "video"; locationId?: string }[]>(),
+    r2UploadExpiresAt: time("r2_upload_expires_at"),
+    r2CleanupAt: time("r2_cleanup_at"),
+    r2CleanupCompletedAt: time("r2_cleanup_completed_at"),
+    r2CleanupError: text("r2_cleanup_error"),
+    r2MediaRecoverable: boolean("r2_media_recoverable").default(false).notNull(),
     isAiGenerated: boolean("is_ai_generated").notNull().default(false),
     status: text({ enum: statuses }).notNull(),
     scheduledAt: time("scheduled_at"),
+    holdAfter: time("hold_after"),
     retryAt: time("retry_at"),
     retryCount: integer("retry_count").notNull().default(0),
     updatedAt: time("updated_at").defaultNow().notNull(),
     remoteId: text("remote_id"),
+    instagramContainerId: text("instagram_container_id"),
+    instagramPublishStartedAt: time("instagram_publish_started_at"),
+    instagramDispatchDisconnected: boolean("instagram_dispatch_disconnected").notNull().default(false),
+    instagramContainerStatus: text("instagram_container_status", { enum: [...instagramContainerStates, "REJECTED"] }),
+    instagramReconcileAt: time("instagram_reconcile_at"),
     commentId: text("comment_id"),
     publicReplyAfterDm: text("public_reply_after_dm"),
     // Preserve attribution when a rule is edited or deleted.
@@ -76,8 +89,20 @@ export const posts = pgTable(
     revision: integer().default(1).notNull(),
     error: text(),
   },
-  (t) => [index("due_posts").on(t.status, t.scheduledAt)],
+  (t) => [
+    index("due_posts").on(t.status, t.scheduledAt),
+    index("due_r2_cleanup").on(t.r2CleanupAt).where(sql`${t.r2CleanupAt} is not null`),
+    index("due_instagram_reconciliation").on(t.instagramReconcileAt).where(sql`${t.instagramReconcileAt} is not null`),
+    index("posts_r2_media").using("gin", t.r2Media),
+  ],
 );
+export const r2MediaDiscards = pgTable("r2_media_discards", {
+  id: uuid().primaryKey(),
+  accountId: uuid("account_id").notNull().references(() => accounts.id),
+  locationId: text("location_id").notNull(),
+  deletedAt: time("deleted_at"),
+});
+
 export const instagramComments = pgTable(
   "instagram_comments",
   {

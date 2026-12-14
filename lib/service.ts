@@ -1,14 +1,17 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { eq, and, desc, inArray, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
-import { posts, rules, ruleRequests, type Rule } from "./schema";
+import { posts, r2MediaDiscards, rules, ruleRequests, type Rule } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
 import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
+import { inspectR2Upload, prepareR2Upload, r2UploadInput, readR2Upload, verifyR2Upload } from "./r2-media";
+import { lockR2Media } from "./r2-recovery";
 import { wake } from "./queue";
+import { holdDeadline, missedScheduleReason } from "./missed-schedules";
 
 export const byId = z.object({ id: z.uuid() });
 export const reviewed = byId.extend({ revision: z.int().positive() });
@@ -43,46 +46,114 @@ function checkMessages(
 }
 
 const mediaLink = z.url({ protocol: /^https?$/ }).max(4096);
+const mediaToken = z.string().min(1).max(2048);
+export async function prepareInstagramUpload(input: z.infer<typeof r2UploadInput> & { accountId: string }) {
+  await requireAccount(input.accountId, "instagram", db);
+  return prepareR2Upload(input);
+}
+export const inspectMediaUploadInput = z.strictObject({
+  accountId: z.uuid().toLowerCase(),
+  mediaUploadToken: mediaToken,
+});
+export async function inspectInstagramUpload({ accountId, mediaUploadToken }: z.infer<typeof inspectMediaUploadInput>) {
+  const upload = readR2Upload(mediaUploadToken, accountId);
+  await requireAccount(accountId, "instagram", db, { allowInactive: true });
+  return inspectR2Upload(upload);
+}
+function uploadError(error: unknown, carousel: boolean, index: number): never {
+  if (carousel && error instanceof InputError)
+    throw new InputError(`Slide ${index + 1}. ${error.message}`);
+  throw error;
+}
 export const postInput = z.object({
   revision,
-  id: z.uuid().optional().describe("Existing draft or scheduled post to replace. Omit to create."),
+  id: z.uuid().optional().describe("Existing draft, scheduled or held post to edit. Omit to create."),
   requestId: z
     .uuid()
     .toLowerCase()
     .optional()
     .describe("Required for new deliveries. Reuse only for identical retries. Omit on edits."),
   accountId: z.uuid().toLowerCase().optional(),
-  channel: z.enum(channels),
-  body: z.string().trim().min(1).max(4096),
-  kind: z.enum(postKinds),
+  channel: z.enum(channels).optional(),
+  body: z.string().trim().min(1).max(4096).optional(),
+  kind: z.enum(postKinds).optional(),
   automation: z.strictObject({
     ...messages,
     enabled: z.literal(true),
     trigger: commentTrigger.optional(),
     publicReplies: publicRepliesInput,
-  }).optional(),
-  mediaUrl: mediaLink.optional(),
+  }).nullable().optional(),
+  mediaUrl: mediaLink.nullable().optional(),
+  mediaUploadToken: mediaToken.optional()
+    .describe("For one Instagram JPEG or video, pass its completed R2 upload token. Omit mediaUrl."),
+  mediaUploadTokens: z.array(mediaToken).min(1).max(carouselLimit).optional()
+    .describe("For an Instagram carousel, pass all completed R2 upload tokens in slide order. Omit mediaUrls."),
   mediaUrls: z.array(mediaLink).max(carouselLimit).optional()
     .describe("Carousel only. Ordered public HTTPS JPEG image URLs. At least two for delivery."),
   isAiGenerated: z.boolean().optional().describe("Set true to add Instagram’s AI info label."),
-  action: z.enum(["draft", "schedule", "publish"]),
+  action: z.enum(["draft", "schedule", "publish"]).optional(),
   scheduledAt: z.iso.datetime({ offset: true }).optional(),
 });
-export async function savePost(input: z.infer<typeof postInput>) {
-  const {
-    id, revision, requestId, accountId, channel, body, kind, mediaUrl, mediaUrls,
-    isAiGenerated = false, action, scheduledAt, automation,
-  } = postInput.parse(input);
+export async function savePost(input: z.infer<typeof postInput>, expectedAccountId?: string) {
+  const parsed = postInput.parse(input);
+  const { id, revision, requestId, mediaUploadToken, mediaUploadTokens } = parsed;
   const edit = editTarget(id, revision, "list_posts");
-  if (id && requestId) throw new InputError("Omit requestId when editing a post.");
+  if (edit && requestId) throw new InputError("Omit requestId when editing a post.");
+  if (edit && expectedAccountId && parsed.accountId !== expectedAccountId)
+    throw new InputError("Specify the existing account to edit this post.");
+  const target = edit && and(
+    eq(posts.id, edit.id), eq(posts.revision, edit.revision),
+    expectedAccountId ? eq(posts.accountId, expectedAccountId) : undefined,
+    inArray(posts.status, ["draft", "scheduled", "held"]), inArray(posts.kind, postKinds),
+  );
+  const [previous] = target ? await db.select().from(posts).where(target) : [];
+  if (edit && !previous) throw new InputError("Post changed or already queued. Refresh the list.");
+  if (previous?.status === "held" && (parsed.action !== "schedule" || !parsed.scheduledAt))
+    throw new InputError(missedScheduleReason);
+  const accountId = parsed.accountId ?? previous?.accountId ?? undefined;
+  const channel = parsed.channel ?? previous?.channel;
+  const body = parsed.body ?? previous?.body;
+  const kind = parsed.kind ?? previous?.kind;
+  const action = parsed.action ?? (previous && (previous.status === "draft" ? "draft" : "schedule"));
+  if (!channel || !body || !kind || !action)
+    throw new InputError("Provide a channel, post content, media kind and action.");
   const draft = action === "draft";
-  if (automation && (draft || channel !== "instagram"))
+  const scheduledAt = parsed.scheduledAt ?? (action === "schedule" ? previous?.scheduledAt?.toISOString() : undefined);
+  const sameAccount = !!previous && (previous.accountId ?? undefined) === accountId && previous.channel === channel;
+  const sameMedia = sameAccount && previous.kind === kind;
+  const isAiGenerated = parsed.isAiGenerated ?? (sameAccount && channel === "instagram" && kind !== "text" && previous.isAiGenerated);
+  const automation = parsed.automation === undefined && sameAccount
+    ? previous.automation : parsed.automation;
+  const tokens = mediaUploadTokens ?? (mediaUploadToken ? [mediaUploadToken] : []);
+  const keepMedia = sameMedia && parsed.mediaUrl === undefined && parsed.mediaUrls === undefined && !tokens.length;
+  const mediaUrl = keepMedia ? previous.mediaUrl ?? undefined : parsed.mediaUrl ?? undefined;
+  const mediaUrls = keepMedia ? previous.mediaUrls ?? undefined : parsed.mediaUrls;
+  if (tokens.length && (channel !== "instagram" || !accountId || mediaUrl || mediaUrls ||
+    (mediaUploadTokens ? kind !== "carousel" || mediaUploadToken : kind !== "image" && kind !== "video")))
+    throw new InputError("Use one upload token for an Instagram photo or Reel, or ordered upload tokens for a carousel, without media URLs.");
+  const uploads = accountId ? tokens.map((token, index) => {
+    try {
+      return readR2Upload(token, accountId);
+    } catch (error) {
+      uploadError(error, kind === "carousel", index);
+    }
+  }) : [];
+  const uploadedMedia = uploads.map(({ id, contentType, locationId }) => ({
+    id, locationId, kind: contentType === "image/jpeg" ? "image" as const : "video" as const,
+  }));
+  if (kind !== "carousel" && uploadedMedia.some((media) => media.kind !== kind))
+    throw new InputError("Use a JPEG upload for an image or a video upload for a Reel.");
+  const mediaIds = uploadedMedia.map((media) => media.id);
+  if (new Set(mediaIds).size !== mediaIds.length)
+    throw new InputError("Upload a separate copy for each carousel slide.");
+  const retainedUpload = keepMedia ? previous.r2Media : null;
+  if (automation && (channel !== "instagram" || (draft && parsed.automation)))
     throw new InputError("Only scheduled or immediate Instagram posts can enable replies.");
   if (kind === "carousel") {
     if (channel !== "instagram" || mediaUrl)
       throw new InputError("Use mediaUrls for Instagram carousels.");
-    if (!draft && (mediaUrls?.length ?? 0) < 2)
-      throw new InputError("Add at least two JPEG images to the carousel.");
+    if (!draft && (mediaUrls?.length ?? tokens.length) < 2 && !retainedUpload)
+      throw new InputError("Add at least two slides to the carousel.");
   } else if (mediaUrls !== undefined) {
     throw new InputError("Use mediaUrls only for a carousel.");
   }
@@ -97,7 +168,8 @@ export async function savePost(input: z.infer<typeof postInput>) {
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
   if (!id && !draft && !requestId)
     throw new InputError("Provide a fresh requestId UUID for a new delivery.");
-  if ((kind === "text" && mediaUrl) || ((kind === "image" || kind === "video") && !mediaUrl && !draft))
+  if ((kind === "text" && mediaUrl) || (!draft && !mediaUrl && !tokens.length && !retainedUpload &&
+    (kind === "image" || kind === "video")))
     throw new InputError("Provide an HTTPS media URL for images and videos only.");
   if (channel === "instagram" && kind === "text" && !draft)
     throw new InputError("Instagram needs an image, Reel or carousel.");
@@ -108,6 +180,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
   if (action !== "schedule" && scheduledAt)
     throw new InputError("Only scheduled posts take a date.");
   const time = scheduledAt ? new Date(scheduledAt) : new Date();
+  const instagramSchedule = channel === "instagram" && action === "schedule";
   const data = {
     accountId: accountId ?? null,
     channel,
@@ -119,6 +192,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
     automation: automation ?? null,
     status: draft ? ("draft" as const) : ("scheduled" as const),
     scheduledAt: draft ? null : time,
+    holdAfter: instagramSchedule ? holdDeadline(time) : null,
     retryAt: null,
     retryCount: 0,
     error: null,
@@ -128,6 +202,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
   const original = [action, accountId, channel, kind, body, mediaUrl, scheduledAt && +time];
   if (automation) original.push(JSON.stringify(automation));
   if (kind === "carousel" || isAiGenerated) original.push(JSON.stringify({ mediaUrls, isAiGenerated }));
+  if (mediaIds.length) original.push(JSON.stringify(mediaIds));
   const requestHash =
     requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
   async function existingRequest() {
@@ -147,25 +222,60 @@ export async function savePost(input: z.infer<typeof postInput>) {
     checkMessages(automation, true);
   }
   if (action === "schedule" && (!scheduledAt || time.getTime() <= Date.now()))
-    throw new InputError("Choose a future time with a timezone.");
+    throw new InputError(previous?.status === "held" ? missedScheduleReason : "Choose a future time with a timezone.");
+  for (const [index, upload] of uploads.entries()) {
+    try {
+      await verifyR2Upload(upload);
+    } catch (error) {
+      uploadError(error, kind === "carousel", index);
+    }
+  }
   const [post] = await db.transaction(async (tx) => {
     if (accountId) await requireAccount(accountId, channel, tx);
+    const r2Media = uploadedMedia.length ? uploadedMedia : retainedUpload;
+    const r2UploadExpiresAt = uploads.length
+      ? new Date(Math.max(...uploads.map((upload) => +upload.expiresAt)))
+      : retainedUpload ? previous?.r2UploadExpiresAt ?? null : null;
+    if (mediaIds.length) {
+      await lockR2Media(tx, mediaIds);
+      const [discarded] = await tx.select({ id: r2MediaDiscards.id }).from(r2MediaDiscards)
+        .where(inArray(r2MediaDiscards.id, mediaIds)).limit(1);
+      if (discarded) throw new InputError("This upload was discarded. Request a new upload.");
+      const [attached] = await tx.select({ id: posts.id, requestId: posts.requestId }).from(posts)
+        .where(and(id ? ne(posts.id, id) : undefined, or(...mediaIds.map((mediaId) =>
+          sql`${posts.r2Media} @> ${JSON.stringify([{ id: mediaId }])}::jsonb`,
+        )))).limit(1);
+      if (attached) {
+        if (requestId && attached.requestId === requestId) return [];
+        throw new InputError("This upload is already attached to a post. Upload a separate copy for another post.");
+      }
+    }
+    if (!draft && (kind === "image" || kind === "video") && !mediaUrl && !r2Media?.length)
+      throw new InputError("Provide a public HTTPS media URL or upload the file with prepare_media_upload.");
+    if (!draft && kind === "carousel" && (mediaUrls?.length ?? r2Media?.length ?? 0) < 2)
+      throw new InputError("Add at least two slides to the carousel.");
+    if (instagramSchedule) {
+      if (target) {
+        const [locked] = await tx.select({ id: posts.id }).from(posts).where(target).for("update");
+        if (!locked) return [];
+      }
+      // Account, media and existing post locks can take longer than the requested lead time.
+      if (time.getTime() <= Date.now()) {
+        // A concurrent creation may already have saved this request before its deadline.
+        if (requestId) return [];
+        throw new InputError("Choose a new future time with a timezone.");
+      }
+    }
+    const changes = { ...data, r2Media, r2UploadExpiresAt };
     return edit
       ? tx
           .update(posts)
-          .set({ ...data, revision: edit.nextRevision })
-          .where(
-            and(
-              eq(posts.id, edit.id),
-              eq(posts.revision, edit.revision),
-              inArray(posts.status, ["draft", "scheduled"]),
-              inArray(posts.kind, postKinds),
-            ),
-          )
+          .set({ ...changes, revision: edit.nextRevision })
+          .where(target)
           .returning()
       : tx
           .insert(posts)
-          .values({ ...data, requestId, requestHash })
+          .values({ ...changes, requestId, requestHash })
           .onConflictDoNothing()
           .returning();
   }).finally(() => {
@@ -175,6 +285,8 @@ export async function savePost(input: z.infer<typeof postInput>) {
   if (!post) {
     const existing = await existingRequest();
     if (existing) return existing;
+    if (requestId && instagramSchedule && time.getTime() <= Date.now())
+      throw new InputError("Choose a new future time with a timezone.");
     throw new InputError("Post changed or already queued. Refresh the list.");
   }
   return post;
@@ -196,11 +308,19 @@ export function listPosts(input: z.input<typeof filters> = {}) {
     offset,
   );
 }
-export async function cancelPost({ id, revision }: z.infer<typeof reviewed>) {
+export async function cancelPost({ id, revision }: z.infer<typeof reviewed>, expectedAccountId?: string) {
   const [post] = await db
     .update(posts)
-    .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
-    .where(and(eq(posts.id, id), eq(posts.revision, revision), inArray(posts.status, ["draft", "scheduled"])))
+    .set({
+      status: "cancelled", updatedAt: new Date(), retryAt: null, holdAfter: null, error: null,
+      r2MediaRecoverable: sql`case when ${posts.channel} = 'instagram' and ${posts.r2Media} is not null
+        and ${posts.remoteId} is null and ${posts.instagramPublishStartedAt} is null then true
+        else ${posts.r2MediaRecoverable} end`,
+    })
+    .where(and(
+      eq(posts.id, id), eq(posts.revision, revision), inArray(posts.status, ["draft", "scheduled", "held"]),
+      expectedAccountId ? and(eq(posts.accountId, expectedAccountId), inArray(posts.kind, postKinds)) : undefined,
+    ))
     .returning();
   if (!post) throw new InputError("Post changed or already sent. Refresh the list before cancelling.");
   return post;

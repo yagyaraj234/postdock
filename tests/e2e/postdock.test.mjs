@@ -5,10 +5,12 @@ import { once } from "node:events";
 import { randomBytes, randomUUID, createHash, createHmac } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
 import { chromium } from "playwright-core";
+import { tsImport } from "tsx/esm/api";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
@@ -44,6 +46,11 @@ const environment = {
   THREADS_APP_SECRET: secret(),
   MEDIA_DIR: join(dir, "media"),
   RECEIPTS: join(dir, "receipts"),
+  AWS_ENDPOINT_URL_S3: "",
+  AWS_ACCESS_KEY_ID: "",
+  AWS_SECRET_ACCESS_KEY: "",
+  AWS_REGION: "",
+  STORAGE_BUCKET: "",
 };
 let server, client;
 async function eventually(check, timeout = 10000) {
@@ -221,7 +228,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.deepEqual(discovered.map(({ id }) => id).sort(), [account.id, other.id].sort());
   const toolNames = async (agent) => (await agent.listTools()).tools.map(({ name }) => name).sort();
   const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules"];
-  assert.deepEqual(await toolNames(codex), [...reads, "save_post"]);
+  assert.deepEqual(await toolNames(codex), ["cancel_post", "discard_media_upload", ...reads, "reconcile_instagram_publish", "recover_post_media", "save_post"]);
   const draft = { channel: "telegram", kind: "text", body: "Codex draft", accountId: account.id, action: "draft" };
   const future = new Date(Date.now() + 86400000).toISOString();
   const queued = { ...draft, body: "Codex scheduled post", action: "schedule", scheduledAt: future, requestId: randomUUID() };
@@ -231,7 +238,18 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   assert.equal(post.scheduledAt, future);
   assert.ok((await codexCall(codex, "list_posts", { status: "scheduled" })).some(({ id }) => id === post.id));
   await assert.rejects(codexCall(codex, "save_post", { ...draft, action: "publish", requestId: randomUUID() }), /action/i);
-  await assert.rejects(codexCall(codex, "save_post", { ...draft, id: post.id, revision: post.revision }), /Unrecognized/i);
+  const edit = { id: post.id, revision: post.revision, accountId: account.id };
+  await assert.rejects(codexCall(codex, "reconcile_instagram_publish", edit), /review the instagram post/i);
+  await assert.rejects(codexCall(codex, "save_post", { ...edit, accountId: other.id, body: "Wrong account" }));
+  await assert.rejects(codexCall(codex, "save_post", { ...edit, action: "publish" }), /action/i);
+  await assert.rejects(codexCall(codex, "cancel_post", { ...edit, accountId: other.id }));
+  const edited = await codexCall(codex, "save_post", { ...edit, body: "Revised caption" });
+  assert.equal(edited.body, "Revised caption");
+  assert.equal(edited.scheduledAt, future);
+  assert.equal(edited.status, "scheduled");
+  await assert.rejects(codexCall(codex, "cancel_post", edit), /changed/i);
+  assert.equal((await codexCall(codex, "cancel_post", { ...edit, revision: edited.revision })).status, "cancelled");
+  await assert.rejects(codexCall(codex, "save_post", { ...edit, revision: edited.revision, body: "Too late" }), /changed/i);
   assert.deepEqual(deliveries(), []);
 
   const instagram = await connect("instagram");
@@ -250,9 +268,34 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const replies = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(replies), [...reads, "save_post"]);
+  assert.deepEqual(await toolNames(replies), ["cancel_post", "discard_media_upload", ...reads, "reconcile_instagram_publish", "recover_post_media", "save_post"]);
   const withReplies = { ...carousel, requestId: randomUUID(), automation };
-  assert.deepEqual((await codexCall(replies, "save_post", withReplies)).automation, automation);
+  const scheduledWithReplies = await codexCall(replies, "save_post", withReplies);
+  assert.deepEqual(scheduledWithReplies.automation, automation);
+  const replyEdit = { id: scheduledWithReplies.id, revision: scheduledWithReplies.revision, accountId: instagram.id };
+  const retained = await codexCall(codex, "save_post", { ...replyEdit, body: "Updated jobs" });
+  assert.deepEqual(retained.automation, automation);
+  assert.deepEqual(retained.mediaUrls, carousel.mediaUrls);
+  assert.equal(retained.isAiGenerated, true);
+  await assert.rejects(codexCall(replies, "save_post", {
+    ...replyEdit, revision: retained.revision, action: "draft", automation,
+  }), /only scheduled or immediate/i);
+  const privateDraft = await codexCall(codex, "save_post", {
+    ...replyEdit, revision: retained.revision, action: "draft",
+  });
+  assert.equal(privateDraft.status, "draft");
+  assert.deepEqual(privateDraft.automation, automation);
+  assert.deepEqual(await codexCall(replies, "list_rules"), []);
+  const rescheduled = await codexCall(codex, "save_post", {
+    ...replyEdit, revision: privateDraft.revision, action: "schedule", scheduledAt: carousel.scheduledAt,
+  });
+  assert.equal(rescheduled.status, "scheduled");
+  assert.deepEqual(rescheduled.automation, automation);
+  const cleared = await codexCall(replies, "save_post", {
+    ...replyEdit, revision: rescheduled.revision, automation: null, isAiGenerated: false,
+  });
+  assert.equal(cleared.automation, null);
+  assert.equal(cleared.isAiGenerated, false);
   assert.deepEqual(await codexCall(replies, "list_rules"), []);
   await assert.rejects(codexCall(replies, "save_post", { ...withReplies, action: "publish" }), /action/i);
 
@@ -264,7 +307,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), [...reads, "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", ...reads, "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -283,6 +326,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   const read = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
   assert.deepEqual(await toolNames(read), reads);
   await assert.rejects(codexCall(read, "save_post", draft), /not found/i);
+  await assert.rejects(codexCall(read, "reconcile_instagram_publish", edit), /not found/i);
 
   const deniedState = secret();
   await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({
@@ -1476,6 +1520,457 @@ async function status(id, state) {
     (await call("list_posts", { status: state })).find((p) => p.id === id),
   );
 }
+
+const r2MediaPath = /^\/uploads\/postdock\/media\/[a-f0-9-]{36}$/;
+
+async function privateR2({ beforeVerification, canDelete } = {}) {
+  const objects = new Map();
+  const requests = [];
+  const fetches = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const signed = /^[a-f0-9]{64}$/.test(url.searchParams.get("X-Amz-Signature") ?? "");
+    const headerSigned = req.headers.authorization?.startsWith("AWS4-HMAC-SHA256 ");
+    if (!r2MediaPath.test(url.pathname) || !(signed || headerSigned)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const object = objects.get(url.pathname);
+    requests.push({ method: req.method, path: url.pathname, range: req.headers.range, signed });
+    if (req.method === "PUT" && signed && req.headers["if-none-match"] === "*") {
+      if (object) {
+        req.resume();
+        res.writeHead(412).end();
+        return;
+      }
+      try {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        if (Number(req.headers["content-length"]) !== bytes.length) {
+          res.writeHead(400).end();
+          return;
+        }
+        objects.set(url.pathname, { bytes, type: req.headers["content-type"], etag: '"fixture-media"' });
+        res.writeHead(200).end();
+      } catch {
+        res.writeHead(400).end();
+      }
+      return;
+    }
+    if (req.method === "DELETE" && headerSigned) {
+      if (canDelete && !canDelete()) {
+        res.writeHead(503).end();
+        return;
+      }
+      objects.delete(url.pathname);
+      res.writeHead(204).end();
+      return;
+    }
+    if (!object) {
+      res.writeHead(404).end();
+      return;
+    }
+    const { bytes, type, etag } = object;
+    const headers = { "Content-Type": type, "Content-Length": bytes.length, ETag: etag };
+    if (req.method === "HEAD" && headerSigned) {
+      if (beforeVerification) await beforeVerification();
+      res.writeHead(200, headers).end();
+    } else if (req.method === "GET" && headerSigned && req.headers.range === "bytes=0-15" && req.headers["if-match"] === etag)
+      res.writeHead(206, { ...headers, "Content-Length": 16, "Content-Range": `bytes 0-15/${bytes.length}` }).end(bytes.subarray(0, 16));
+    else if (req.method === "GET" && signed) res.writeHead(200, headers).end(bytes);
+    else res.writeHead(403).end();
+  });
+  fetches.listen(0, "127.0.0.1");
+  await once(fetches, "listening");
+  const env = {
+    AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${fetches.address().port}`,
+    AWS_ACCESS_KEY_ID: "fixture-access-key",
+    AWS_SECRET_ACCESS_KEY: "fixture-secret-key",
+    AWS_REGION: "auto",
+    STORAGE_BUCKET: "uploads",
+  };
+  return { env, objects, requests, close: () => new Promise((resolve, reject) => {
+    fetches.close((error) => error ? reject(error) : resolve());
+    fetches.closeAllConnections();
+  }) };
+}
+
+test("MCP schedules a Reel directly from private R2 and cleans up after the publish receipt", async (t) => {
+  const storage = await privateR2();
+  const sql = postgres(target.href);
+  await stop();
+  try {
+    await start(storage.env);
+    const ig = await connect("instagram");
+    const other = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+    const body = Buffer.from("000000186674797069736f6d0000000069736f6d6d703431", "hex");
+    assert.ok((await client.listTools()).tools.some(({ name }) => name === "prepare_media_upload"));
+    const ticket = await call("prepare_media_upload", { accountId: ig.id, contentType: "video/mp4", sizeBytes: body.length });
+    const put = new URL(ticket.uploadUrl);
+    assert.equal(put.origin, storage.env.AWS_ENDPOINT_URL_S3);
+    assert.match(put.pathname, r2MediaPath);
+    const headers = new Headers(ticket.uploadHeaders);
+    assert.equal(headers.get("Content-Type"), "video/mp4");
+    assert.equal(headers.get("Content-Length"), String(body.length));
+    assert.equal(headers.get("If-None-Match"), "*");
+    assert.match(put.searchParams.get("X-Amz-SignedHeaders"), /if-none-match/);
+    const input = {
+      channel: "instagram", kind: "video", accountId: ig.id, body: "Private Reel",
+      action: "schedule", scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
+      mediaUploadToken: ticket.uploadToken,
+    };
+    const inspect = { accountId: ig.id, mediaUploadToken: ticket.uploadToken };
+    assert.equal((await call("inspect_media_upload", inspect)).status, "missing");
+    await assert.rejects(call("inspect_media_upload", { ...inspect, accountId: other.id }), /selected account/);
+    await assert.rejects(call("save_post", input), /upload/i);
+    assert.equal((await fetch(put, { method: "PUT", headers, body })).status, 200);
+    assert.equal((await fetch(put, { method: "PUT", headers, body })).status, 412);
+    assert.deepEqual(await call("inspect_media_upload", inspect), { status: "uploaded" });
+    assert.equal((await fetch(put.origin + put.pathname)).status, 403);
+    await assert.rejects(call("save_post", { ...input, accountId: other.id }), /account/i);
+    await assert.rejects(call("save_post", { ...input, mediaUrl: "https://example.test/clip.mp4" }), /media|upload/i);
+    const scheduled = await call("save_post", input);
+    assert.deepEqual(scheduled.r2Media.map(({ id, kind }) => ({ id, kind })), [{ id: put.pathname.split("/").at(-1), kind: "video" }]);
+    assert.match(scheduled.r2Media[0].locationId, /^[a-f0-9]{64}$/);
+    assert.equal(scheduled.r2UploadExpiresAt, ticket.expiresAt);
+    assert.equal((await call("save_post", input)).id, scheduled.id);
+    await assert.rejects(call("save_post", { ...input, requestId: randomUUID() }), /upload.*(?:use|bound|attach)|already/i);
+    assert.ok(storage.objects.has(put.pathname));
+    assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));
+
+    await stop();
+    await sql`update posts set scheduled_at = now() - interval '1 second' where id = ${scheduled.id}`;
+    await start(storage.env);
+    const published = await status(scheduled.id, "published");
+    assert.equal(published.remoteId, "701");
+    assert.ok(Date.parse(published.r2CleanupAt) >= Date.parse(ticket.expiresAt));
+    const reel = deliveries().filter(({ media_type }) => media_type === "REELS");
+    assert.equal(reel.length, 1);
+    assert.equal(reel[0].video_url, put.origin + put.pathname);
+    assert.deepEqual(storage.requests.filter(({ method, range }) => method === "GET" && !range), [
+      { method: "GET", path: put.pathname, range: undefined, signed: true },
+    ]);
+    assert.ok(storage.objects.has(put.pathname));
+
+    await stop();
+    await sql`update posts set r2_upload_expires_at = now() - interval '2 minutes', r2_cleanup_at = now() - interval '1 second' where id = ${scheduled.id}`;
+    const otherStorage = await privateR2();
+    try {
+      await start(otherStorage.env);
+      const retrying = await eventually(async () => {
+        const post = await status(scheduled.id, "published");
+        return post.r2CleanupError && post;
+      });
+      assert.match(retrying.r2CleanupError, /original R2 storage location/);
+      assert.ok(retrying.r2CleanupAt);
+      assert.equal(retrying.r2CleanupCompletedAt, null);
+      assert.ok(!otherStorage.requests.some(({ method }) => method === "DELETE"));
+      assert.ok(storage.objects.has(put.pathname));
+    } finally {
+      await stop();
+      await otherStorage.close();
+    }
+    await sql`update posts set r2_cleanup_at = now() - interval '1 second' where id = ${scheduled.id}`;
+    await start(storage.env);
+    const cleaned = await eventually(async () => {
+      const post = await status(scheduled.id, "published");
+      return post.r2CleanupCompletedAt && post;
+    });
+    assert.equal(cleaned.r2CleanupAt, null);
+    assert.equal(cleaned.r2CleanupError, null);
+    assert.equal(cleaned.remoteId, "701");
+    assert.equal(deliveries().filter(({ media_type }) => media_type === "REELS").length, 1);
+    assert.ok(!storage.objects.has(put.pathname));
+    assert.equal(storage.requests.filter(({ method }) => method === "DELETE").length, 1);
+    const page = await open(t);
+    await login(page);
+    await tab(page, "Published");
+    const post = row(page, input.body);
+    await post.getByText("Private media deleted from R2").waitFor();
+    assert.equal(await button(post, "Copy caption to draft").count(), 1);
+  } finally {
+    await stop();
+    await storage.close();
+    await sql.end();
+    await start();
+  }
+});
+
+for (const outcome of ["confirmed", "rate-limit", "lost-receipt"]) {
+  test("Instagram disconnect preserves an in-flight publication with outcome " + outcome, async () => {
+    const storage = await privateR2();
+    const release = environment.RECEIPTS + ".instagram-release";
+    const countPublishes = () => deliveries().filter(({ path }) => path?.endsWith("/media_publish")).length;
+    await stop();
+    try {
+      await start({ ...storage.env, INSTAGRAM_PUBLISH_GATE: outcome });
+      const account = await connect("instagram");
+      const automation = { trigger: { type: "any_comment" }, dm: "The link", enabled: true };
+      const body = Buffer.from("000000186674797069736f6d0000000069736f6d6d703431", "hex");
+      const upload = await call("prepare_media_upload", { accountId: account.id, contentType: "video/mp4", sizeBytes: body.length });
+      assert.equal((await fetch(upload.uploadUrl, { method: "PUT", headers: upload.uploadHeaders, body })).status, 200);
+      const pending = await call("save_post", {
+        channel: "instagram", kind: "image", body: "Future photo", mediaUrl: "https://example.test/photo.jpg",
+        accountId: account.id, action: "schedule", scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
+      });
+      const input = {
+        channel: "instagram", kind: "video", body: "In-flight private Reel", accountId: account.id,
+        action: "publish", requestId: randomUUID(), mediaUploadToken: upload.uploadToken, automation,
+      };
+      const post = await call("save_post", input);
+      await eventually(() => countPublishes() === 1);
+      const sending = await status(post.id, "sending");
+      assert.ok(sending.instagramPublishStartedAt);
+      await call("disconnect_account", { id: account.id });
+      assert.equal((await status(pending.id, "cancelled")).status, "cancelled");
+      const disconnected = await status(post.id, "sending");
+      assert.equal(disconnected.instagramDispatchDisconnected, true);
+      assert.equal((await connect("instagram")).id, account.id);
+      writeFileSync(release, "continue");
+
+      if (outcome === "confirmed") {
+        const published = await status(post.id, "published");
+        assert.equal(published.remoteId, "701");
+        assert.ok(Date.parse(published.r2CleanupAt) >= Date.parse(upload.expiresAt) + 60_000);
+        const rules = await call("list_rules");
+        assert.equal(rules.length, 1);
+        assert.equal(rules[0].mediaId, "701");
+        assert.equal(rules[0].enabled, false);
+        assert.equal((await call("save_post", input)).id, post.id);
+        assert.equal((await call("list_rules")).length, 1);
+      } else if (outcome === "rate-limit") {
+        const cancelled = await status(post.id, "cancelled");
+        assert.equal(cancelled.instagramContainerStatus, "REJECTED");
+        assert.equal(cancelled.retryAt, null);
+        assert.deepEqual(await call("list_rules"), []);
+      } else {
+        const failed = await status(post.id, "failed");
+        assert.equal(failed.remoteId, null);
+        assert.ok(failed.instagramReconcileAt);
+        const checked = await call("reconcile_instagram_publish", {
+          id: post.id, accountId: account.id, revision: failed.revision,
+        });
+        assert.equal(checked.instagramContainerStatus, "FINISHED");
+        assert.deepEqual(await call("list_rules"), []);
+      }
+      assert.equal(countPublishes(), 1);
+    } finally {
+      await stop();
+      rmSync(release, { force: true });
+      await storage.close();
+      await start();
+    }
+  });
+}
+
+test("MCP recovers definitively unpublished private assets and safely discards unattached uploads", async () => {
+  let deleteAllowed = false;
+  let beforeVerification;
+  const storage = await privateR2({
+    canDelete: () => deleteAllowed,
+    beforeVerification: async () => beforeVerification?.(),
+  });
+  const sql = postgres(target.href);
+  await stop();
+  try {
+    await start(storage.env);
+    const ig = await connect("instagram");
+    const other = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+    const { seal, open } = await tsImport("../../lib/security.ts", import.meta.url);
+    const upload = async () => {
+      const body = Buffer.from("ffd8ffe0000000000000000000000000", "hex");
+      const ticket = await call("prepare_media_upload", { accountId: ig.id, contentType: "image/jpeg", sizeBytes: body.length });
+      const path = new URL(ticket.uploadUrl).pathname;
+      assert.equal((await fetch(ticket.uploadUrl, { method: "PUT", headers: ticket.uploadHeaders, body })).status, 200);
+      // Backdate the fixture capability so the expiry and grace period can run in one test.
+      const identity = "postdock-r2-upload";
+      const previousKey = process.env.ACCOUNT_KEY;
+      process.env.ACCOUNT_KEY = environment.ACCOUNT_KEY;
+      try {
+        const value = JSON.parse(open(ticket.uploadToken, identity));
+        const expired = seal(JSON.stringify({ ...value, expiresAt: new Date(Date.now() - 120_000).toISOString() }), identity);
+        return { path, expired, fresh: ticket.uploadToken };
+      } finally {
+        if (previousKey === undefined) delete process.env.ACCOUNT_KEY;
+        else process.env.ACCOUNT_KEY = previousKey;
+      }
+    };
+    const [first, last, orphan] = await Promise.all([upload(), upload(), upload()]);
+    const input = {
+      channel: "instagram", accountId: ig.id, action: "schedule",
+      scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
+      kind: "carousel", body: "Recover this carousel", isAiGenerated: true,
+      mediaUploadTokens: [last.expired, first.expired],
+    };
+    const original = await call("save_post", input);
+    const recover = { id: original.id, revision: original.revision, accountId: ig.id, requestId: randomUUID() };
+    const discard = { accountId: ig.id, mediaUploadToken: orphan.expired };
+    await assert.rejects(call("recover_post_media", recover), /definitively unpublished/);
+    await assert.rejects(call("discard_media_upload", { ...discard, mediaUploadToken: first.expired }), /still attached/);
+    await assert.rejects(call("discard_media_upload", { ...discard, mediaUploadToken: orphan.fresh }), /expires/);
+    await assert.rejects(call("discard_media_upload", { ...discard, accountId: other.id }), /selected account/);
+    const cancelled = await call("cancel_post", { id: original.id, revision: original.revision });
+    assert.equal(cancelled.r2MediaRecoverable, true);
+    await sql`update posts set status = 'failed', r2_media_recoverable = false, instagram_container_status = 'FINISHED',
+      instagram_publish_started_at = now() where id = ${original.id}`;
+    await assert.rejects(call("recover_post_media", recover), /definitively unpublished/);
+    await assert.rejects(call("discard_media_upload", { ...discard, mediaUploadToken: first.expired }), /still attached/);
+    await sql`update posts set instagram_container_status = 'EXPIRED', remote_id = '701' where id = ${original.id}`;
+    await assert.rejects(call("recover_post_media", recover), /definitively unpublished/);
+    await sql`update posts set remote_id = null where id = ${original.id}`;
+    await assert.rejects(call("recover_post_media", { ...recover, accountId: other.id }), /definitively unpublished/);
+    const [draft, retried] = await Promise.all([
+      call("recover_post_media", recover), call("recover_post_media", recover),
+    ]);
+    assert.equal(retried.id, draft.id);
+    assert.notEqual(draft.id, original.id);
+    assert.equal(draft.status, "draft");
+    assert.equal(draft.body, original.body);
+    assert.equal(draft.isAiGenerated, true);
+    assert.deepEqual(draft.r2Media, original.r2Media);
+    assert.equal((await status(original.id, "failed")).r2Media, null);
+    await assert.rejects(call("recover_post_media", { ...recover, requestId: randomUUID() }), /definitively unpublished/);
+    const rescheduled = await call("save_post", { id: draft.id, revision: draft.revision, accountId: ig.id,
+      action: "schedule", scheduledAt: input.scheduledAt });
+    assert.deepEqual(rescheduled.r2Media, draft.r2Media);
+    assert.equal(deliveries().length, 0);
+
+    const verifying = Promise.withResolvers();
+    const resumeVerification = Promise.withResolvers();
+    beforeVerification = () => {
+      verifying.resolve(true);
+      return resumeVerification.promise;
+    };
+    const attaching = assert.rejects(call("save_post", { ...input, kind: "image", requestId: randomUUID(),
+      mediaUploadTokens: undefined, mediaUploadToken: orphan.expired }), /upload was discarded/);
+    try {
+      await Promise.race([verifying.promise, attaching]);
+      await assert.rejects(call("discard_media_upload", discard), /retry with the same upload token/);
+      assert.ok(storage.objects.has(orphan.path));
+    } finally {
+      resumeVerification.resolve();
+    }
+    await attaching;
+    deleteAllowed = true;
+    assert.deepEqual(await call("discard_media_upload", discard), { status: "deleted" });
+    assert.deepEqual(await call("discard_media_upload", discard), { status: "deleted" });
+    assert.equal(storage.requests.filter(({ method }) => method === "DELETE").length, 2);
+    assert.ok(!storage.objects.has(orphan.path));
+    assert.ok(storage.objects.has(first.path) && storage.objects.has(last.path));
+  } finally {
+    await stop();
+    await storage.close();
+    await sql.end();
+    await start();
+  }
+});
+
+test("MCP publishes private R2 JPEG photos and mixed carousels in the selected order", async (t) => {
+  const storage = await privateR2();
+  const sql = postgres(target.href);
+  await stop();
+  try {
+    await start(storage.env);
+    const ig = await connect("instagram");
+    const upload = async (contentType, body) => {
+      const ticket = await call("prepare_media_upload", { accountId: ig.id, contentType, sizeBytes: body.length });
+      const target = new URL(ticket.uploadUrl);
+      assert.equal(target.origin, storage.env.AWS_ENDPOINT_URL_S3);
+      assert.match(target.pathname, r2MediaPath);
+      assert.equal((await fetch(target, { method: "PUT", headers: ticket.uploadHeaders, body })).status, 200);
+      return { ...ticket, id: target.pathname.split("/").at(-1), path: target.pathname, url: target.origin + target.pathname };
+    };
+    const jpeg = (marker) => {
+      const body = Buffer.alloc(16);
+      body.set([0xff, 0xd8, 0xff, 0xe0]);
+      body[15] = marker;
+      return upload("image/jpeg", body);
+    };
+    const [photo, first, second] = await Promise.all([jpeg(3), jpeg(1), jpeg(2)]);
+    const video = await upload("video/mp4", Buffer.from("000000186674797069736f6d0000000069736f6d6d703431", "hex"));
+    const input = {
+      channel: "instagram", accountId: ig.id, action: "schedule", scheduledAt: "2035-10-04T12:00:00+05:30",
+    };
+    const photoInput = {
+      ...input, kind: "image", body: "Private photo", requestId: randomUUID(), mediaUploadToken: photo.uploadToken,
+    };
+    const carouselInput = {
+      ...input, kind: "carousel", body: "Private carousel", requestId: randomUUID(),
+      mediaUploadTokens: [second.uploadToken, video.uploadToken, first.uploadToken],
+    };
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken] }), /at least|2|two/i);
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken, first.uploadToken] }),
+      /separate copy/i);
+    const missing = await call("prepare_media_upload", { accountId: ig.id, contentType: "image/jpeg", sizeBytes: 16 });
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken, missing.uploadToken] }),
+      /Slide 2.*Upload not found/i);
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUrls: [photo.url, first.url] }), /media|upload/i);
+    const savedPhoto = await call("save_post", photoInput);
+    const [savedCarousel, retry] = await Promise.all([call("save_post", carouselInput), call("save_post", carouselInput)]);
+    assert.equal(retry.id, savedCarousel.id);
+    assert.deepEqual(savedPhoto.r2Media.map(({ id, kind }) => ({ id, kind })), [{ id: photo.id, kind: "image" }]);
+    assert.deepEqual(savedCarousel.r2Media.map(({ id, kind }) => ({ id, kind })), [
+      { id: second.id, kind: "image" }, { id: video.id, kind: "video" }, { id: first.id, kind: "image" },
+    ]);
+    assert.ok(savedCarousel.r2Media.every(({ locationId }) => locationId === savedPhoto.r2Media[0].locationId));
+    await assert.rejects(call("save_post", { ...photoInput, requestId: randomUUID(), mediaUploadToken: first.uploadToken }),
+      /already attached/i);
+    assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));
+
+    const page = await open(t);
+    await login(page);
+    await row(page, carouselInput.body).getByText("3 slides").waitFor();
+    await click(row(page, carouselInput.body), "Post actions");
+    await page.getByRole("menuitem", { name: "Edit post" }).click();
+    const dialog = page.getByRole("dialog");
+    await field(dialog, "body").fill("Private carousel revised");
+    await click(dialog, "Save draft");
+    const draftCarousel = await status(savedCarousel.id, "draft");
+    assert.deepEqual(draftCarousel.r2Media, savedCarousel.r2Media);
+    await call("save_post", {
+      id: draftCarousel.id, revision: draftCarousel.revision, action: "schedule",
+      body: carouselInput.body, scheduledAt: carouselInput.scheduledAt,
+    });
+
+    await stop();
+    await sql`update posts set scheduled_at = now() - interval '1 second' where id in (${savedPhoto.id}, ${savedCarousel.id})`;
+    await start(storage.env);
+    const publishedPhoto = await status(savedPhoto.id, "published");
+    const publishedCarousel = await status(savedCarousel.id, "published");
+    assert.ok(publishedPhoto.remoteId && publishedCarousel.remoteId);
+    assert.ok(Date.parse(publishedPhoto.r2CleanupAt) >= Date.parse(photo.expiresAt));
+    assert.ok(Date.parse(publishedCarousel.r2CleanupAt) >= Math.max(...[first, second, video].map(({ expiresAt }) => Date.parse(expiresAt))));
+    const sent = deliveries();
+    assert.equal(sent.find(({ caption }) => caption === photoInput.body)?.image_url, photo.url);
+    const parent = sent.findIndex(({ caption }) => caption === carouselInput.body);
+    const ready = sent.findIndex(({ fixtureVideoReady }) => fixtureVideoReady);
+    assert.equal(sent[parent]?.children, "802,800,801");
+    assert.ok(ready >= 0 && ready < parent);
+    const slides = sent.filter(({ is_carousel_item }) => is_carousel_item === "true");
+    assert.deepEqual(slides.map(({ image_url, video_url }) => image_url ?? video_url), [second.url, video.url, first.url]);
+    assert.equal(slides[1].media_type, "VIDEO");
+    const downloads = storage.requests.filter(({ method, range }) => method === "GET" && !range);
+    assert.ok(downloads.every(({ signed }) => signed));
+    assert.deepEqual(downloads.map(({ path }) => path).sort(), [photo.path, first.path, second.path, video.path].sort());
+    assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));
+
+    await stop();
+    await sql`update posts set r2_upload_expires_at = now() - interval '1 second', r2_cleanup_at = now() - interval '1 second'
+      where id in (${savedPhoto.id}, ${savedCarousel.id})`;
+    await start(storage.env);
+    await eventually(async () => (await status(savedPhoto.id, "published")).r2CleanupAt === null &&
+      (await status(savedCarousel.id, "published")).r2CleanupAt === null);
+    assert.deepEqual(storage.requests.filter(({ method }) => method === "DELETE").map(({ path }) => path).sort(),
+      [photo.path, first.path, second.path, video.path].sort());
+    assert.deepEqual([...storage.objects.keys()], []);
+  } finally {
+    await stop();
+    await storage.close();
+    await sql.end();
+    await start();
+  }
+});
+
 test("readiness times out safely when the queue is unavailable, liveness stays cheap", async () => {
   const sql = postgres(target.href);
   const ready = () => fetch(base + "/api/ready", { signal: AbortSignal.timeout(5000) });
@@ -2639,18 +3134,23 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
     "cancel_post",
     "delete_rule",
+    "discard_media_upload",
     "disconnect_account",
     "list_accounts",
     "list_instagram_media",
     "list_posts",
     "list_rules",
+    "reconcile_instagram_publish",
+    "recover_post_media",
     "save_post",
     "save_rule",
     "set_instagram_comment_dm",
   ]);
-  for (const { inputSchema } of tools) {
+  for (const { name, inputSchema } of tools) {
     for (const field of Object.keys(inputSchema.properties))
-      assert.doesNotMatch(field, /token|password|secret|credential/i);
+      if (!(name === "save_post" && ["mediaUploadToken", "mediaUploadTokens"].includes(field))
+        && !(name === "discard_media_upload" && field === "mediaUploadToken"))
+        assert.doesNotMatch(field, /token|password|secret|credential/i);
   }
   await assert.rejects(call("connect_account"));
   const ig = await connect("instagram");
@@ -3004,4 +3504,131 @@ test("Codex rotates refresh tokens and the owner can revoke a grant", async (t) 
   assert.deepEqual(concurrent.map((response) => response.status).sort(), [200, 400]);
   const replayed = await concurrent.find((response) => response.ok).json();
   assert.equal((await initialize(replayed.access_token)).status, 401);
+});
+
+test("a held Instagram schedule survives restart and needs a new time", async (t) => {
+  const ig = await connect("instagram");
+  const caption = "Review missed Instagram schedule";
+  const original = new Date(Date.now() - 600_000).toISOString();
+  const input = {
+    channel: "instagram", accountId: ig.id, kind: "image", body: caption,
+    mediaUrl: "https://example.test/held.jpg", isAiGenerated: true, action: "schedule",
+    automation: { trigger: { type: "keywords", keywords: ["link"] }, dm: "https://example.test/jobs", enabled: true },
+    scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
+  };
+  const saved = await call("save_post", input);
+  const sql = postgres(target.href);
+  await stop();
+  try {
+    const deadline = new Date(Date.parse(original) + 300_000).toISOString();
+    await sql`update posts set scheduled_at = ${original}, hold_after = ${deadline} where id = ${saved.id}`;
+    await start();
+    const held = await status(saved.id, "held");
+    assert.equal(held.scheduledAt, original);
+    assert.equal(held.remoteId, null);
+    assert.match(held.error, /missed its scheduled time/);
+    assert.equal((await call("save_post", input)).status, "held");
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+    await assert.rejects(call("save_post", { id: held.id, revision: held.revision, body: "No new time" }), /new future time/i);
+    await assert.rejects(call("save_post", { id: held.id, revision: held.revision, action: "publish" }), /new future time/i);
+
+    const page = await open(t);
+    await login(page);
+    await page.getByRole("tab", { name: /Failed/ }).click();
+    const post = row(page, caption);
+    await post.getByText("Held", { exact: true }).waitFor();
+    await click(post, "Post actions");
+    await page.getByRole("menuitem", { name: "Reschedule" }).click();
+    const dialog = page.getByRole("dialog");
+    assert.equal(await button(dialog, "Publish now").count(), 0);
+    assert.equal(await button(dialog, "Save draft").count(), 0);
+    assert.equal(await field(dialog, "time").inputValue(), "");
+    await field(dialog, "time").fill("2035-10-05T12:00");
+    await click(dialog, "Reschedule post");
+    const rescheduled = await status(held.id, "scheduled");
+    assert.equal(rescheduled.scheduledAt, "2035-10-05T06:30:00.000Z");
+    assert.ok(rescheduled.revision > held.revision);
+    assert.equal(rescheduled.mediaUrl, held.mediaUrl);
+    assert.equal(rescheduled.isAiGenerated, true);
+    assert.equal(rescheduled.automation?.dm, input.automation.dm);
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+  } finally {
+    await sql.end();
+  }
+});
+
+test("an Instagram schedule that expires during upload verification is rejected", async () => {
+  let passes;
+  let scheduledAt;
+  const storage = await privateR2({ beforeVerification: async () => {
+    passes = Date.now() < Date.parse(scheduledAt);
+    await wait(Math.max(0, Date.parse(scheduledAt) - Date.now() + 50));
+  } });
+  await stop();
+  try {
+    await start(storage.env);
+    const ig = await connect("instagram");
+    const bytes = Buffer.alloc(16);
+    bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+    const ticket = await call("prepare_media_upload", { accountId: ig.id, contentType: "image/jpeg", sizeBytes: bytes.length });
+    assert.equal((await fetch(ticket.uploadUrl, { method: "PUT", headers: ticket.uploadHeaders, body: bytes })).status, 200);
+    scheduledAt = new Date(Date.now() + 1400).toISOString();
+    const input = {
+      channel: "instagram", kind: "image", accountId: ig.id, body: "Verification missed the time",
+      action: "schedule", scheduledAt,
+      requestId: randomUUID(), mediaUploadToken: ticket.uploadToken,
+    };
+    await assert.rejects(call("save_post", input), /new future time/i);
+    assert.equal(passes, true, "Upload verification began before the scheduled time");
+    assert.equal((await call("list_posts")).some(({ body }) => body === input.body), false);
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+  } finally {
+    await stop();
+    await storage.close();
+    await start();
+  }
+});
+
+test("an Instagram edit that expires waiting for the post lock preserves the draft", async () => {
+  const ig = await connect("instagram");
+  const draft = await call("save_post", {
+    channel: "instagram", kind: "image", accountId: ig.id, body: "Lock protects the draft",
+    action: "draft", mediaUrl: "https://example.test/locked.jpg",
+  });
+  const sql = postgres(target.href);
+  const locked = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const transaction = sql.begin(async (tx) => {
+    await tx`select id from posts where id = ${draft.id} for update`;
+    locked.resolve();
+    await release.promise;
+  });
+  try {
+    await Promise.race([transaction, locked.promise]);
+    const scheduledAt = new Date(Date.now() + 1800).toISOString();
+    const attempts = assert.rejects(call("save_post", {
+      id: draft.id, revision: draft.revision, action: "schedule", scheduledAt,
+    }), /new future time/i);
+    // Confirm the scheduling transaction is waiting on the draft rather than rejecting before the lock.
+    try {
+      await eventually(async () => {
+        const [waiter] = await sql`select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+            and query like 'select % from "posts"%for update'`;
+        return !!waiter;
+      }, 1500);
+      assert.ok(Date.now() < Date.parse(scheduledAt));
+      await wait(Math.max(0, Date.parse(scheduledAt) - Date.now() + 50));
+    } finally {
+      release.resolve();
+      await Promise.all([attempts, transaction]);
+    }
+    const unchanged = await status(draft.id, "draft");
+    assert.equal(unchanged.revision, draft.revision);
+    assert.equal(unchanged.scheduledAt, null);
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+  } finally {
+    release.resolve();
+    await sql.end();
+  }
 });

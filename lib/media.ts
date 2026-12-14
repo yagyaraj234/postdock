@@ -12,7 +12,7 @@ function mediaType(id: string) {
   return ext && types[ext as keyof typeof types];
 }
 
-function matches(header: Buffer, type: string) {
+export function matchesMediaHeader(header: Buffer, type: string) {
   if (type === types.png) return header.toString("hex", 0, 8) === "89504e470d0a1a0a";
   if (type === types.jpg) return header.toString("hex", 0, 3) === "ffd8ff";
   if (header.toString("latin1", 4, 8) !== "ftyp") return false;
@@ -50,7 +50,7 @@ export async function uploadMedia(req: Request) {
     await mkdir(directory(), { recursive: true, mode: 0o700 });
     await writeFile(tmp, chunks(), { flag: "wx", mode: 0o600 });
     if (size > max) return tooLarge();
-    if (size < header.length || !matches(header, type))
+    if (size < header.length || !matchesMediaHeader(header, type))
       return new Response("The file contents do not match the selected format.", { status: 415 });
     await rename(tmp, path);
     return Response.json({ url: url(id) }, { status: 201 });

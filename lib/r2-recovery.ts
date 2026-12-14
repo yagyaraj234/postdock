@@ -3,13 +3,13 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount } from "./accounts";
 import { db } from "./db";
-import { deleteR2Media, readR2Upload } from "./r2-media";
+import { deleteR2Media, readR2Upload, R2StorageLocationError } from "./r2-media";
 import { posts, r2MediaDiscards, type Post } from "./schema";
 import { InputError } from "./security";
 
 const accountId = z.uuid().toLowerCase();
 export const recoverPostMediaInput = z.strictObject({
-  id: z.uuid(),
+  id: z.uuid().toLowerCase(),
   accountId,
   revision: z.int().positive(),
   requestId: z.uuid().toLowerCase(),
@@ -26,11 +26,12 @@ export async function lockR2Media(tx: Pick<typeof db, "execute">, ids: string[])
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'r2:' + id}, 0))`);
 }
 
-export function canRecoverPostMedia(post: Post) {
+function canRecoverPostMedia(post: Post) {
   return post.channel === "instagram" && (post.status === "failed" || post.status === "cancelled") &&
     !post.remoteId && !post.instagramReconcileAt && !!post.r2Media?.length &&
     post.r2Media.every(({ locationId }) => !!locationId) &&
-    ((post.r2MediaRecoverable && !post.instagramPublishStartedAt) || post.instagramContainerStatus === "REJECTED" ||
+    ((post.r2MediaRecoverable && !post.instagramPublishStartedAt && !post.instagramContainerId &&
+      !post.instagramContainerStatus) || post.instagramContainerStatus === "REJECTED" ||
       post.instagramContainerStatus === "EXPIRED" || post.instagramContainerStatus === "ERROR");
 }
 
@@ -97,7 +98,12 @@ export async function discardMediaUpload({ accountId, mediaUploadToken }: z.infe
     return false;
   });
   if (!deleted) {
-    await deleteR2Media(id, locationId);
+    try {
+      await deleteR2Media(id, locationId);
+    } catch (error) {
+      if (error instanceof R2StorageLocationError) throw error;
+      throw new InputError("R2 deletion has not completed. Check storage configuration and retry with the same upload token.");
+    }
     await db.update(r2MediaDiscards).set({ deletedAt: new Date() }).where(eq(r2MediaDiscards.id, id));
   }
   return { status: "deleted" as const };

@@ -189,8 +189,13 @@ async function cancelAccount(id: string) {
       .where(eq(rules.accountId, id));
     await tx
       .update(posts)
-      .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, error: null })
-      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "preparing", "sending"])));
+      .set({
+        status: "cancelled", updatedAt: new Date(), retryAt: null, holdAfter: null, error: null,
+        r2MediaRecoverable: sql`case when ${posts.channel} = 'instagram' and ${posts.r2Media} is not null
+          and ${posts.status} <> 'sending' and ${posts.remoteId} is null and ${posts.instagramPublishStartedAt} is null
+          then true else ${posts.r2MediaRecoverable} end`,
+      })
+      .where(and(eq(posts.accountId, id), inArray(posts.status, ["scheduled", "held", "preparing", "sending"])));
     return account;
   });
 }

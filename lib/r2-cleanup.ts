@@ -25,11 +25,13 @@ export async function cleanR2Media(job: NonNullable<Awaited<ReturnType<typeof ne
     ? "The original R2 storage location is unavailable. Restore its configuration to resume cleanup."
     : deletions.some((result) => result.status === "rejected") ? "R2 deletion failed. Postdock will retry." : null;
   if (error) console.warn("Could not clean up media for post %s. Retrying in 15 minutes.", job.id);
+  const now = new Date();
   await db.update(posts).set({
-    r2CleanupAt: error ? new Date(Date.now() + 15 * 60_000) : null,
+    r2CleanupAt: error ? new Date(+now + 15 * 60_000) : null,
     r2CleanupError: error,
+    r2CleanupCompletedAt: error ? null : now,
   }).where(and(
     publishedMedia, eq(posts.id, job.id), eq(posts.r2Media, job.media),
-    lte(posts.r2CleanupAt, new Date()),
+    lte(posts.r2CleanupAt, now),
   ));
 }

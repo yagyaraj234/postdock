@@ -1,5 +1,5 @@
 {
-  "id": "e0caa2d3-256d-49b7-876e-c7d0dadafb99",
+  "id": "2f5f71b8-7053-4fd1-a9c2-979ec0762fb7",
   "prevId": "22953a88-e1eb-4ae2-800d-d14d695497a5",
   "version": "7",
   "dialect": "postgresql",
@@ -369,6 +369,12 @@
         },
         "r2_cleanup_at": {
           "name": "r2_cleanup_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "r2_cleanup_completed_at": {
+          "name": "r2_cleanup_completed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

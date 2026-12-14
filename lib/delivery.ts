@@ -23,6 +23,11 @@ async function failDelivery(condition: SQL, error: string, instagramOutcome?: "u
     .update(posts)
     .set({
       status: "failed", error, updatedAt: now,
+      r2MediaRecoverable: instagramOutcome === undefined
+        ? sql`case when ${posts.channel} = 'instagram' and ${posts.status} = 'preparing'
+          and ${posts.r2Media} is not null and ${posts.remoteId} is null and ${posts.instagramPublishStartedAt} is null
+          then true else ${posts.r2MediaRecoverable} end`
+        : undefined,
       instagramContainerStatus: instagramOutcome === "rejected" ? "REJECTED" : undefined,
       instagramReconcileAt: instagramOutcome === "uncertain"
         ? sql`case when ${posts.instagramContainerId} is not null then now() + interval '1 minute' end`

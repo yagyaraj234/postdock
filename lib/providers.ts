@@ -168,17 +168,30 @@ export async function preparePublication(post: Post, account: ProviderAccount) {
 
 async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortSignal) {
   const { externalId: user, token, graph } = account;
-  const { channel, kind, body, mediaUrl } = post;
+  const { channel, kind, body, mediaUrl, mediaUrls, isAiGenerated } = post;
   const ig = channel === "instagram";
   const base = ig ? graph : threads;
   const endpoint = base + "/" + user + (ig ? "/media" : "/threads");
   const params: Record<string, string> = ig
     ? { caption: body }
     : { text: body, media_type: kind.toUpperCase() };
+  async function createContainer(values: Record<string, string>) {
+    const create = { method: "POST", body: new URLSearchParams(values), signal };
+    return result((await api(endpoint, token, create, "prepare")).id);
+  }
+  if (ig && kind === "carousel") {
+    if (!mediaUrls || mediaUrls.length < 2) throw new InputError("Carousel images are missing.");
+    const children = [];
+    for (const image_url of mediaUrls) {
+      children.push(await createContainer({ image_url, is_carousel_item: "true" }));
+    }
+    params.media_type = "CAROUSEL";
+    params.children = children.join(",");
+  }
   if (ig && kind === "video") params.media_type = "REELS";
+  if (ig && isAiGenerated) params.is_ai_generated = "true";
   if (mediaUrl) params[kind + "_url"] = mediaUrl;
-  const create = { method: "POST", body: new URLSearchParams(params), signal };
-  const creation_id = result((await api(endpoint, token, create, "prepare")).id);
+  const creation_id = await createContainer(params);
   const field = ig ? "status_code" : "status";
   for (let i = 0; i < 30; i++) {
     await wait(i === 0 ? 1500 : 5000, undefined, { signal });

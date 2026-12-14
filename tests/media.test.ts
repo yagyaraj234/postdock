@@ -47,6 +47,13 @@ test("uploads validate signatures and actual bytes, then serve only completed fi
   assert.equal((await page.json()).items[0].url, url);
   assert.equal((await (await listMedia(new Request(base + "?kind=video"))).json()).total, 0);
   assert.equal((await listMedia(new Request(base + "?kind=image&offset=-1"))).status, 400);
+  const jpeg = Buffer.alloc(16);
+  jpeg.set([0xff, 0xd8, 0xff]);
+  const uploadedJpeg = await uploadMedia(upload("image/jpeg", [jpeg]));
+  assert.equal(uploadedJpeg.status, 201);
+  const jpegPage = await listMedia(new Request(base + "?kind=jpeg"));
+  const jpegItems = (await jpegPage.json()).items;
+  assert.deepEqual(jpegItems.map((item: { url: string }) => item.url), [(await uploadedJpeg.json()).url]);
 
   const get = (range: string) => serveMedia(new Request(url, { headers: { range } }), id);
   const head = await serveMedia(new Request(url, { method: "HEAD" }), id);

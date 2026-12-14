@@ -4,7 +4,7 @@ import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
 import { posts, rules, ruleRequests, type Rule } from "./schema";
-import { channels, postLimit, statuses } from "./channels";
+import { carouselLimit, channels, postKinds, postLimit, statuses } from "./channels";
 import { requireAccount } from "./accounts";
 import { InputError } from "./security";
 import { wake } from "./queue";
@@ -28,6 +28,7 @@ function checkMessages({ reply, dm }: { reply?: string; dm?: string }, enabled: 
     throw new InputError("Set up Instagram webhooks before enabling this rule.");
 }
 
+const mediaLink = z.url({ protocol: /^https?$/ }).max(4096);
 export const postInput = z.object({
   revision,
   id: z.uuid().optional().describe("Existing draft or scheduled post to replace. Omit to create."),
@@ -39,36 +40,48 @@ export const postInput = z.object({
   accountId: z.uuid().toLowerCase().optional(),
   channel: z.enum(channels),
   body: z.string().trim().min(1).max(4096),
-  kind: z.enum(["text", "image", "video"]),
+  kind: z.enum(postKinds),
   automation: z.strictObject({ ...messages, enabled: z.literal(true) }).optional(),
-  mediaUrl: z
-    .url({ protocol: /^https?$/ })
-    .max(4096)
-    .optional(),
+  mediaUrl: mediaLink.optional(),
+  mediaUrls: z.array(mediaLink).max(carouselLimit).optional()
+    .describe("Carousel only. Ordered public HTTPS JPEG image URLs. At least two for delivery."),
+  isAiGenerated: z.boolean().optional().describe("Set true to add Instagram’s AI info label."),
   action: z.enum(["draft", "schedule", "publish"]),
   scheduledAt: z.iso.datetime({ offset: true }).optional(),
 });
 export async function savePost(input: z.infer<typeof postInput>) {
   const {
-    id, revision, requestId, accountId, channel, body, kind, mediaUrl, action, scheduledAt, automation,
+    id, revision, requestId, accountId, channel, body, kind, mediaUrl, mediaUrls,
+    isAiGenerated = false, action, scheduledAt, automation,
   } = postInput.parse(input);
   const edit = editTarget(id, revision, "list_posts");
   if (id && requestId) throw new InputError("Omit requestId when editing a post.");
   const draft = action === "draft";
   if (automation && (draft || channel !== "instagram"))
     throw new InputError("Only scheduled or immediate Instagram posts can enable replies.");
-  if (mediaUrl && !mediaUrl.startsWith("https://")) {
+  if (kind === "carousel") {
+    if (channel !== "instagram" || mediaUrl)
+      throw new InputError("Use mediaUrls for Instagram carousels.");
+    if (!draft && (mediaUrls?.length ?? 0) < 2)
+      throw new InputError("Add at least two JPEG images to the carousel.");
+  } else if (mediaUrls !== undefined) {
+    throw new InputError("Use mediaUrls only for a carousel.");
+  }
+  if (isAiGenerated && (channel !== "instagram" || kind === "text"))
+    throw new InputError("The AI info label applies to Instagram media posts.");
+  for (const url of mediaUrl ? [mediaUrl] : mediaUrls ?? []) {
+    if (url.startsWith("https://")) continue;
     const base = process.env.APP_URL;
-    if (!draft || !base || !mediaUrl.startsWith(base + "/api/media/"))
+    if (!draft || !base || !url.startsWith(base + "/api/media/"))
       throw new InputError("Use a public HTTPS media URL for delivery.");
   }
   if (!draft && !accountId) throw new InputError("Choose a connected account.");
   if (!id && !draft && !requestId)
     throw new InputError("Provide a fresh requestId UUID for a new delivery.");
-  if ((kind === "text" && mediaUrl) || (kind !== "text" && !mediaUrl && !draft))
+  if ((kind === "text" && mediaUrl) || ((kind === "image" || kind === "video") && !mediaUrl && !draft))
     throw new InputError("Provide an HTTPS media URL for images and videos only.");
   if (channel === "instagram" && kind === "text" && !draft)
-    throw new InputError("Instagram needs an image or video.");
+    throw new InputError("Instagram needs an image, Reel or carousel.");
   if (channel === "linkedin" && kind !== "text")
     throw new InputError("LinkedIn supports text posts here.");
   const limit = postLimit(channel, kind);
@@ -82,6 +95,8 @@ export async function savePost(input: z.infer<typeof postInput>) {
     body,
     kind,
     mediaUrl: mediaUrl ?? null,
+    mediaUrls: mediaUrls ?? null,
+    isAiGenerated,
     automation: automation ?? null,
     status: draft ? ("draft" as const) : ("scheduled" as const),
     scheduledAt: draft ? null : time,
@@ -93,6 +108,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
   // Edits and queue transitions change the row, but a retry must match the original request.
   const original = [action, accountId, channel, kind, body, mediaUrl, scheduledAt && +time];
   if (automation) original.push(JSON.stringify(automation));
+  if (kind === "carousel" || isAiGenerated) original.push(JSON.stringify({ mediaUrls, isAiGenerated }));
   const requestHash =
     requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
   async function existingRequest() {
@@ -121,7 +137,7 @@ export async function savePost(input: z.infer<typeof postInput>) {
               eq(posts.id, edit.id),
               eq(posts.revision, edit.revision),
               inArray(posts.status, ["draft", "scheduled"]),
-              inArray(posts.kind, ["image", "video", "text"]),
+              inArray(posts.kind, postKinds),
             ),
           )
           .returning()

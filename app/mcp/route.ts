@@ -42,9 +42,10 @@ export async function POST(req: Request) {
     });
   if (!policy.success) return new Response("Invalid MCP permission settings.", { status: 403 });
   const { accounts } = policy.data;
+  const attachReplies = oauthScope === "schedule_with_replies" && policy.data.scope === "full";
   let { scope } = policy.data;
   if (oauthScope === "read") scope = "read";
-  if (oauthScope === "schedule" && scope === "full") scope = "schedule";
+  else if (oauthScope && scope === "full") scope = "schedule";
   const allowed = (id: string | null) => !accounts || (!!id && accounts.includes(id));
   const accountId = z.uuid().toLowerCase().refine(allowed, "Account outside MCP access.");
   const postAccount = accounts ? accountId : accountId.optional();
@@ -97,7 +98,7 @@ export async function POST(req: Request) {
     );
     tool(
       "save_post",
-      "Create or replace a post. Edits require id and revision from list_posts. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Use public HTTPS media for Instagram, text for LinkedIn. Only with explicit approval, include automation {keyword, reply?, dm?, enabled:true} on Instagram schedule or publish to activate replies for that media ID only. Include again on edits to keep it.",
+      "Create or replace a post. Edits require id and revision from list_posts. draft saves privately. schedule queues for ISO scheduledAt. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Use public HTTPS media for Instagram, text for LinkedIn. Only with explicit approval, include automation {keyword, reply?, dm?, enabled:true} on Instagram schedule or publish to activate replies for that media ID only. For comment-to-DM, use keyword Link and place the configured URLs in dm. Include automation again on edits to keep it.",
       postInput,
       savePost,
     );
@@ -115,7 +116,7 @@ export async function POST(req: Request) {
     );
     tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
-    const { requestId, channel, body, kind, mediaUrl, scheduledAt } = postInput.shape;
+    const { requestId, channel, body, kind, mediaUrl, mediaUrls, isAiGenerated, scheduledAt, automation } = postInput.shape;
     const action =
       scope === "draft"
         ? z.enum(["draft"])
@@ -126,13 +127,15 @@ export async function POST(req: Request) {
       "save_post",
       "Create a new post only. Allowed actions: " +
         action.options.join(", ") +
-        ". Include a fresh requestId UUID for delivery. For schedule, supply a future ISO scheduledAt with offset.",
+        ". Include a fresh requestId UUID for delivery. For schedule, supply a future ISO scheduledAt with offset. Instagram carousels use kind carousel and ordered mediaUrls." +
+        (attachReplies ? " With explicit approval, include automation {keyword, dm?, reply?, enabled:true} to reply to new comments on this Instagram post after publication." : ""),
       z.strictObject({
-        action, requestId, channel, body, kind, mediaUrl, scheduledAt,
+        action, requestId, channel, body, kind, mediaUrl, mediaUrls, isAiGenerated, scheduledAt,
         accountId: postAccount,
+        ...(attachReplies ? { automation } : {}),
       }),
       async (input) => {
-        const post = await savePost(input);
+        const post = await savePost(postInput.parse(input));
         // A request replay returns the current row, which the owner may have moved.
         if (!allowed(post.accountId)) throw new InputError("Account outside MCP access.");
         return post;

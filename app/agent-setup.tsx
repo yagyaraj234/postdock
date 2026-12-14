@@ -127,8 +127,9 @@ Verify only by calling postdock's list_accounts. Report success only after a suc
         {codex ? (
           <p>
             After configuring Codex, run <code>{codexLogin}</code> in a local terminal. Sign in to
-            Postdock in your browser and choose <strong>View and schedule</strong> or{" "}
-            <strong>View only</strong> before approving. Revoke access under <strong>Codex access</strong>.
+            Postdock in your browser and choose the access you want to grant. Choose{" "}
+            <strong>Schedule with comment replies</strong> to attach rules to newly scheduled Instagram posts.
+            Revoke access under <strong>Codex access</strong>.
           </p>
         ) : (
           <p>

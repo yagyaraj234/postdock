@@ -66,12 +66,13 @@ export async function listMedia(req: Request) {
   const params = new URL(req.url).searchParams;
   const kind = params.get("kind");
   const offset = Number(params.get("offset") ?? 0);
-  if ((kind !== "image" && kind !== "video") || !Number.isSafeInteger(offset) || offset < 0)
+  if ((kind !== "image" && kind !== "video" && kind !== "jpeg") || !Number.isSafeInteger(offset) || offset < 0)
     return new Response("Invalid library filter.", { status: 400 });
   try {
     await mkdir(directory(), { recursive: true, mode: 0o700 });
     const names = (await readdir(/* turbopackIgnore: true */ directory(), { withFileTypes: true }))
-      .filter((entry) => entry.isFile() && mediaType(entry.name)?.startsWith(kind))
+      .filter((entry) => entry.isFile() && (kind === "jpeg"
+        ? mediaType(entry.name) === types.jpg : mediaType(entry.name)?.startsWith(kind)))
       .map((entry) => entry.name)
       .sort()
       .reverse();

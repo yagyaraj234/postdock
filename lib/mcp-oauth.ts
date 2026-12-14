@@ -2,11 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
-import { mcpOAuthGrants, mcpOAuthRefreshTokens } from "./schema";
+import { mcpGrantScopes, mcpOAuthGrants, mcpOAuthRefreshTokens } from "./schema";
 
 export const codexClient = "postdock-codex";
 export const protectedResourcePath = "/.well-known/oauth-protected-resource/mcp";
 export const oauthScope = "postdock";
+export const mcpGrantScope = z.enum(mcpGrantScopes);
 export const oauthIssuer = () => process.env.APP_URL!;
 export const mcpResource = () => oauthIssuer() + "/mcp";
 const loopback = z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/callback$/)
@@ -65,7 +66,7 @@ export function consentCallback(request: AuthorizationRequest, result: Record<st
   return callback.href;
 }
 
-export async function approveMcp(request: AuthorizationRequest, scope: "read" | "schedule") {
+export async function approveMcp(request: AuthorizationRequest, scope: z.infer<typeof mcpGrantScope>) {
   const code = randomBytes(32).toString("base64url");
   const [grant] = await db.insert(mcpOAuthGrants).values({
     requestHash: digest(JSON.stringify(request)),
@@ -206,6 +207,5 @@ export async function oauthMcpScope(authorization: string) {
     gt(mcpOAuthGrants.accessExpiresAt, clock),
     gt(mcpOAuthGrants.grantExpiresAt, clock),
   ));
-  const scope = grant?.scope;
-  return scope === "read" || scope === "schedule" ? scope : undefined;
+  return mcpGrantScope.safeParse(grant?.scope).data;
 }

@@ -103,7 +103,7 @@ In the Instagram composer, turn on **Enable replies when this post publishes** t
 
 Under **Automations → New rule**, choose a profile. Select a recent post or Reel or enter its numeric media ID. Leave that field empty for all media. Enter one or more keywords, one per line, or turn on **Any comment**. A rule matches if the comment contains any of its keywords, regardless of case. Supply a public reply, a private message or both. Changing the profile or media in the editor unchecks **Enable for new comments**. Review the new target before enabling.
 
-Only incoming top-level comment events trigger replies. Existing comments are not fetched. A matching media-specific rule takes priority, then the newest matching rule in that scope. Own comments and nested replies are ignored. Public and private deliveries have separate receipts. Pausing a rule affects future events. Postdock retains the profile and comment IDs even for unmatched events so replaying an event never applies newer rules.
+Only incoming top-level comment events trigger replies. Existing comments are not fetched. A matching media-specific rule takes priority, then the newest matching rule in that scope. Own comments and nested replies are ignored. Add up to 10 public reply variations and Postdock picks one per comment. When a rule has a private message and a public reply, Postdock waits for the private delivery receipt before queuing the public reply. Both deliveries have separate receipts. Pausing a rule affects future events. Postdock retains the profile and comment IDs even for unmatched events so replaying an event never applies newer rules.
 
 ## Scheduling and hosting
 
@@ -167,6 +167,8 @@ For an Instagram carousel, send `"kind":"carousel"` and `"mediaUrls":["https://e
 With explicit approval, `save_post` can include `"automation":{"keyword":"Link","dm":"Here are the jobs https://example.org/jobs","enabled":true}` when scheduling Instagram posts with the comment replies grant. The unrestricted bearer client can also attach it when publishing immediately. Put the URLs you want commenters to receive in `dm`. Include the automation again on edits to keep it. This creates a media-specific rule only after the matching receipt. In the dashboard, you can attach the same rule when scheduling or create it under **Automations** for an already published carousel.
 
 Use `set_instagram_comment_dm` for a published Instagram post. Supply its `accountId`, `postId` (Postdock UUID or numeric Instagram media ID), `dm` and `enabled`. Set `trigger` to `{"type":"keywords","keywords":["Link","Jobs"]}` or `{"type":"any_comment"}`. A legacy `keyword` string is also accepted on its own. Use a fresh `requestId` UUID to create. To edit or pause, supply the rule’s reviewed `id` and `revision` from `list_rules`. The server must allow `MCP_SCOPE=full`, and the tool honors the allowed account list.
+
+Use `publicReplies` to supply public reply variations with `set_instagram_comment_dm` or `save_rule`. Send an empty array to clear the variations. Omit the field when editing with `set_instagram_comment_dm` to keep the current public replies. Legacy clients can still send one `reply` to `save_rule`.
 
 For a new `save_rule`, send a fresh UUID in `requestId` and reuse it only for retries of the same creation. An identical retry returns the current rule, even after edits or a pause. Postdock keeps the request UUID, rule ID and original request hash after deletion to prevent a delayed retry from reactivating the rule. Use a new UUID to intentionally create a new rule.
 

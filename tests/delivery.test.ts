@@ -24,6 +24,10 @@ test(
     });
     await resetDatabase(db.$client);
     const calls: { url: string; auth: string | null; body: string }[] = [];
+    const firstDmStarted = Promise.withResolvers<void>();
+    const firstDmReceipt = Promise.withResolvers<void>();
+    const lateDmStarted = Promise.withResolvers<void>();
+    const lateDmReceipt = Promise.withResolvers<void>();
     t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
       const auth = new Headers(options.headers).get("Authorization");
       const body = String(options.body);
@@ -35,7 +39,20 @@ test(
       if (url.includes("threads.net/v1.0/me?"))
         return Response.json({ id: "91", username: "threads" });
       calls.push({ url, auth, body });
-      if (url.endsWith("messages")) return Response.json({ message_id: "dm" });
+      if (url.endsWith("messages")) {
+        const { recipient } = JSON.parse(body);
+        if (recipient.comment_id === "7") {
+          firstDmStarted.resolve();
+          await firstDmReceipt.promise;
+        }
+        if (recipient.comment_id === "80") {
+          lateDmStarted.resolve();
+          await lateDmReceipt.promise;
+        }
+        if (recipient.comment_id === "78") return new Response(null, { status: 400 });
+        if (recipient.comment_id === "79") return new Response(null, { status: 500 });
+        return Response.json({ message_id: "dm" });
+      }
       if (url.endsWith("sendMessage")) return Response.json({ result: { message_id: 55 } });
       if (url.includes("fields=status"))
         return Response.json({ status: "FINISHED", status_code: "FINISHED" });
@@ -102,12 +119,12 @@ test(
         dm: account.id === a.id ? expectedMessage : "https://example.org/other-account",
         enabled: true,
       });
-    function hook(secret: string, media = "20", from = "42", id = "7") {
+    function hook(secret: string, media = "20", from = "42", id = "7", profileId = "105") {
       const body = JSON.stringify({
         object: "instagram",
         entry: [
           {
-            id: "105",
+            id: profileId,
             changes: [
               {
                 field: "comments",
@@ -135,14 +152,27 @@ test(
     await hook("test", "21", "55", "9");
     await hook("test", "20", "105", "10");
     await Promise.all([hook("test"), hook("test")]);
-    await wait(200);
+    try {
+      assert.ok(await Promise.race([firstDmStarted.promise.then(() => true), wait(1500, false)]));
+      assert.ok(!(await listPosts({ accountId: a.id })).some((p) => p.kind === "reply"));
+      assert.ok(!calls.some((c) => c.url.endsWith("/7/replies")));
+      const rule = (await listRules()).find((r) => r.accountId === a.id && r.mediaId === "20")!;
+      await saveRule({
+        id: rule.id, revision: rule.revision, accountId: a.id, keyword: "link", mediaId: "20",
+        reply: "Updated reply", dm: expectedMessage, enabled: true,
+      });
+    } finally {
+      firstDmReceipt.resolve();
+    }
+    for (let i = 0; i < 100 && calls.length < 2; i++) await wait(20);
     assert.equal(calls.length, 2);
     assert.ok(calls.every((c) => c.auth === "Bearer replacement-105"));
     assert.deepEqual(
       calls.filter((c) => c.url.endsWith("/105/messages")).map((c) => JSON.parse(c.body)),
       [{ recipient: { comment_id: "7" }, message: { text: expectedMessage } }],
     );
-    assert.ok(calls.some((c) => c.url.endsWith("/7/replies")));
+    assert.deepEqual(calls.filter((c) => c.url.endsWith("/7/replies")).map((c) => JSON.parse(c.body)),
+      [{ message: "yes" }]);
     assert.equal((await listPosts({ accountId: profiles[0].id })).length, 0);
     const telegram = await connect({ channel: "telegram", token: "123:token", chatId: "-123" });
     const msg = {
@@ -213,6 +243,39 @@ test(
     assert.ok(calls.some((c) => c.url.endsWith("/105/media_publish")));
     assert.ok(calls.some((c) => c.url.endsWith("/91/threads_publish")));
     assert.ok(calls.some((c) => c.url.endsWith("/ugcPosts")));
+
+    await Promise.all([hook("test", "20", "42", "78"), hook("test", "20", "42", "79")]);
+    for (let i = 0; i < 100 && (await listPosts({ accountId: a.id, status: "failed" })).length < 2; i++)
+      await wait(20);
+    const failedDms = await listPosts({ accountId: a.id, status: "failed" });
+    assert.deepEqual(failedDms.map((p) => p.commentId).sort(), ["78", "79"]);
+    assert.ok(failedDms.every((p) => p.kind === "private" && !p.remoteId));
+    assert.ok(failedDms.some((p) => p.error?.includes("Delivery uncertain")));
+    assert.ok(!(await listPosts({ accountId: a.id })).some((p) =>
+      p.kind === "reply" && (p.commentId === "78" || p.commentId === "79")));
+    assert.ok(!calls.some((c) => /\/(78|79)\/replies$/.test(c.url)));
+
+    const removingProfile = profiles[1];
+    await saveRule({
+      requestId: randomUUID(), accountId: removingProfile.id, mediaId: "20",
+      keyword: "link", dm: expectedMessage, reply: "Sent", enabled: true,
+    });
+    await hook("test", "20", "42", "80", removingProfile.externalId);
+    try {
+      assert.ok(await Promise.race([lateDmStarted.promise.then(() => true), wait(1500, false)]));
+      await disconnect(removingProfile.id);
+    } finally {
+      lateDmReceipt.resolve();
+    }
+    const readLateDm = async () => (await listPosts({ accountId: removingProfile.id }))
+      .find((p) => p.commentId === "80" && p.kind === "private");
+    for (let i = 0; i < 100 && !(await readLateDm())?.remoteId; i++) await wait(20);
+    const lateDm = await readLateDm();
+    assert.equal(lateDm?.status, "cancelled");
+    assert.equal(lateDm.remoteId, "dm");
+    assert.ok(!(await listPosts({ accountId: removingProfile.id })).some((p) => p.kind === "reply"));
+    assert.ok(!calls.some((c) => c.url.endsWith("/80/replies")));
+
     await savePost({ ...image, requestId: randomUUID() });
     const [removed, concurrentPost, concurrentRule, event] = await Promise.allSettled([
       disconnect(a.id),

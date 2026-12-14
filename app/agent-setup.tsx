@@ -129,7 +129,7 @@ Verify only by calling postdock's list_accounts. Report success only after a suc
             After configuring Codex, run <code>{codexLogin}</code> in a local terminal. Sign in to
             Postdock in your browser and choose the access you want to grant. Choose{" "}
             <strong>Schedule with comment replies</strong> to attach rules to newly scheduled Instagram posts.
-            Choose <strong>Schedule and manage comment replies</strong> to also configure comment DMs on published Instagram posts.
+            Choose <strong>Schedule and manage comment replies</strong> to also configure comment DMs and public replies on published Instagram posts.
             Revoke access under <strong>Codex access</strong>.
           </p>
         ) : (

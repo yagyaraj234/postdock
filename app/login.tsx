@@ -46,7 +46,7 @@ const faq = [
   ],
   [
     "Can I use Postdock with an AI assistant?",
-    "Yes. Sign in and open MCP server to connect a trusted assistant. Its access token lets it manage accounts, publish posts and edit reply rules.",
+    "Yes. Sign in and open MCP server to connect a trusted assistant. The permissions you grant determine what it can view or do.",
   ],
 ];
 

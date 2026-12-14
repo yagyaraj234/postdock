@@ -10,11 +10,11 @@ const { db } = await import("../lib/db");
 const accountId = randomUUID();
 const other = randomUUID();
 const draft = { action: "draft", channel: "linkedin", kind: "text", body: "Post", accountId };
-function request(name?: string, args = {}) {
+function request(name?: string, args = {}, token = process.env.MCP_TOKEN) {
   return POST(new Request("http://localhost:3467/mcp", {
     method: "POST",
     headers: {
-      authorization: "Bearer " + process.env.MCP_TOKEN,
+      authorization: "Bearer " + token,
       accept: "application/json, text/event-stream",
       "content-type": "application/json",
     },
@@ -40,6 +40,16 @@ test("MCP rejects malformed permissions instead of falling back to full access",
     process.env.MCP_ACCOUNT_IDS = value;
     assert.equal((await request()).status, 403);
   }
+});
+
+test("MCP rejects an OAuth grant with an unexpected stored scope", async (t) => {
+  delete process.env.MCP_ACCOUNT_IDS;
+  process.env.MCP_SCOPE = "full";
+  t.mock.method(db, "select", () => ({
+    from: () => ({ where: () => [{ scope: "full" }] }),
+  }));
+
+  assert.equal((await request(undefined, {}, "pda_" + "a".repeat(43))).status, 401);
 });
 
 test("restricted MCP advertises and accepts only permitted actions", async () => {

@@ -17,8 +17,9 @@ function editTarget(id: string | undefined, revision: number | undefined, source
   if (!id || !revision) throw new InputError("Use both id and revision from " + source + " to edit.");
   return { id, revision, nextRevision: revision + 1 };
 }
+const keyword = z.string().trim().min(1).max(100);
 const messages = {
-  keyword: z.string().trim().min(1).max(100),
+  keyword,
   reply: z.string().trim().min(1).max(1000).optional(),
   dm: z.string().trim().min(1).max(1000).optional(),
 };
@@ -184,12 +185,27 @@ export async function cancelPost({ id, revision }: z.infer<typeof reviewed>) {
   return post;
 }
 const instagramMediaId = z.string().regex(/^\d+$/).max(50);
+export const commentTrigger = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("keywords"),
+    keywords: z.array(keyword.refine((value) => value !== "*", "Choose any_comment for all comments.")).min(1).max(20),
+  }),
+  z.strictObject({ type: z.literal("any_comment") }),
+]);
+function ruleKeyword(keyword: string | undefined, trigger: z.infer<typeof commentTrigger> | undefined) {
+  if (keyword !== undefined && trigger) throw new InputError("Choose either keyword or trigger.");
+  if (keyword !== undefined) return keyword;
+  if (!trigger) throw new InputError("Provide a keyword or select a trigger.");
+  return trigger.type === "any_comment" ? "*" : trigger.keywords[0];
+}
 export const ruleInput = z.strictObject({
   revision,
   id: z.uuid().optional(),
   requestId: z.uuid().toLowerCase().optional().describe("Fresh UUID on creation. Reuse for identical retries. Omit on edits."),
   accountId: z.uuid().toLowerCase(),
   ...messages,
+  keyword: keyword.optional(),
+  trigger: commentTrigger.optional(),
   mediaId: instagramMediaId.optional(),
   profileWide: z.boolean().optional().describe("Set true to target all posts and Reels. Omit mediaId."),
   enabled: z.boolean(),
@@ -198,7 +214,7 @@ export async function saveRule(
   input: z.infer<typeof ruleInput>,
   { publishedPost = false }: { publishedPost?: boolean } = {},
 ) {
-  const { id, revision, requestId, accountId, keyword, mediaId, profileWide, reply, dm, enabled } =
+  const { id, revision, requestId, accountId, keyword, trigger, mediaId, profileWide, reply, dm, enabled } =
     ruleInput.parse(input);
   const edit = editTarget(id, revision, "list_rules");
   if (publishedPost && !mediaId) throw new InputError("Choose a published Instagram post.");
@@ -208,11 +224,12 @@ export async function saveRule(
   checkMessages({ reply, dm }, enabled);
   const data = {
     accountId,
-    keyword,
+    keyword: ruleKeyword(keyword, trigger),
     mediaId: mediaId ?? null,
     reply: reply ?? null,
     dm: dm ?? null,
     enabled,
+    ...(trigger && { trigger }),
   };
   const [rule] = await db.transaction(async (tx) => {
     const target = publishedPost && mediaId
@@ -223,7 +240,7 @@ export async function saveRule(
       await requireAccount(accountId, "instagram", tx, { allowInactive: !enabled });
       return tx
         .update(rules)
-        .set({ ...data, reply: publishedPost ? undefined : data.reply, revision: edit.nextRevision })
+        .set({ ...data, trigger: trigger ?? null, reply: publishedPost ? undefined : data.reply, revision: edit.nextRevision })
         .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision), target))
         .returning();
     }
@@ -252,13 +269,14 @@ export async function saveRule(
   return rule;
 }
 export const commentDmInput = ruleInput.pick({
-  id: true, revision: true, accountId: true, requestId: true, keyword: true, enabled: true,
+  id: true, revision: true, accountId: true, requestId: true, keyword: true, trigger: true, enabled: true,
 }).extend({
   postId: z.union([instagramMediaId, z.uuid().toLowerCase()]),
   dm: messages.dm.unwrap(),
 });
 export async function setInstagramCommentDm(input: z.infer<typeof commentDmInput>) {
   const { postId, ...rule } = commentDmInput.parse(input);
+  ruleKeyword(rule.keyword, rule.trigger);
   let mediaId = postId;
   let permalink: string | undefined;
   if (instagramMediaId.safeParse(postId).success) {
@@ -281,9 +299,11 @@ export function listRules() {
 }
 export function matchRule(newestFirst: Rule[], mediaId: string, comment: string) {
   const text = comment.toLowerCase();
-  const eligible = newestFirst.filter(
-    (rule) => rule.keyword === "*" || text.includes(rule.keyword.toLowerCase()),
-  );
+  const eligible = newestFirst.filter(({ keyword, trigger }) => {
+    if (trigger?.type === "any_comment") return true;
+    const keywords = trigger?.keywords ?? [keyword];
+    return keywords.some((value) => value === "*" || text.includes(value.toLowerCase()));
+  });
   return eligible.find((rule) => rule.mediaId === mediaId) ?? eligible.find((rule) => !rule.mediaId);
 }
 export async function deleteRule({ id, revision }: z.infer<typeof reviewed>) {

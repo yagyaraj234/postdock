@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
-import { prepareR2Upload, readR2Upload, signR2Media, verifyR2Upload } from "../lib/r2-media";
+import { deleteR2Media, inspectR2Upload, prepareR2Upload, readR2Upload, signR2Media, verifyR2Upload } from "../lib/r2-media";
 
 function useR2Fixture(endpoint: string) {
   process.env.AWS_ENDPOINT_URL_S3 = endpoint;
@@ -25,7 +25,7 @@ test("R2 uploads sign the exact type, length, and create-only condition for the 
   });
   const media = readR2Upload(uploadToken, accountId);
   const signedUpload = new URL(uploadUrl);
-  const signedDownload = new URL(await signR2Media(media.id));
+  const signedDownload = new URL(await signR2Media(media.id, media.locationId));
 
   assert.equal(signedUpload.origin, "https://r2.example.test");
   assert.equal(signedUpload.pathname, `/uploads/postdock/media/${media.id}`);
@@ -68,8 +68,50 @@ test("R2 accepts a JPEG upload token only if the stored file has a JPEG header",
   await assert.rejects(prepareR2Upload({ accountId, contentType: "image/jpeg", sizeBytes: 8_000_001 }), /8 MB or smaller/);
   const upload = readR2Upload(uploadToken, accountId);
   assert.equal(upload.contentType, "image/jpeg");
-  await verifyR2Upload(upload);
+  assert.deepEqual(await inspectR2Upload(upload), { status: "uploaded" });
 
   header.fill(0);
   await assert.rejects(verifyR2Upload(upload), /does not match the selected media format/);
+});
+
+test("a changed storage location blocks operations for an existing upload", async () => {
+  useR2Fixture("https://r2.example.test");
+  const { uploadToken } = await prepareR2Upload({ accountId, contentType: "video/mp4", sizeBytes: 512 });
+  const media = readR2Upload(uploadToken, accountId);
+
+  process.env.STORAGE_BUCKET = "another-bucket";
+  assert.equal((await inspectR2Upload(media)).status, "storage_mismatch");
+  await assert.rejects(signR2Media(media.id, media.locationId), /storage location changed/);
+  await assert.rejects(deleteR2Media(media.id, media.locationId), /storage location changed/);
+
+  process.env.STORAGE_BUCKET = "uploads";
+  process.env.AWS_ENDPOINT_URL_S3 = "https://another.example.test";
+  await assert.rejects(signR2Media(media.id, media.locationId), /storage location changed/);
+
+  process.env.AWS_ENDPOINT_URL_S3 = "https://r2.example.test";
+  process.env.AWS_ACCESS_KEY_ID = "rotated-test-key";
+  await assert.rejects(deleteR2Media(media.id), /location is unknown/);
+  assert.equal(new URL(await signR2Media(media.id, media.locationId)).pathname, `/uploads/postdock/media/${media.id}`);
+});
+
+test("upload verification distinguishes missing objects, permission failures, and storage outages", async (t) => {
+  let status = 404;
+  const server = createServer((_req, res) => res.writeHead(status).end()).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  useR2Fixture(`http://127.0.0.1:${address.port}`);
+  const { uploadToken } = await prepareR2Upload({ accountId, contentType: "image/jpeg", sizeBytes: 512 });
+  const media = readR2Upload(uploadToken, accountId);
+
+  await assert.rejects(verifyR2Upload(media), /not found/);
+  assert.equal((await inspectR2Upload(media)).status, "missing");
+  assert.equal((await inspectR2Upload({ ...media, expiresAt: new Date(0) })).status, "expired");
+  status = 403;
+  await assert.rejects(verifyR2Upload(media), /permission/);
+  assert.equal((await inspectR2Upload(media)).status, "permission_denied");
+  status = 503;
+  await assert.rejects(verifyR2Upload(media), /temporarily unavailable/);
+  assert.equal((await inspectR2Upload(media)).status, "temporary_error");
 });

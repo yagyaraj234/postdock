@@ -15,6 +15,8 @@ import {
   ruleInput,
   listRules,
   saveRule,
+  commentDmInput,
+  setInstagramCommentDm,
   deleteRule,
   explain,
 } from "../../lib/service";
@@ -42,7 +44,9 @@ export async function POST(req: Request) {
     });
   if (!policy.success) return new Response("Invalid MCP permission settings.", { status: 403 });
   const { accounts } = policy.data;
-  const attachReplies = oauthScope === "schedule_with_replies" && policy.data.scope === "full";
+  const manageReplies = policy.data.scope === "full" && (legacy || oauthScope === "schedule_and_manage_replies");
+  const attachReplies = policy.data.scope === "full" &&
+    (oauthScope === "schedule_with_replies" || oauthScope === "schedule_and_manage_replies");
   let { scope } = policy.data;
   if (oauthScope === "read") scope = "read";
   else if (oauthScope && scope === "full") scope = "schedule";
@@ -88,6 +92,12 @@ export async function POST(req: Request) {
     "List Instagram comment automations.",
     z.object({}),
     async () => (await listRules()).filter((row) => allowed(row.accountId)),
+  );
+  if (manageReplies) tool(
+    "set_instagram_comment_dm",
+    "Create, edit or pause a private reply rule for one published Instagram post. Supply accountId and postId from list_posts (Postdock UUID) or list_instagram_media (numeric ID). Set enabled only with approval. For a new rule provide a fresh requestId UUID, reused only for identical retries. To edit or pause, omit requestId and supply the id and revision reviewed in list_rules.",
+    commentDmInput.extend({ accountId }),
+    setInstagramCommentDm,
   );
   if (scope === "full" && !accounts) {
     tool(

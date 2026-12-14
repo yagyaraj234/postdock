@@ -129,6 +129,7 @@ Verify only by calling postdock's list_accounts. Report success only after a suc
             After configuring Codex, run <code>{codexLogin}</code> in a local terminal. Sign in to
             Postdock in your browser and choose the access you want to grant. Choose{" "}
             <strong>Schedule with comment replies</strong> to attach rules to newly scheduled Instagram posts.
+            Choose <strong>Schedule and manage comment replies</strong> to also configure comment DMs on published Instagram posts.
             Revoke access under <strong>Codex access</strong>.
           </p>
         ) : (
@@ -142,8 +143,8 @@ Verify only by calling postdock's list_accounts. Report success only after a suc
           To limit access, set <code>MCP_SCOPE</code> on the server to <code>read</code>,{" "}
           <code>draft</code> or <code>schedule</code>. To limit profiles, set{" "}
           <code>MCP_ACCOUNT_IDS</code> to comma-separated Postdock account IDs. Restart Postdock
-          and refresh the client’s tools. Restricted clients can’t edit, cancel, manage rules
-          or disconnect accounts.
+          and refresh the client’s tools. Comment DM management requires server scope <code>full</code>
+          and applies to the allowed profiles.
         </p>
       </div>
       <article>

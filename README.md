@@ -152,7 +152,7 @@ client_id = "postdock-codex"
 callback_url = "http://127.0.0.1/callback"
 ```
 
-Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View and schedule** to create drafts and schedule future posts, **Schedule with comment replies** to also attach rules to future Instagram posts, or **View only** to browse. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
+Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule future posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
 
 Verify with `list_accounts` only. Once verified, you can try creating a private draft with `save_post` if you approved write access. Confirm the returned ID in `list_posts`.
 
@@ -165,6 +165,8 @@ For scheduling, use a connected `accountId`, `action: "schedule"`, a future `sch
 For an Instagram carousel, send `"kind":"carousel"` and `"mediaUrls":["https://example.org/slide-1.jpg","https://example.org/slide-2.jpg"]` in slide order. Set `"isAiGenerated":true` to request Instagram’s AI info label.
 
 With explicit approval, `save_post` can include `"automation":{"keyword":"Link","dm":"Here are the jobs https://example.org/jobs","enabled":true}` when scheduling Instagram posts with the comment replies grant. The unrestricted bearer client can also attach it when publishing immediately. Put the URLs you want commenters to receive in `dm`. Include the automation again on edits to keep it. This creates a media-specific rule only after the matching receipt. In the dashboard, you can attach the same rule when scheduling or create it under **Automations** for an already published carousel.
+
+Use `set_instagram_comment_dm` for a published Instagram post. Supply its `accountId`, `postId` (Postdock UUID or numeric Instagram media ID), `keyword`, `dm` and `enabled`. Use a fresh `requestId` UUID to create. To edit or pause, supply the rule’s reviewed `id` and `revision` from `list_rules`. The server must allow `MCP_SCOPE=full`, and the tool honors the allowed account list.
 
 For a new `save_rule`, send a fresh UUID in `requestId` and reuse it only for retries of the same creation. An identical retry returns the current rule, even after edits or a pause. Postdock keeps the request UUID, rule ID and original request hash after deletion to prevent a delayed retry from reactivating the rule. Use a new UUID to intentionally create a new rule.
 

@@ -89,6 +89,22 @@ export default async function Authorize({
                 <input
                   type="radio"
                   name="scope"
+                  value="schedule_and_manage_replies"
+                  className="mt-1 accent-primary"
+                  aria-labelledby="manage-replies-label"
+                  aria-describedby="manage-replies-description"
+                />
+                <span>
+                  <span id="manage-replies-label">Schedule and manage comment replies</span>
+                  <span id="manage-replies-description" className="block text-sm text-muted-foreground">
+                    Schedule posts with comment replies and create, edit, or pause comment DM rules for published Instagram posts.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="scope"
                   value="read"
                   className="mt-1 accent-primary"
                   aria-labelledby="read-label"

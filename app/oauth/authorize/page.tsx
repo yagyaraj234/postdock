@@ -15,8 +15,12 @@ import { SignInForm } from "../../login";
 async function consent(request: AuthorizationRequest, data: FormData) {
   "use server";
   if ((await headers()).get("origin") !== oauthIssuer() || !(await signedIn())) redirect("/oauth/authorize");
-  if (data.get("decision") !== "approve") redirect(consentCallback(request, { error: "access_denied" }));
-  const code = await approveMcp(request, "read");
+  const decision = data.get("decision");
+  if (decision === "deny") redirect(consentCallback(request, { error: "access_denied" }));
+  const scope = data.get("scope");
+  if (decision !== "approve" || (scope !== "read" && scope !== "schedule"))
+    redirect(consentCallback(request, { error: "invalid_request" }));
+  const code = await approveMcp(request, scope);
   redirect(consentCallback(request, code ? { code } : { error: "invalid_request" }));
 }
 
@@ -44,10 +48,50 @@ export default async function Authorize({
       ) : (
         <>
           <h1 className="text-xl font-semibold">Connect Codex to Postdock</h1>
-          <p>Codex is asking to view connected accounts, posts, Instagram media and automation rules.</p>
-          <form action={consent.bind(null, request)} className="flex gap-3">
-            <Button name="decision" value="approve">Approve</Button>
-            <Button name="decision" value="deny" variant="outline">Deny</Button>
+          <form action={consent.bind(null, request)} className="grid gap-4">
+            <fieldset className="grid gap-3" aria-describedby="access-limits">
+              <legend className="mb-2 font-medium">Codex access</legend>
+              <label className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="scope"
+                  value="schedule"
+                  defaultChecked
+                  className="mt-1 accent-primary"
+                  aria-labelledby="schedule-label"
+                  aria-describedby="schedule-description"
+                />
+                <span>
+                  <span id="schedule-label">View and schedule</span>
+                  <span id="schedule-description" className="block text-sm text-muted-foreground">
+                    View accounts, posts, media and automations. Create drafts and schedule future posts.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="scope"
+                  value="read"
+                  className="mt-1 accent-primary"
+                  aria-labelledby="read-label"
+                  aria-describedby="read-description"
+                />
+                <span>
+                  <span id="read-label">View only</span>
+                  <span id="read-description" className="block text-sm text-muted-foreground">
+                    View accounts, posts, media and automations.
+                  </span>
+                </span>
+              </label>
+              <p id="access-limits" className="text-sm text-muted-foreground">
+                Server permission and account limits apply.
+              </p>
+            </fieldset>
+            <div className="flex gap-3">
+              <Button name="decision" value="approve">Approve</Button>
+              <Button name="decision" value="deny" variant="outline">Deny</Button>
+            </div>
           </form>
         </>
       )}

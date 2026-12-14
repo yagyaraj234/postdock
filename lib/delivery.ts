@@ -6,6 +6,7 @@ import { activeAccount, withAccountLock } from "./accounts";
 import { sendAlert } from "./health-alert";
 import { preparePublication, RetryableError } from "./providers";
 import { InputError } from "./security";
+import { ruleKeyword } from "./comment-trigger";
 
 export const scheduled = eq(posts.status, "scheduled");
 export const due = sql`coalesce(${posts.retryAt}, ${posts.scheduledAt})`.mapWith(posts.scheduledAt);
@@ -156,8 +157,17 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post) {
         const rows = await publish(tx);
         const accountId = rows[0]?.accountId;
         if (accountId && automation) {
-          const { keyword, reply, dm } = automation;
-          await tx.insert(rules).values({ accountId, keyword, reply, dm, enabled: true, mediaId: remoteId });
+          const { keyword, trigger, reply, publicReplies, dm } = automation;
+          await tx.insert(rules).values({
+            accountId,
+            keyword: ruleKeyword(keyword, trigger),
+            trigger,
+            reply,
+            publicReplies,
+            dm,
+            enabled: true,
+            mediaId: remoteId,
+          });
         }
         if (accountId && post.kind === "private" && publicReplyAfterDm && commentId && requestId) {
           await tx.insert(posts).values({

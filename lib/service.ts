@@ -7,6 +7,7 @@ import { posts, rules, ruleRequests, type Rule } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
 import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
+import { ruleKeyword } from "./comment-trigger";
 import { wake } from "./queue";
 
 export const byId = z.object({ id: z.uuid() });
@@ -18,8 +19,15 @@ function editTarget(id: string | undefined, revision: number | undefined, source
   return { id, revision, nextRevision: revision + 1 };
 }
 const keyword = z.string().trim().min(1).max(100);
+export const commentTrigger = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("keywords"),
+    keywords: z.array(keyword.refine((value) => value !== "*", "Choose any_comment for all comments.")).min(1).max(20),
+  }),
+  z.strictObject({ type: z.literal("any_comment") }),
+]);
 const messages = {
-  keyword,
+  keyword: keyword.optional(),
   reply: z.string().trim().min(1).max(1000).optional(),
   dm: z.string().trim().min(1).max(1000).optional(),
 };
@@ -47,7 +55,12 @@ export const postInput = z.object({
   channel: z.enum(channels),
   body: z.string().trim().min(1).max(4096),
   kind: z.enum(postKinds),
-  automation: z.strictObject({ ...messages, enabled: z.literal(true) }).optional(),
+  automation: z.strictObject({
+    ...messages,
+    enabled: z.literal(true),
+    trigger: commentTrigger.optional(),
+    publicReplies: publicRepliesInput,
+  }).optional(),
   mediaUrl: mediaLink.optional(),
   mediaUrls: z.array(mediaLink).max(carouselLimit).optional()
     .describe("Carousel only. Ordered public HTTPS JPEG image URLs. At least two for delivery."),
@@ -129,7 +142,10 @@ export async function savePost(input: z.infer<typeof postInput>) {
   }
   const existing = await existingRequest();
   if (existing) return existing;
-  if (automation) checkMessages(automation, true);
+  if (automation) {
+    ruleKeyword(automation.keyword, automation.trigger);
+    checkMessages(automation, true);
+  }
   if (action === "schedule" && (!scheduledAt || time.getTime() <= Date.now()))
     throw new InputError("Choose a future time with a timezone.");
   const [post] = await db.transaction(async (tx) => {
@@ -190,26 +206,12 @@ export async function cancelPost({ id, revision }: z.infer<typeof reviewed>) {
   return post;
 }
 const instagramMediaId = z.string().regex(/^\d+$/).max(50);
-export const commentTrigger = z.discriminatedUnion("type", [
-  z.strictObject({
-    type: z.literal("keywords"),
-    keywords: z.array(keyword.refine((value) => value !== "*", "Choose any_comment for all comments.")).min(1).max(20),
-  }),
-  z.strictObject({ type: z.literal("any_comment") }),
-]);
-function ruleKeyword(keyword: string | undefined, trigger: z.infer<typeof commentTrigger> | undefined) {
-  if (keyword !== undefined && trigger) throw new InputError("Choose either keyword or trigger.");
-  if (keyword !== undefined) return keyword;
-  if (!trigger) throw new InputError("Provide a keyword or select a trigger.");
-  return trigger.type === "any_comment" ? "*" : trigger.keywords[0];
-}
 export const ruleInput = z.strictObject({
   revision,
   id: z.uuid().optional(),
   requestId: z.uuid().toLowerCase().optional().describe("Fresh UUID on creation. Reuse for identical retries. Omit on edits."),
   accountId: z.uuid().toLowerCase(),
   ...messages,
-  keyword: keyword.optional(),
   trigger: commentTrigger.optional(),
   publicReplies: publicRepliesInput,
   mediaId: instagramMediaId.optional(),

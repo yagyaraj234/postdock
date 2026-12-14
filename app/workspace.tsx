@@ -554,7 +554,7 @@ export function Dashboard(props: Props) {
           mediaUrls: kind === "carousel" ? slides : undefined,
           isAiGenerated: channel === "instagram" && kind !== "text" ? isAiGenerated : undefined,
           automation: attach && !draft && channel === "instagram"
-            ? { keyword: value("keyword"), reply: value("reply"), dm: value("dm"), enabled: true }
+            ? { trigger: readCommentTrigger(form), publicReplies: readPublicReplies(form), dm: value("dm"), enabled: true }
             : undefined,
           action: draft ? "draft" : mode,
           scheduledAt,
@@ -930,15 +930,10 @@ export function Dashboard(props: Props) {
                         </Field>
                         {attach && (
                           <div className="grid gap-3 rounded-lg border p-3">
-                            <small>Turn off replies to save as a draft. Only new top-level comments on this post. Enter * for every comment. Add a reply, a DM or both.</small>
-                            <label>
-                              Comment keyword
-                              <Input name="keyword" required maxLength={100} placeholder="Link" defaultValue={editing?.automation?.keyword} />
-                            </label>
-                            <label>
-                              Public reply
-                              <Textarea name="reply" maxLength={1000} defaultValue={editing?.automation?.reply} />
-                            </label>
+                            <small>Turn off replies to save as a draft. This rule applies to new top-level comments on this post.</small>
+                            <CommentTriggerFields keyword={editing?.automation?.keyword} trigger={editing?.automation?.trigger} />
+                            <PublicRepliesFields replies={editing?.automation?.publicReplies ??
+                              (editing?.automation?.reply ? [editing.automation.reply] : undefined)} />
                             <label>
                               Private message
                               <Textarea name="dm" maxLength={1000} placeholder="Here are the links: https://example.com/…" defaultValue={editing?.automation?.dm} />

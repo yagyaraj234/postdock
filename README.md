@@ -83,6 +83,8 @@ For older apps that support Instagram Login, leave `INSTAGRAM_CONFIG_ID` empty a
 
 Choose **New post** and an image or video format to upload JPEG, PNG, MP4 or MOV files up to 100 MiB each. **Media library** reuses prior uploads. Postdock checks the file signature and size. Providers still decide which encodings, dimensions and durations they accept. Loopback HTTP uploads work for previews and drafts. Delivery requires a public HTTPS origin.
 
+For an Instagram **Reel**, choose **Upload cover**, select a JPEG from the cover media library, or enter a public HTTPS JPEG URL. Use a JPEG up to 8 MB. **Remove cover** restores the default video thumbnail. Bulk scheduling accepts cover URLs.
+
 In the Instagram dashboard, choose **Carousel** and put 2–20 JPEG images in slide order. Upload them or use public HTTPS image URLs. Turn on **Label as AI-generated** to request Instagram’s AI info label. Apply migrations `0012` through `0015` before starting this build. Before rolling back to an older build, cancel any pending carousels and AI-labeled posts to avoid incorrect delivery.
 
 Set `MEDIA_DIR` to a private, persistent writable volume outside `public`. It defaults to `.postdock-media` under the working directory. Allow uploads through your proxy, monitor disk space and back up the directory alongside the database. Anyone with an exact file URL can read that file without signing in. Keep media paths out of access logs. Files remain after post cancellation or account disconnection. Remove unused files from storage only after checking scheduled posts and drafts. Changing `APP_URL` does not rewrite previously saved URLs.
@@ -198,6 +200,8 @@ Use a private [Cloudflare R2 bucket](https://developers.cloudflare.com/r2/api/to
 2. From the machine with the file, send an HTTP `PUT` to `uploadUrl` before `expiresAt`. Use all returned `uploadHeaders` and send the raw file bytes as the body. The file goes straight to R2. Keep the signed URL and upload token out of chat and logs.
 3. After all uploads succeed, call `save_post` with the same `accountId` and `channel: "instagram"`. For one photo or Reel, use `kind: "image"` or `kind: "video"` and pass its token as `mediaUploadToken`. For a carousel, use `kind: "carousel"` and pass 2–20 photo or video tokens as `mediaUploadTokens` in slide order. Choose either upload tokens or public media URLs for the entire carousel. Each upload attaches to one post. Set the caption, schedule and `isAiGenerated` as needed, then verify the post with `list_posts`.
 
+For an optional Reel cover, send `coverUrl` with a public HTTPS JPEG URL or upload a separate JPEG and pass its token as `coverUploadToken`. Either works with a public or privately uploaded video. When editing a Reel on the same account, omit both fields to keep its cover or pass `coverUrl: null` to remove it. Verify `coverUrl` or an entry with `role: "cover"` in `r2Media` via `list_posts`.
+
 If the upload response is lost, call `inspect_media_upload` with the same `accountId` and `mediaUploadToken`. A completed file remains usable after its upload URL expires. Request a new upload link for an expired, missing file. When editing a post without changing its Instagram account or kind, omit all media fields to keep its existing R2 uploads. At delivery, Postdock verifies the original storage identity before creating fresh download URLs for Instagram. Restore the original R2 configuration before processing assets bound to it. Assets created before location tracking require explicit migration. Dashboard uploads continue to use the server’s `MEDIA_DIR`.
 
 Postdock deletes attached R2 objects after a verified publish receipt and after the upload URLs expire. The planner and `list_posts` show pending cleanup and errors. If a bucket change blocks cleanup, restore the original configuration. Postdock keeps failed, cancelled and uncertain assets available while their outcome is reviewed.
@@ -206,7 +210,7 @@ To reuse assets from a cancelled or definitively unpublished post, call `recover
 
 To delete an unattached object with the owner’s approval, call `discard_media_upload` with its original `accountId` and `mediaUploadToken` once the upload URL has been expired for a minute. If R2 deletion fails or its response is lost, retry with the same token. A recorded discard keeps the asset from being attached during retries.
 
-Apply migrations `0015` through `0019` before starting this build. Before rolling back, let scheduled posts using R2 and their cleanup finish or cancel the posts and manage their uploads separately.
+Apply migrations `0015` through `0020` before starting this build. Older workers cannot distinguish private Reel covers from videos. Before rolling back, let posts with covers or R2 uploads finish publishing and complete cleanup, or cancel the posts and manage their uploads separately.
 
 ## Verification
 

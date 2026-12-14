@@ -288,6 +288,7 @@ export function Planner() {
                   </small>
                   <p>{p.body}</p>
                   {p.mediaUrl && <small>{p.mediaUrl}</small>}
+                  {(p.coverUrl || p.r2Media?.some((file) => file.role === "cover")) && <small>Custom Reel cover</small>}
                   {p.kind === "carousel" && <small>{p.r2Media?.length ?? p.mediaUrls?.length ?? 0} slides</small>}
                   {p.status === "published" && p.remoteId && !!p.r2Media?.length && (
                     <small>
@@ -311,7 +312,7 @@ export function Planner() {
                   {!p.commentId && ["failed", "published", "cancelled"].includes(p.status) && (
                     <Button variant="outline" size="sm" className="mt-2" disabled={busy || !canPost}
                       onClick={() => duplicate(p)}>
-                      {p.r2Media?.length ? "Copy caption to draft" : "Copy to draft"}
+                      {p.r2Media?.length ? "Copy without private media" : "Copy to draft"}
                     </Button>
                   )}
                 </div>

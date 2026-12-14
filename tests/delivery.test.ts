@@ -416,6 +416,18 @@ test(
     assert.equal(calls.slice(beforeCarousel).filter((c) => c.url.endsWith("/media_publish")).length, 1);
     assert.equal((await listPosts()).find((p) => p.id === carousel.id)?.remoteId, "222");
 
+    const [reel] = await db.insert(posts).values({
+      channel: "instagram", accountId: profiles[4].id, kind: "video", body: "Covered Reel",
+      mediaUrl: "https://example.org/reel.mp4", coverUrl: "https://example.org/cover.jpg",
+      status: "scheduled", scheduledAt: new Date(),
+    }).returning();
+    const beforeReel = calls.length;
+    await Promise.all([deliver(reel.id), deliver(reel.id)]);
+    const reelCalls = calls.slice(beforeReel);
+    assert.deepEqual(reelCalls.filter((c) => c.url.endsWith("/media"))
+      .map((c) => new URLSearchParams(c.body).get("cover_url")), [reel.coverUrl]);
+    assert.equal(reelCalls.filter((c) => c.url.endsWith("/media_publish")).length, 1);
+
     const { reconcileInstagramPublish, recoverStaleDeliveries } = await import("../lib/delivery");
     const { eq } = await import("drizzle-orm");
     const profile = profiles[4];

@@ -14,6 +14,7 @@ const item = postInput
     body: true,
     kind: true,
     mediaUrl: true,
+    coverUrl: true,
     scheduledAt: true,
   })
   .strict()

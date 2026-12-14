@@ -61,6 +61,8 @@ export async function recoverPostMedia({ id, accountId, revision, requestId }: z
       channel: "instagram",
       kind: original.kind,
       body: original.body,
+      mediaUrl: original.mediaUrl,
+      coverUrl: original.coverUrl,
       isAiGenerated: original.isAiGenerated,
       r2Media: original.r2Media,
       r2UploadExpiresAt: original.r2UploadExpiresAt,

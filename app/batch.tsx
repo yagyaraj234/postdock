@@ -43,6 +43,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
     const replace =
       rows.length === 1 &&
       !first.mediaUrl &&
+      !first.coverUrl &&
       !first.body &&
       !accounts.some((a) => a.id === first.accountId && a.channel === "linkedin");
     const next = replace ? [] : [...rows];
@@ -148,6 +149,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                         {item.mediaUrl}
                       </small>
                     )}
+                    {item.coverUrl && <small className="block">Reel cover · {item.coverUrl}</small>}
                   </div>
                 );
               })
@@ -253,6 +255,16 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                           onChange={(e) => edit(row, { mediaUrl: e.target.value, filename: undefined })}
                         />
                       </label>
+                    )}
+                    {account?.channel === "instagram" && row.kind === "video" && (
+                      <Input
+                        aria-label="Reel cover URL"
+                        placeholder="Optional cover · Public HTTPS JPEG URL"
+                        type="url"
+                        maxLength={4096}
+                        value={row.coverUrl}
+                        onChange={(e) => edit(row, { coverUrl: e.target.value })}
+                      />
                     )}
                     {row.error && <p role="alert">{row.error}</p>}
                   </fieldset>

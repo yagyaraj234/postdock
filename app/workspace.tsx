@@ -337,9 +337,12 @@ export function Dashboard(props: Props) {
   const [kind, setKind] = useState<Post["kind"]>("text");
   const [body, setBody] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [coverUrl, setCoverUrl] = useState<string>();
   const [carouselUrls, setCarouselUrls] = useState("");
   const [isAiGenerated, setIsAiGenerated] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const uploading = uploadingMedia || uploadingCover;
   const [attach, setAttach] = useState(false);
   const [mode, setMode] = useState("schedule");
   const [error, setError] = useState("");
@@ -430,6 +433,7 @@ export function Dashboard(props: Props) {
     if (p) setKind(p.kind);
     setBody(p?.body ?? "");
     setMediaUrl(p?.mediaUrl ?? "");
+    setCoverUrl(p?.coverUrl ?? undefined);
     setCarouselUrls(p?.mediaUrls?.join("\n") ?? "");
     setIsAiGenerated(p?.isAiGenerated ?? false);
     setEditing(p);
@@ -490,6 +494,7 @@ export function Dashboard(props: Props) {
     )) return;
     const saved = await mutate("post", {
       channel: p.channel, kind: p.kind, body: p.body, mediaUrl: p.mediaUrl ?? undefined,
+      coverUrl: p.coverUrl ?? undefined,
       mediaUrls: p.kind === "carousel" ? p.mediaUrls ?? [] : undefined,
       isAiGenerated: p.channel === "instagram" ? p.isAiGenerated : undefined,
       accountId: active.find((a) => a.id === p.accountId)?.id,
@@ -551,6 +556,7 @@ export function Dashboard(props: Props) {
           body,
           kind,
           mediaUrl: value("mediaUrl") ?? (editing?.mediaUrl && (kind === "image" || kind === "video") ? null : undefined),
+          coverUrl: reel && coverUrl !== undefined ? coverUrl.trim() || null : undefined,
           mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
           isAiGenerated: channel === "instagram" && kind !== "text" ? isAiGenerated : undefined,
           automation: attach && !draft && channel === "instagram"
@@ -593,9 +599,12 @@ export function Dashboard(props: Props) {
     </p>
   );
   const slides = carouselUrls.split("\n").map((url) => url.trim()).filter(Boolean);
-  const retainedMedia = editing?.kind === kind && editing.channel === channel &&
-    editing.accountId === (destinations[channel] ?? preferredAccount) && !mediaUrl && !slides.length
-    ? editing.r2Media?.length : undefined;
+  const reel = channel === "instagram" && kind === "video";
+  const uploads = editing?.kind === kind && editing.channel === channel &&
+    editing.accountId === (destinations[channel] ?? preferredAccount) ? editing.r2Media : undefined;
+  const retainedMedia = !(kind === "carousel" ? slides.length : mediaUrl) &&
+    uploads?.filter((file) => file.role !== "cover").length;
+  const retainedCover = coverUrl === undefined && uploads?.some((file) => file.role === "cover");
   const retry = missing.length > 0 && (
     <div role="alert" className="flex items-center gap-3 border-b p-4">
       Could not load {missing.join(", ")}.
@@ -908,7 +917,7 @@ export function Dashboard(props: Props) {
                     )}
                     {(kind === "image" || kind === "video") && (
                       <MediaLibrary key={kind} kind={kind} mediaUrl={mediaUrl}
-                        onChange={setMediaUrl} onBusy={setUploading} />
+                        onChange={setMediaUrl} onBusy={setUploadingMedia} />
                     )}
                     {kind === "carousel" && (
                       <Field>
@@ -925,11 +934,34 @@ export function Dashboard(props: Props) {
                         />
                         <small id="carousel-help">Add 2–{carouselLimit} publicly accessible JPEG URLs, one per line in slide order. {slides.length} added.</small>
                         <MediaLibrary kind="carousel" mediaUrls={slides}
-                          onChange={(urls) => setCarouselUrls(urls.join("\n"))} onBusy={setUploading} />
+                          onChange={(urls) => setCarouselUrls(urls.join("\n"))} onBusy={setUploadingMedia} />
                       </Field>
                     )}
                     {channel === "instagram" && (
                       <>
+                        {reel && (
+                          <Field>
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              <FieldLabel htmlFor="cover-url">Cover image URL (optional)</FieldLabel>
+                              {(coverUrl || retainedCover) && (
+                                <Button type="button" variant="link" size="sm" disabled={uploading}
+                                  onClick={() => setCoverUrl("")}>Remove cover</Button>
+                              )}
+                            </div>
+                            {retainedCover && <small>Private cover attached. Adding a cover replaces it.</small>}
+                            <Input
+                              id="cover-url"
+                              name="coverUrl"
+                              type="url"
+                              disabled={uploading}
+                              placeholder="https://example.com/cover.jpg"
+                              value={coverUrl ?? ""}
+                              onChange={(e) => setCoverUrl(e.target.value)}
+                            />
+                            <MediaLibrary kind="cover" mediaUrl={coverUrl ?? ""}
+                              onChange={setCoverUrl} onBusy={setUploadingCover} />
+                          </Field>
+                        )}
                         {kind !== "text" && (
                           <Field orientation="horizontal">
                             <Switch id="is-ai-generated" checked={isAiGenerated} onCheckedChange={setIsAiGenerated} />

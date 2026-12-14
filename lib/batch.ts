@@ -9,6 +9,7 @@ export type BatchRow = {
   body: string;
   kind: "text" | "video" | "image";
   mediaUrl: string;
+  coverUrl: string;
   filename?: string;
   error?: string;
 };
@@ -18,6 +19,7 @@ export function newRow(source?: BatchRow): BatchRow {
     accountId: "",
     body: "",
     mediaUrl: "",
+    coverUrl: "",
     kind: "text",
     time: "",
     ...source,
@@ -28,7 +30,7 @@ export function newRow(source?: BatchRow): BatchRow {
 
 export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "channel">[]) {
   const seen = new Set<string>();
-  return rows.map(({ accountId, time, body, kind, mediaUrl, requestId }, index) => {
+  return rows.map(({ accountId, time, body, kind, mediaUrl, coverUrl, requestId }, index) => {
     const account = accounts.find((a) => a.id === accountId);
     const scheduled = new Date(time);
     const fail = (message: string): never => {
@@ -45,11 +47,13 @@ export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "c
     if (channel === "instagram" && kind === "text") fail("Add an image or Reel.");
     if (channel === "linkedin" && kind !== "text") fail("LinkedIn requires text only.");
     const url = kind === "text" ? undefined : mediaUrl.trim();
-    if (url !== undefined) {
+    const cover = channel === "instagram" && kind === "video" ? coverUrl.trim() || undefined : undefined;
+    for (const [name, value] of [["media", url], ["cover", cover]]) {
+      if (value === undefined) continue;
       try {
-        if (new URL(url).protocol !== "https:") throw Error();
+        if (new URL(value).protocol !== "https:") throw Error();
       } catch {
-        fail("Provide a public HTTPS media URL.");
+        fail(`Provide a public HTTPS ${name} URL.`);
       }
     }
     const key = JSON.stringify([accountId, time, body.trim(), kind, url]);
@@ -62,6 +66,7 @@ export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "c
       body: body.trim(),
       kind,
       mediaUrl: url,
+      coverUrl: cover,
       scheduledAt: scheduled.toISOString(),
     };
   });

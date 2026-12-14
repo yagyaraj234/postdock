@@ -4,11 +4,11 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
-import { carouselLimit } from "../lib/channels";
+import { carouselLimit, instagramJpegLimit } from "../lib/channels";
 
 type Item = { url: string; uploaded: number };
 type Page = { items: Item[]; total: number };
-const accept = { image: "image/jpeg,image/png", video: "video/mp4,video/quicktime", carousel: "image/jpeg" };
+const accept = { image: "image/jpeg,image/png", video: "video/mp4,video/quicktime", carousel: "image/jpeg", cover: "image/jpeg" };
 
 export async function uploadMedia(file: File, signal?: AbortSignal): Promise<string> {
   if (file.size > 100 * 1024 * 1024) throw Error("Choose a file up to 100 MiB.");
@@ -21,16 +21,17 @@ export async function uploadMedia(file: File, signal?: AbortSignal): Promise<str
 }
 
 type MediaLibraryProps = { onBusy: (busy: boolean) => void } & (
-  | { kind: "image" | "video"; mediaUrl: string; onChange: (url: string) => void }
+  | { kind: "image" | "video" | "cover"; mediaUrl: string; onChange: (url: string) => void }
   | { kind: "carousel"; mediaUrls: string[]; onChange: (urls: string[]) => void }
 );
 
 export function MediaLibrary(props: MediaLibraryProps) {
   const { kind, onBusy } = props;
   const carousel = props.kind === "carousel" ? props : undefined;
+  const jpegOnly = kind === "carousel" || kind === "cover";
   const mediaUrl = props.kind === "carousel" ? "" : props.mediaUrl;
   const capacity = carousel ? Math.max(0, carouselLimit - carousel.mediaUrls.length) : 1;
-  const format = { image: "JPEG or PNG", video: "MP4 or MOV", carousel: "JPEG" }[kind];
+  const format = { image: "JPEG or PNG", video: "MP4 or MOV", carousel: "JPEG", cover: "JPEG" }[kind];
   const input = useRef<HTMLInputElement>(null);
   const current = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState<"upload" | "browse">();
@@ -70,6 +71,10 @@ export function MediaLibrary(props: MediaLibraryProps) {
       setError({ message: `Choose ${format} files.` });
       return;
     }
+    if (kind === "cover" && files.some((file) => file.size > instagramJpegLimit)) {
+      setError({ message: "Choose a cover up to 8 MB." });
+      return;
+    }
     const uploading = files.length > 0;
     const uploaded: string[] = [];
     const controller = new AbortController();
@@ -81,7 +86,7 @@ export function MediaLibrary(props: MediaLibraryProps) {
       if (uploading) {
         for (const file of files) uploaded.push(await uploadMedia(file, controller.signal));
       } else {
-        const res = await fetch("/api/media?kind=" + (carousel ? "jpeg" : kind) + "&offset=" + start, {
+        const res = await fetch("/api/media?kind=" + (jpegOnly ? "jpeg" : kind) + "&offset=" + start, {
           signal: controller.signal,
         });
         if (!res.ok) throw Error("Cannot load media. Check your session and try again.");
@@ -131,7 +136,7 @@ export function MediaLibrary(props: MediaLibraryProps) {
           type="button"
           variant="outline"
           disabled={!!busy}
-          aria-label="Media library"
+          aria-label={kind === "cover" ? "Cover media library" : "Media library"}
           aria-expanded={!!page}
           onClick={() => (page ? setPage(undefined) : void load())}
         >
@@ -139,7 +144,7 @@ export function MediaLibrary(props: MediaLibraryProps) {
         </Button>
       </div>
       <small>
-        {format}, up to 100 MiB per file. Anyone with the upload
+        {format}, up to {kind === "cover" ? "8 MB" : "100 MiB"} per file. Anyone with the upload
         link can view the file.
       </small>
       {busy === "browse" && !page && (
@@ -161,7 +166,7 @@ export function MediaLibrary(props: MediaLibraryProps) {
         <div className="grid grid-cols-2 gap-2 rounded-lg border p-2 sm:grid-cols-3">
           {!page.items.length && (
             <div className="col-span-full grid justify-items-center gap-2 py-4">
-              <span>No {carousel ? "JPEG" : kind} uploads yet.</span>
+              <span>No {jpegOnly ? "JPEG" : kind} uploads yet.</span>
               <Button type="button" variant="outline" disabled={!!busy || !capacity} onClick={() => input.current?.click()}>
                 Upload your first {carousel ? "slide" : kind}
               </Button>
@@ -219,10 +224,10 @@ export function MediaLibrary(props: MediaLibraryProps) {
           )}
           {failed === mediaUrl ? (
             <small role="status">Preview unavailable. Check the format and URL.</small>
-          ) : kind === "image" ? (
+          ) : kind !== "video" ? (
             <img
               className="max-h-56 w-full object-contain"
-              alt="Image preview"
+              alt={kind === "cover" ? "Cover preview" : "Image preview"}
               src={mediaUrl}
               onError={() => setFailed(mediaUrl)}
             />

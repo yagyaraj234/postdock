@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { openAsBlob } from "node:fs";
 import { lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { instagramJpegLimit } from "./channels";
+import { InputError } from "./security";
 
 const types = { jpg: "image/jpeg", png: "image/png", mp4: "video/mp4", mov: "video/quicktime" };
 const max = 100 * 1024 * 1024;
@@ -10,6 +12,16 @@ const url = (id: string) => process.env.APP_URL + "/api/media/" + id;
 function mediaType(id: string) {
   const ext = /^\d{13}-[a-f0-9]{48}\.(jpg|png|mp4|mov)$/.exec(id)?.[1];
   return ext && types[ext as keyof typeof types];
+}
+
+export async function checkReelCover(url: string) {
+  const { origin, pathname, username, password } = new URL(url);
+  if (username || password) throw new InputError("Use a cover URL without credentials.");
+  if (origin !== process.env.APP_URL || !pathname.startsWith("/api/media/")) return;
+  const id = pathname.slice("/api/media/".length);
+  const file = mediaType(id) === types.jpg && await lstat(join(/* turbopackIgnore: true */ directory(), id)).catch(() => null);
+  if (!file || !file.isFile() || file.size > instagramJpegLimit)
+    throw new InputError("Choose an uploaded JPEG cover up to 8 MB.");
 }
 
 export function matchesMediaHeader(header: Buffer, type: string) {

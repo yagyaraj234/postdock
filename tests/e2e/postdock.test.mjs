@@ -138,7 +138,7 @@ async function call(name, args = {}) {
   return data;
 }
 
-test("Codex signs in to list accounts with a one-time OAuth code", async (t) => {
+test("Codex approves a bounded scheduling grant after signing in", async (t) => {
   const unauthorized = await fetch(base + "/mcp", { method: "POST" });
   assert.equal(unauthorized.status, 401);
   assert.equal(unauthorized.headers.get("www-authenticate"),
@@ -152,6 +152,8 @@ test("Codex signs in to list accounts with a one-time OAuth code", async (t) => 
   assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
   assert.equal(metadata.authorization_response_iss_parameter_supported, true);
 
+  const account = await telegram("-231");
+  const other = await telegram("-232");
   const page = await open(t);
   const verifier = secret();
   const redirect_uri = "http://127.0.0.1:9371/callback";
@@ -172,6 +174,8 @@ test("Codex signs in to list accounts with a one-time OAuth code", async (t) => 
   await field(page, "email").fill(environment.OWNER_EMAIL);
   await field(page, "password").fill(environment.OWNER_PASSWORD);
   await click(page, "Sign in");
+  await page.getByRole("radio", { name: "View and schedule", exact: true }).waitFor();
+  assert.equal(await page.getByRole("radio", { name: "View and schedule", exact: true }).isChecked(), true);
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const callback = new URL(page.url()).searchParams;
@@ -196,16 +200,47 @@ test("Codex signs in to list accounts with a one-time OAuth code", async (t) => 
   assert.equal((await exchange({ redirect_uri: "http://127.0.0.1:9372/callback" })).status, 400);
   const redeemed = await Promise.all([exchange(), exchange()]);
   assert.deepEqual(redeemed.map((reply) => reply.status).sort(), [200, 400]);
-  const tokens = await redeemed.find((reply) => reply.ok).json();
-  const codex = new Client({ name: "codex-fixture", version: "1" });
-  t.after(() => codex.close());
-  await codex.connect(new StreamableHTTPClientTransport(new URL(resource), {
-    requestInit: { headers: { authorization: "Bearer " + tokens.access_token } },
-  }));
-  const result = await codex.callTool({ name: "list_accounts", arguments: {} });
-  assert.equal(result.isError, undefined);
-  assert.deepEqual(JSON.parse(result.content[0].text), []);
-  assert.ok(!(await codex.listTools()).tools.some((tool) => tool.name === "save_post"));
+  async function codexClient(response) {
+    assert.ok(response.ok);
+    const { access_token } = await response.json();
+    const agent = new Client({ name: "codex-fixture", version: "1" });
+    t.after(() => agent.close());
+    await agent.connect(new StreamableHTTPClientTransport(new URL(resource), {
+      requestInit: { headers: { authorization: "Bearer " + access_token } },
+    }));
+    return agent;
+  }
+  async function codexCall(agent, name, args = {}) {
+    const result = await agent.callTool({ name, arguments: args });
+    if (result.isError) throw Error(result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+
+  const codex = await codexClient(redeemed.find((reply) => reply.ok));
+  const discovered = await codexCall(codex, "list_accounts");
+  assert.deepEqual(discovered.map(({ id }) => id).sort(), [account.id, other.id].sort());
+  const toolNames = async (agent) => (await agent.listTools()).tools.map(({ name }) => name).sort();
+  const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules"];
+  assert.deepEqual(await toolNames(codex), [...reads, "save_post"]);
+  const draft = { channel: "telegram", kind: "text", body: "Codex draft", accountId: account.id, action: "draft" };
+  const future = new Date(Date.now() + 86400000).toISOString();
+  const queued = { ...draft, body: "Codex scheduled post", action: "schedule", scheduledAt: future, requestId: randomUUID() };
+  assert.equal((await codexCall(codex, "save_post", draft)).status, "draft");
+  const post = await codexCall(codex, "save_post", queued);
+  assert.equal(post.status, "scheduled");
+  assert.equal(post.scheduledAt, future);
+  assert.ok((await codexCall(codex, "list_posts", { status: "scheduled" })).some(({ id }) => id === post.id));
+  await assert.rejects(codexCall(codex, "save_post", { ...draft, action: "publish", requestId: randomUUID() }), /action/i);
+  await assert.rejects(codexCall(codex, "save_post", { ...draft, id: post.id, revision: post.revision }), /Unrecognized/i);
+  assert.deepEqual(deliveries(), []);
+
+  await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({ ...request, state: secret() }));
+  await page.getByRole("radio", { name: "View only", exact: true }).check();
+  await click(page, "Approve");
+  await page.waitForURL(redirect_uri + "**");
+  const read = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
+  assert.deepEqual(await toolNames(read), reads);
+  await assert.rejects(codexCall(read, "save_post", draft), /not found/i);
 
   const deniedState = secret();
   await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({
@@ -224,6 +259,22 @@ test("Codex signs in to list accounts with a one-time OAuth code", async (t) => 
   }));
   await page.getByRole("heading", { name: "Invalid access request" }).waitFor();
   assert.equal(await button(page, "Approve").count(), 0);
+
+  await stop();
+  try {
+    await start({ MCP_SCOPE: "draft", MCP_ACCOUNT_IDS: account.id.toUpperCase() });
+    assert.deepEqual((await codexCall(codex, "list_accounts")).map(({ id }) => id), [account.id]);
+    await assert.rejects(codexCall(codex, "save_post", { ...draft, accountId: other.id }), /outside MCP access/i);
+    await assert.rejects(codexCall(codex, "save_post", { ...queued, requestId: randomUUID() }), /action/i);
+    assert.equal((await codexCall(codex, "save_post", draft)).status, "draft");
+    assert.deepEqual(await toolNames(read), reads);
+    await stop();
+    await assert.rejects(start({ MCP_SCOPE: "" }), /Invalid MCP permission settings/);
+    await assert.rejects(codexCall(codex, "list_accounts"), /Invalid MCP permission settings/);
+  } finally {
+    await stop();
+    await start();
+  }
 });
 
 test("MCP retries return the same private draft even when submitted concurrently", async () => {

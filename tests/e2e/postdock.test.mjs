@@ -266,7 +266,15 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
   assert.deepEqual(await toolNames(manage), [...reads, "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
-  assert.deepEqual((await codexCall(manage, "save_post", { ...withReplies, requestId: randomUUID() })).automation, automation);
+  const fullAutomation = {
+    enabled: true,
+    trigger: { type: "any_comment" },
+    dm: automation.dm,
+    publicReplies: ["Check your DMs", "Sent the links"],
+  };
+  assert.deepEqual((await codexCall(manage, "save_post", {
+    ...withReplies, requestId: randomUUID(), automation: fullAutomation,
+  })).automation, fullAutomation);
 
   await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({ ...request, state: secret() }));
   await page.getByRole("radio", { name: "View only", exact: true }).check();
@@ -2060,24 +2068,41 @@ test("the composer keeps pending replies on edits and cancelling prevents activa
   await page.setViewportSize({ width: 360, height: 800 });
   await login(page);
   await click(page, "New post");
-  await click(page, "Reel");
-  await field(page, "body").fill("My Reel");
-  await field(page, "mediaUrl").fill("https://example.test/video.mp4");
+  await click(page, "Carousel");
+  await field(page, "body").fill("My carousel");
+  await field(page, "mediaUrls").fill("https://example.test/slide-1.jpg\nhttps://example.test/slide-2.jpg");
   await page.getByRole("switch", { name: "Enable replies when this post publishes" }).click();
-  await field(page, "keyword").fill("link");
+  await field(page, "keyword").fill("Link\nJobs");
+  await page.getByRole("textbox", { name: "Public reply 1" }).fill("Check your DMs", { timeout: 2000 });
+  await click(page, "Add reply");
+  await page.getByRole("textbox", { name: "Public reply 2" }).fill("Sent the links");
   await field(page, "dm").fill("Private link");
   await click(page, "Schedule post");
-  await row(page, "My Reel").waitFor();
+  await row(page, "My carousel").waitFor();
   const [post] = await call("list_posts");
   assert.equal(post.accountId, profile.id);
-  assert.equal(post.automation.dm, "Private link");
+  assert.deepEqual(post.automation, {
+    trigger: { type: "keywords", keywords: ["Link", "Jobs"] },
+    dm: "Private link",
+    publicReplies: ["Check your DMs", "Sent the links"],
+    enabled: true,
+  });
   await chooseAction(page, "Edit post");
   assert.equal(await field(page, "dm").inputValue(), "Private link");
-  await field(page, "body").fill("Updated Reel");
+  assert.equal(await field(page, "keyword").inputValue(), "Link\nJobs");
+  assert.equal(await page.getByRole("textbox", { name: "Public reply 2" }).inputValue(), "Sent the links");
+  await page.getByRole("switch", { name: "Any comment" }).click();
+  await click(page, "Remove reply 1");
+  await field(page, "body").fill("Updated carousel");
   await click(page, "Schedule post");
-  await row(page, "Updated Reel").waitFor();
+  await row(page, "Updated carousel").waitFor();
   const [edited] = await call("list_posts");
-  assert.equal(edited.automation.keyword, "link");
+  assert.deepEqual(edited.automation, {
+    trigger: { type: "any_comment" },
+    dm: "Private link",
+    publicReplies: ["Sent the links"],
+    enabled: true,
+  });
   await call("cancel_post", { id: edited.id, revision: edited.revision });
   assert.deepEqual(await call("list_rules"), []);
   assert.deepEqual(deliveries(), []);
@@ -2086,7 +2111,9 @@ test("the composer keeps pending replies on edits and cancelling prevents activa
 test("an overdue carousel publishes once after restart and activates its link rule", async (t) => {
   const [a, b] = await instagramPair();
   const dm = "Here are the jobs\nhttps://example.test/jobs/one\nhttps://example.test/jobs/two";
-  const automation = { keyword: "Link", reply: "Sent", dm, enabled: true };
+  const trigger = { type: "keywords", keywords: ["Link", "Jobs"] };
+  const publicReplies = ["Check your DMs", "Sent the links"];
+  const automation = { trigger, dm, publicReplies, enabled: true };
   const slideIds = [716, 711, 714, 712, 713, 715];
   const mediaUrls = slideIds.map((id) => `https://example.test/slide-${id}.jpg`);
   const input = {
@@ -2103,11 +2130,14 @@ test("an overdue carousel publishes once after restart and activates its link ru
   assert.equal(post.id, retry.id);
   assert.deepEqual(post.mediaUrls, mediaUrls);
   assert.equal(post.isAiGenerated, true);
+  assert.deepEqual(post.automation, automation);
   assert.deepEqual(await call("list_rules"), []);
   await assert.rejects(call("save_post", { ...input, automation: { ...automation, dm: "Other" } }), /request ID/);
   await assert.rejects(call("save_post", { ...input, mediaUrls: [...mediaUrls].reverse() }), /request ID/);
   await assert.rejects(call("save_post", { ...input, isAiGenerated: false }), /request ID/);
-  const payload = event(a, { id: "888", media: { id: "701", media_product_type: "FEED" } });
+  await assert.rejects(call("save_post", { ...input, automation: { ...automation, trigger: { type: "any_comment" } } }), /request ID/);
+  await assert.rejects(call("save_post", { ...input, automation: { ...automation, publicReplies: ["Different reply"] } }), /request ID/);
+  const payload = event(a, { id: "888", text: "JOBS please", media: { id: "701", media_product_type: "FEED" } });
   const sql = postgres(target.href);
   try {
     await sql`update posts set status = 'sending' where id = ${post.id}`;
@@ -2121,6 +2151,8 @@ test("an overdue carousel publishes once after restart and activates its link ru
   const rule = await eventually(async () => (await call("list_rules"))[0]);
   assert.equal(rule.accountId, a.id);
   assert.equal(rule.mediaId, "701");
+  assert.deepEqual(rule.trigger, trigger);
+  assert.deepEqual(rule.publicReplies, publicReplies);
   assert.equal(rule.enabled, true);
   assert.equal((await call("save_post", input)).status, "published");
   assert.equal((await call("list_rules")).length, 1);
@@ -2135,8 +2167,10 @@ test("an overdue carousel publishes once after restart and activates its link ru
   const replies = (await call("list_posts")).filter((r) => r.commentId);
   assert.deepEqual(replies.map((r) => r.kind).sort(), ["private", "reply"]);
   assert.ok(replies.every((r) => r.accountId === a.id && r.ruleId === rule.id && r.sourceMediaId === "701"));
-  assert.equal(deliveries().filter((d) => d.account).length, 2);
-  assert.deepEqual(deliveries().find((d) => d.path?.endsWith("/messages"))?.message, { text: dm });
+  const responses = deliveries().filter((d) => d.account);
+  assert.deepEqual(responses.map((response) => response.path.split("/").at(-1)), ["messages", "replies"]);
+  assert.deepEqual(responses[0].message, { text: dm });
+  assert.ok(publicReplies.includes(responses[1].message));
   const page = await open(t);
   await login(page);
   await navigate(page, "Analytics");

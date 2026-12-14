@@ -64,7 +64,13 @@ export const posts = pgTable(
     // Preserve attribution when a rule is edited or deleted.
     sourceMediaId: text("source_media_id"),
     ruleId: uuid("rule_id"),
-    automation: jsonb().$type<{ keyword: string; reply?: string; dm?: string }>(),
+    automation: jsonb().$type<{
+      keyword?: string;
+      trigger?: CommentTrigger;
+      reply?: string;
+      publicReplies?: string[];
+      dm?: string;
+    }>(),
     requestId: text("request_id").unique(),
     requestHash: text("request_hash"),
     revision: integer().default(1).notNull(),

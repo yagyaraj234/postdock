@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
+import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp-oauth";
 import { equal, InputError } from "../../lib/security";
 import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
 import {
@@ -22,12 +23,14 @@ export async function POST(req: Request) {
   const origin = req.headers.get("origin");
   if (origin && origin !== process.env.APP_URL) return new Response(null, { status: 403 });
   const token = process.env.MCP_TOKEN;
-  if (
-    !token ||
-    token.length < 32 ||
-    !equal(req.headers.get("authorization") || "", "Bearer " + token)
-  )
-    return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+  const auth = req.headers.get("authorization") || "";
+  const legacy = !!token && token.length >= 32 && equal(auth, "Bearer " + token);
+  const oauthScope = legacy ? undefined : await oauthMcpScope(auth);
+  if (!legacy && !oauthScope)
+    return new Response(null, {
+      status: 401,
+      headers: { "WWW-Authenticate": `Bearer resource_metadata="${oauthIssuer() + protectedResourcePath}"` },
+    });
   const policy = z
     .object({
       scope: z.enum(["read", "draft", "schedule", "full"]).default("full"),
@@ -38,7 +41,8 @@ export async function POST(req: Request) {
       accounts: process.env.MCP_ACCOUNT_IDS?.split(",").map((id) => id.trim()),
     });
   if (!policy.success) return new Response("Invalid MCP permission settings.", { status: 403 });
-  const { scope, accounts } = policy.data;
+  const { accounts } = policy.data;
+  const scope = legacy ? policy.data.scope : "read";
   const allowed = (id: string | null) => !accounts || (!!id && accounts.includes(id));
   const accountId = z.uuid().toLowerCase().refine(allowed, "Account outside MCP access.");
   const postAccount = accounts ? accountId : accountId.optional();

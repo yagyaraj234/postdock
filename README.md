@@ -200,7 +200,13 @@ Use a private [Cloudflare R2 bucket](https://developers.cloudflare.com/r2/api/to
 
 If the upload response is lost, call `inspect_media_upload` with the same `accountId` and `mediaUploadToken`. A completed file remains usable after its upload URL expires. Request a new upload link for an expired, missing file. When editing a post without changing its Instagram account or kind, omit all media fields to keep its existing R2 uploads. At delivery, Postdock verifies the original storage identity before creating fresh download URLs for Instagram. Restore the original R2 configuration before processing assets bound to it. Assets created before location tracking require explicit migration. Dashboard uploads continue to use the server’s `MEDIA_DIR`.
 
-Apply migration `0015` before enabling R2 uploads. Before rolling back to an older build, let scheduled posts using R2 and their cleanup finish or cancel the posts and manage their uploads separately.
+Postdock deletes attached R2 objects after a verified publish receipt and after the upload URLs expire. The planner and `list_posts` show pending cleanup and errors. If a bucket change blocks cleanup, restore the original configuration. Postdock keeps failed, cancelled and uncertain assets available while their outcome is reviewed.
+
+To reuse assets from a cancelled or definitively unpublished post, call `recover_post_media` with the existing `accountId`, `id`, `revision` and a fresh `requestId`. The ordered assets move to a new private draft for that account. The original post keeps its delivery history. Use the same request ID on an identical retry. If publication remains uncertain, check the original post before creating another delivery.
+
+To delete an unattached object with the owner’s approval, call `discard_media_upload` with its original `accountId` and `mediaUploadToken` once the upload URL has been expired for a minute. If R2 deletion fails or its response is lost, retry with the same token. A recorded discard keeps the asset from being attached during retries.
+
+Apply migrations `0015` through `0018` before starting this build. Before rolling back, let scheduled posts using R2 and their cleanup finish or cancel the posts and manage their uploads separately.
 
 ## Verification
 

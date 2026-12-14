@@ -1596,14 +1596,19 @@ test("MCP schedules a Reel directly from private R2 and cleans up after the publ
       action: "schedule", scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
       mediaUploadToken: ticket.uploadToken,
     };
+    const inspect = { accountId: ig.id, mediaUploadToken: ticket.uploadToken };
+    assert.equal((await call("inspect_media_upload", inspect)).status, "missing");
+    await assert.rejects(call("inspect_media_upload", { ...inspect, accountId: other.id }), /selected account/);
     await assert.rejects(call("save_post", input), /upload/i);
     assert.equal((await fetch(put, { method: "PUT", headers, body })).status, 200);
     assert.equal((await fetch(put, { method: "PUT", headers, body })).status, 412);
+    assert.deepEqual(await call("inspect_media_upload", inspect), { status: "uploaded" });
     assert.equal((await fetch(put.origin + put.pathname)).status, 403);
     await assert.rejects(call("save_post", { ...input, accountId: other.id }), /account/i);
     await assert.rejects(call("save_post", { ...input, mediaUrl: "https://example.test/clip.mp4" }), /media|upload/i);
     const scheduled = await call("save_post", input);
-    assert.deepEqual(scheduled.r2Media, [{ id: put.pathname.split("/").at(-1), kind: "video" }]);
+    assert.deepEqual(scheduled.r2Media.map(({ id, kind }) => ({ id, kind })), [{ id: put.pathname.split("/").at(-1), kind: "video" }]);
+    assert.match(scheduled.r2Media[0].locationId, /^[a-f0-9]{64}$/);
     assert.equal(scheduled.r2UploadExpiresAt, ticket.expiresAt);
     assert.equal((await call("save_post", input)).id, scheduled.id);
     await assert.rejects(call("save_post", { ...input, requestId: randomUUID() }), /upload.*(?:use|bound|attach)|already/i);
@@ -1674,14 +1679,18 @@ test("MCP publishes private R2 JPEG photos and mixed carousels in the selected o
     await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken] }), /at least|2|two/i);
     await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken, first.uploadToken] }),
       /separate copy/i);
+    const missing = await call("prepare_media_upload", { accountId: ig.id, contentType: "image/jpeg", sizeBytes: 16 });
+    await assert.rejects(call("save_post", { ...carouselInput, mediaUploadTokens: [first.uploadToken, missing.uploadToken] }),
+      /Slide 2.*Upload not found/i);
     await assert.rejects(call("save_post", { ...carouselInput, mediaUrls: [photo.url, first.url] }), /media|upload/i);
     const savedPhoto = await call("save_post", photoInput);
     const [savedCarousel, retry] = await Promise.all([call("save_post", carouselInput), call("save_post", carouselInput)]);
     assert.equal(retry.id, savedCarousel.id);
-    assert.deepEqual(savedPhoto.r2Media, [{ id: photo.id, kind: "image" }]);
-    assert.deepEqual(savedCarousel.r2Media, [
+    assert.deepEqual(savedPhoto.r2Media.map(({ id, kind }) => ({ id, kind })), [{ id: photo.id, kind: "image" }]);
+    assert.deepEqual(savedCarousel.r2Media.map(({ id, kind }) => ({ id, kind })), [
       { id: second.id, kind: "image" }, { id: video.id, kind: "video" }, { id: first.id, kind: "image" },
     ]);
+    assert.ok(savedCarousel.r2Media.every(({ locationId }) => locationId === savedPhoto.r2Media[0].locationId));
     await assert.rejects(call("save_post", { ...photoInput, requestId: randomUUID(), mediaUploadToken: first.uploadToken }),
       /already attached/i);
     assert.ok(!storage.requests.some(({ method }) => method === "DELETE"));

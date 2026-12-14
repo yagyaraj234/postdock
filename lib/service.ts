@@ -8,7 +8,7 @@ import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, status
 import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
-import { prepareR2Upload, r2UploadInput, readR2Upload, verifyR2Upload } from "./r2-media";
+import { inspectR2Upload, prepareR2Upload, r2UploadInput, readR2Upload, verifyR2Upload } from "./r2-media";
 import { wake } from "./queue";
 
 export const byId = z.object({ id: z.uuid() });
@@ -48,6 +48,20 @@ const mediaToken = z.string().min(1).max(2048);
 export async function prepareInstagramUpload(input: z.infer<typeof r2UploadInput> & { accountId: string }) {
   await requireAccount(input.accountId, "instagram", db);
   return prepareR2Upload(input);
+}
+export const inspectMediaUploadInput = z.strictObject({
+  accountId: z.uuid().toLowerCase(),
+  mediaUploadToken: mediaToken,
+});
+export async function inspectInstagramUpload({ accountId, mediaUploadToken }: z.infer<typeof inspectMediaUploadInput>) {
+  const upload = readR2Upload(mediaUploadToken, accountId);
+  await requireAccount(accountId, "instagram", db, { allowInactive: true });
+  return inspectR2Upload(upload);
+}
+function uploadError(error: unknown, kind: (typeof postKinds)[number], index: number): never {
+  if (kind === "carousel" && error instanceof InputError)
+    throw new InputError(`Slide ${index + 1}. ${error.message}`);
+  throw error;
 }
 export const postInput = z.object({
   revision,
@@ -113,9 +127,15 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (tokens.length && (channel !== "instagram" || !accountId || mediaUrl || mediaUrls ||
     (mediaUploadTokens ? kind !== "carousel" || mediaUploadToken : kind !== "image" && kind !== "video")))
     throw new InputError("Use one upload token for an Instagram photo or Reel, or ordered upload tokens for a carousel, without media URLs.");
-  const uploads = accountId ? tokens.map((token) => readR2Upload(token, accountId)) : [];
-  const uploadedMedia = uploads.map(({ id, contentType }) => ({
-    id, kind: contentType === "image/jpeg" ? "image" as const : "video" as const,
+  const uploads = accountId ? tokens.map((token, index) => {
+    try {
+      return readR2Upload(token, accountId);
+    } catch (error) {
+      uploadError(error, kind, index);
+    }
+  }) : [];
+  const uploadedMedia = uploads.map(({ id, contentType, locationId }) => ({
+    id, locationId, kind: contentType === "image/jpeg" ? "image" as const : "video" as const,
   }));
   if (kind !== "carousel" && uploadedMedia.some((media) => media.kind !== kind))
     throw new InputError("Use a JPEG upload for an image or a video upload for a Reel.");
@@ -197,7 +217,13 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   }
   if (action === "schedule" && (!scheduledAt || time.getTime() <= Date.now()))
     throw new InputError("Choose a future time with a timezone.");
-  for (const upload of uploads) await verifyR2Upload(upload);
+  for (const [index, upload] of uploads.entries()) {
+    try {
+      await verifyR2Upload(upload);
+    } catch (error) {
+      uploadError(error, kind, index);
+    }
+  }
   const [post] = await db.transaction(async (tx) => {
     if (accountId) await requireAccount(accountId, channel, tx);
     const r2Media = uploadedMedia.length ? uploadedMedia : retainedUpload;

@@ -58,8 +58,8 @@ export async function inspectInstagramUpload({ accountId, mediaUploadToken }: z.
   await requireAccount(accountId, "instagram", db, { allowInactive: true });
   return inspectR2Upload(upload);
 }
-function uploadError(error: unknown, kind: (typeof postKinds)[number], index: number): never {
-  if (kind === "carousel" && error instanceof InputError)
+function uploadError(error: unknown, carousel: boolean, index: number): never {
+  if (carousel && error instanceof InputError)
     throw new InputError(`Slide ${index + 1}. ${error.message}`);
   throw error;
 }
@@ -131,7 +131,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     try {
       return readR2Upload(token, accountId);
     } catch (error) {
-      uploadError(error, kind, index);
+      uploadError(error, kind === "carousel", index);
     }
   }) : [];
   const uploadedMedia = uploads.map(({ id, contentType, locationId }) => ({
@@ -221,7 +221,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     try {
       await verifyR2Upload(upload);
     } catch (error) {
-      uploadError(error, kind, index);
+      uploadError(error, kind === "carousel", index);
     }
   }
   const [post] = await db.transaction(async (tx) => {

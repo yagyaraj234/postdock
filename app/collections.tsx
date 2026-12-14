@@ -34,6 +34,7 @@ import {
 import { Empty, EmptyHeader, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Artwork, Icon } from "./art";
 import { channels, names, type Channel } from "../lib/channels";
+import { commentTriggerLabel } from "./comment-trigger";
 import type { Account, Rule } from "../lib/schema";
 
 export type Removal =
@@ -325,7 +326,7 @@ export function Automations({
       return { rule, name: account?.name ?? rule.accountId, status: ruleStatus(rule, account) };
     })
     .filter(({ rule: r, name }) =>
-      [name, r.keyword, r.mediaId || "All posts and Reels", r.dm, r.reply]
+      [name, commentTriggerLabel(r.keyword, r.trigger), r.mediaId || "All posts and Reels", r.dm, r.reply]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -352,7 +353,7 @@ export function Automations({
               </TableCell>
               <TableCell>
                 <Badge variant="secondary">
-                  <code className="whitespace-normal wrap-anywhere">{r.keyword}</code>
+                  <code className="whitespace-normal wrap-anywhere">{commentTriggerLabel(r.keyword, r.trigger)}</code>
                 </Badge>
               </TableCell>
               <TableCell>{r.mediaId || "All posts and Reels"}</TableCell>
@@ -379,7 +380,7 @@ export function Automations({
                 <RowActions
                   kind="rule"
                   edit={edit && (() => edit(r))}
-                  remove={() => remove({ action: "delete", id: r.id, revision: r.revision, name: r.keyword })}
+                  remove={() => remove({ action: "delete", id: r.id, revision: r.revision, name: commentTriggerLabel(r.keyword, r.trigger) })}
                 />
               </TableCell>
             </TableRow>

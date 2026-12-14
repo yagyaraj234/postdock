@@ -95,7 +95,7 @@ export async function POST(req: Request) {
   );
   if (manageReplies) tool(
     "set_instagram_comment_dm",
-    "Create, edit or pause a private reply rule for one published Instagram post. Supply accountId and postId from list_posts (Postdock UUID) or list_instagram_media (numeric ID). Set enabled only with approval. For a new rule provide a fresh requestId UUID, reused only for identical retries. To edit or pause, omit requestId and supply the id and revision reviewed in list_rules.",
+    "Create, edit or pause a private reply rule for one published Instagram post. Supply accountId and postId from list_posts (Postdock UUID) or list_instagram_media (numeric ID). Set trigger to {type: keywords, keywords: [...]}, {type: any_comment}, or supply a single keyword. Set enabled only with approval. For a new rule provide a fresh requestId UUID, reused only for identical retries. To edit or pause, omit requestId and supply the id and revision reviewed in list_rules.",
     commentDmInput.extend({ accountId }),
     setInstagramCommentDm,
   );
@@ -120,7 +120,7 @@ export async function POST(req: Request) {
     );
     tool(
       "save_rule",
-      "Create or replace an Instagram rule. Use a fresh requestId UUID to create. Reuse only for identical retries. For edits omit requestId and supply id and revision from list_rules. New top-level comments only. Keyword substring or * for all. Supply reply, dm or both. To enable, provide mediaId for one post or profileWide: true for all posts and Reels. Never send both.",
+      "Create or replace an Instagram rule. Use a fresh requestId UUID to create. Reuse only for identical retries. For edits omit requestId and supply id and revision from list_rules. New top-level comments only. Supply a trigger with type keywords and a keywords array, type any_comment, or a legacy keyword (* for all). Supply reply, dm or both. To enable, provide mediaId for one post or profileWide: true for all posts and Reels. Never send both.",
       ruleInput,
       saveRule,
     );

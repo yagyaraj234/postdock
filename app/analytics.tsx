@@ -1,5 +1,7 @@
 "use client";
 
+import { commentTriggerLabel } from "./comment-trigger";
+
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
@@ -198,7 +200,7 @@ function ReplyPerformance({ id }: { id: string }) {
                 <TableRow key={row.mediaId + "/" + row.ruleId}>
                   <TableCell>{row.mediaId ?? "Unattributed"}</TableCell>
                   <TableCell className="max-w-48 whitespace-normal wrap-anywhere">
-                    {row.keyword ?? (row.ruleId ? "Deleted or moved" : "Unattributed")}
+                    {row.keyword !== null ? commentTriggerLabel(row.keyword, row.trigger) : row.ruleId ? "Deleted or moved" : "Unattributed"}
                     {row.ruleId && <small className="block text-muted-foreground">{row.ruleId.slice(0, 8)}</small>}
                   </TableCell>
                   <TableCell>{row.matched}</TableCell>

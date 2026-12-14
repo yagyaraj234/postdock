@@ -47,6 +47,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DashboardLoading } from "./dashboard-loading";
+import { CommentTriggerFields, readCommentTrigger } from "./comment-trigger";
 import { MediaLibrary } from "./media-library";
 import { Icon } from "./art";
 import { Navigation } from "./navigation";
@@ -518,7 +519,7 @@ export function Dashboard(props: Props) {
           revision: rule?.revision,
           requestId: rule ? undefined : requestId,
           accountId: value("accountId"),
-          keyword: value("keyword"),
+          trigger: readCommentTrigger(form),
           mediaId,
           profileWide: enabled && !mediaId,
           dm: value("dm"),
@@ -808,16 +809,7 @@ export function Dashboard(props: Props) {
                         Connect Instagram
                       </Button>
                     )}
-                    <label>
-                      Keyword
-                      <Input
-                        name="keyword"
-                        required
-                        placeholder="Link"
-                        defaultValue={rule?.keyword}
-                      />
-                    </label>
-                    <small>Matches any part of a comment. Use * for all comments.</small>
+                    <CommentTriggerFields keyword={rule?.keyword} trigger={rule?.trigger} />
 
                     <label>
                       Public reply

@@ -350,7 +350,7 @@ test("reusing a request ID for different content cannot report a successful save
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const click = (page, name) => button(page, name).click();
 const field = (page, name) =>
-  name === "enabled" ? page.getByRole("switch") : page.locator(`[name="${name}"]`);
+  name === "enabled" ? page.getByRole("switch", { name: "Enable for new comments" }) : page.locator(`[name="${name}"]`);
 const tab = (page, name) =>
   page.getByRole("tablist", { name: "Post status" }).getByText(name).click();
 const row = (page, text) => page.locator("main article, main tbody tr").filter({ hasText: text });
@@ -2231,6 +2231,55 @@ test("published post comment DMs require verified ownership and a reviewed rule"
     ...input, postId: post.id, requestId: randomUUID(),
   });
   assert.equal(attached.mediaId, "701");
+});
+
+test("Instagram rules match multiple keywords once and let owners explicitly choose any comment", async (t) => {
+  const [a, b] = await instagramPair();
+  const trigger = { type: "keywords", keywords: ["Link", "Details"] };
+  const dm = "https://example.test/jobs";
+  const input = {
+    accountId: a.id, postId: "10177", trigger, dm, enabled: true, requestId: randomUUID(),
+  };
+  await assert.rejects(call("set_instagram_comment_dm", { ...input, keyword: "other" }), /trigger/i);
+  await assert.rejects(call("set_instagram_comment_dm", {
+    ...input, trigger: { type: "keywords", keywords: [] },
+  }), /keyword/i);
+  const rule = await call("set_instagram_comment_dm", input);
+  assert.deepEqual(rule.trigger, trigger);
+  assert.equal((await call("set_instagram_comment_dm", input)).id, rule.id);
+  await assert.rejects(call("set_instagram_comment_dm", {
+    ...input, trigger: { type: "any_comment" },
+  }), /request ID/i);
+  const legacy = await call("save_rule", {
+    accountId: b.id, requestId: randomUUID(), mediaId: "10177", keyword: "details", dm: "Other account", enabled: true,
+  });
+  assert.equal(legacy.keyword, "details");
+
+  const payload = event(a, { id: "937", text: "LINK and DETAILS" }, { id: "938", text: "DETAILS please" });
+  assert.equal((await webhook(payload, "{}")).status, 403);
+  await Promise.all([webhook(payload), webhook(payload)]);
+  const sent = () => deliveries().filter(({ recipient }) => recipient?.comment_id);
+  await eventually(() => sent().length === 2);
+  assert.deepEqual(sent().map(({ account, message, recipient }) => [account, message.text, recipient.comment_id]).sort(), [
+    ["101", dm, "937"], ["101", dm, "938"],
+  ]);
+
+  const page = await open(t);
+  await login(page);
+  await navigate(page, "Automations");
+  const accountRule = row(page, a.name);
+  await accountRule.getByText("Link, Details", { exact: true }).waitFor();
+  await click(accountRule, "Rule actions");
+  await page.getByRole("menuitem", { name: "Edit rule" }).click();
+  assert.equal(await field(page, "keyword").inputValue(), "Link\nDetails");
+  await page.getByRole("switch", { name: "Any comment" }).click();
+  await click(page, "Save rule");
+  await accountRule.getByText("Any comment", { exact: true }).waitFor();
+  const [updated] = (await call("list_rules")).filter(({ id }) => id === rule.id);
+  assert.deepEqual(updated.trigger, { type: "any_comment" });
+  assert.equal((await webhook(event(a, { id: "939", text: "Thank you!" }))).status, 200);
+  await eventually(() => sent().some(({ recipient }) => recipient.comment_id === "939"));
+  assert.deepEqual(sent().find(({ recipient }) => recipient.comment_id === "939").message, { text: dm });
 });
 
 test("a retried rule creation cannot duplicate, resume or recreate the automation", async () => {

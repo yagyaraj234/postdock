@@ -85,12 +85,17 @@ export const ruleRequests = pgTable("rule_requests", {
   requestHash: text("request_hash").notNull(),
   ruleId: uuid("rule_id").defaultRandom().notNull(),
 });
+export type CommentTrigger =
+  | { type: "keywords"; keywords: string[] }
+  | { type: "any_comment" };
+
 export const rules = pgTable("rules", {
   id: uuid().defaultRandom().primaryKey(),
   accountId: uuid("account_id")
     .notNull()
     .references(() => accounts.id),
   keyword: text().notNull(),
+  trigger: jsonb().$type<CommentTrigger>(),
   mediaId: text("media_id"),
   reply: text(),
   dm: text(),

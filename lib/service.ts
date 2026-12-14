@@ -3,12 +3,13 @@ import { z } from "zod";
 import { eq, and, desc, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
-import { posts, rules, ruleRequests, type Rule } from "./schema";
+import { posts, r2MediaDiscards, rules, ruleRequests, type Rule } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
 import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
 import { inspectR2Upload, prepareR2Upload, r2UploadInput, readR2Upload, verifyR2Upload } from "./r2-media";
+import { lockR2Media } from "./r2-recovery";
 import { wake } from "./queue";
 import { holdDeadline, missedScheduleReason } from "./missed-schedules";
 
@@ -236,9 +237,10 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
       ? new Date(Math.max(...uploads.map((upload) => +upload.expiresAt)))
       : retainedUpload ? previous?.r2UploadExpiresAt ?? null : null;
     if (mediaIds.length) {
-      // Lock in key order so overlapping carousels cannot deadlock or share objects.
-      for (const mediaId of [...mediaIds].sort())
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"r2:" + mediaId}, 0))`);
+      await lockR2Media(tx, mediaIds);
+      const [discarded] = await tx.select({ id: r2MediaDiscards.id }).from(r2MediaDiscards)
+        .where(inArray(r2MediaDiscards.id, mediaIds)).limit(1);
+      if (discarded) throw new InputError("This upload was discarded. Request a new upload.");
       const [attached] = await tx.select({ id: posts.id, requestId: posts.requestId }).from(posts)
         .where(and(id ? ne(posts.id, id) : undefined, or(...mediaIds.map((mediaId) =>
           sql`${posts.r2Media} @> ${JSON.stringify([{ id: mediaId }])}::jsonb`,
@@ -309,7 +311,12 @@ export function listPosts(input: z.input<typeof filters> = {}) {
 export async function cancelPost({ id, revision }: z.infer<typeof reviewed>, expectedAccountId?: string) {
   const [post] = await db
     .update(posts)
-    .set({ status: "cancelled", updatedAt: new Date(), retryAt: null, holdAfter: null, error: null })
+    .set({
+      status: "cancelled", updatedAt: new Date(), retryAt: null, holdAfter: null, error: null,
+      r2MediaRecoverable: sql`case when ${posts.channel} = 'instagram' and ${posts.r2Media} is not null
+        and ${posts.remoteId} is null and ${posts.instagramPublishStartedAt} is null then true
+        else ${posts.r2MediaRecoverable} end`,
+    })
     .where(and(
       eq(posts.id, id), eq(posts.revision, revision), inArray(posts.status, ["draft", "scheduled", "held"]),
       expectedAccountId ? and(eq(posts.accountId, expectedAccountId), inArray(posts.kind, postKinds)) : undefined,

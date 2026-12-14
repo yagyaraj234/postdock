@@ -4,6 +4,9 @@ import { z } from "zod";
 import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp-oauth";
 import { equal, InputError } from "../../lib/security";
 import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
+import {
+  discardMediaUpload, discardMediaUploadInput, recoverPostMedia, recoverPostMediaInput,
+} from "../../lib/r2-recovery";
 import { r2UploadInput } from "../../lib/r2-media";
 import { reconcileInstagramPublish } from "../../lib/delivery";
 import {
@@ -85,7 +88,7 @@ export async function POST(req: Request) {
   );
   tool(
     "list_posts",
-    "List 100 latest posts and reply deliveries, including errors and provider receipts. Use status held to find Instagram posts that missed their schedule. Use offset for more.",
+    "List 100 latest posts and reply deliveries, including errors, provider receipts and R2 cleanup progress. Use status held to find Instagram posts that missed their schedule. Use offset for more.",
     filters.extend({ accountId: postAccount }),
     listPosts,
   );
@@ -108,6 +111,20 @@ export async function POST(req: Request) {
     reviewed.extend({ accountId }).strict(),
     reconcileInstagramPublish,
   );
+  if (canSchedule) {
+    tool(
+      "recover_post_media",
+      "Move all private assets from a definitively unpublished Instagram post to a new private draft on the same account. Use the id, accountId and revision from list_posts and a fresh requestId UUID. Reuse it only for an identical retry. The resulting draft preserves the media order, caption and AI label setting. Schedule the draft separately when approved.",
+      recoverPostMediaInput.extend({ accountId }),
+      recoverPostMedia,
+    );
+    tool(
+      "discard_media_upload",
+      "Permanently remove an unattached private Instagram upload after its PUT URL expires and one additional minute passes. Use the original mediaUploadToken and accountId. Only discard with approval. If deletion fails, repeat with the same token. Keep tokens out of chat and logs.",
+      discardMediaUploadInput.extend({ accountId }),
+      discardMediaUpload,
+    );
+  }
   const canUploadMedia = canSchedule
     && process.env.STORAGE_BUCKET && process.env.AWS_ENDPOINT_URL_S3
     && process.env.AWS_REGION && process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY;

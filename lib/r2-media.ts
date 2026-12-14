@@ -24,16 +24,18 @@ const ticketInput = r2UploadInput.extend({
 
 export class R2StorageLocationError extends InputError {}
 
-function storage(id: string, expectedLocationId: string | null | undefined) {
+const newUpload = Symbol("new upload");
+
+function storage(id: string, expectedLocationId: string | typeof newUpload | undefined) {
   const { AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, STORAGE_BUCKET } = process.env;
   const endpoint = AWS_ENDPOINT_URL_S3 && appOrigin(AWS_ENDPOINT_URL_S3);
   if (!endpoint || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY || !AWS_REGION || !STORAGE_BUCKET)
     throw new InputError("Check the Cloudflare R2 configuration on the Postdock server.");
   if (!uuid.safeParse(id).success) throw new InputError("Invalid media ID.");
   const locationId = createHash("sha256").update(JSON.stringify([endpoint.origin, STORAGE_BUCKET, AWS_REGION])).digest("hex");
-  if (expectedLocationId === undefined)
+  if (expectedLocationId == null)
     throw new R2StorageLocationError("The original R2 storage location is unknown.");
-  if (expectedLocationId !== null && expectedLocationId !== locationId)
+  if (expectedLocationId !== newUpload && expectedLocationId !== locationId)
     throw new R2StorageLocationError("The R2 storage location changed. Restore the original configuration for this upload.");
   const client = new S3Client({
     endpoint: endpoint.origin,
@@ -51,7 +53,7 @@ export async function prepareR2Upload(input: z.infer<typeof r2UploadInput> & { a
   if (input.contentType === "image/jpeg" && input.sizeBytes > maxImageSize)
     throw new InputError("Instagram JPEG images must be 8 MB or smaller.");
   const id = randomUUID();
-  const { client, object, locationId } = storage(id, null);
+  const { client, object, locationId } = storage(id, newUpload);
   const signingDate = new Date(Math.floor(Date.now() / 1000) * 1000);
   const expiresAt = new Date(+signingDate + lifetime * 1000).toISOString();
   const uploadHeaders = {

@@ -23,6 +23,7 @@ export const accounts = pgTable(
     name: text().notNull(),
     token: text(),
     refreshToken: text("refresh_token"),
+    instagramConfigId: text("instagram_config_id"),
     initialFollowers: integer("initial_followers"),
     followersSince: timestamp("followers_since", { withTimezone: true }),
     refreshFailedAt: timestamp("refresh_failed_at", { withTimezone: true }),

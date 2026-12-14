@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { api, instagram } from "./providers";
+import { api, facebookGraph, type ProviderAccount } from "./providers";
 
 const metrics = ["views", "reach", "likes", "shares", "saved"] as const;
 const count = z.int().nonnegative();
@@ -10,13 +10,14 @@ const response = z.object({
   })),
 });
 
-export async function instagramInsights(token: string, mediaId: string) {
+export async function instagramInsights({ token, graph, externalId }: ProviderAccount, mediaId: string) {
   const id = z.string().regex(/^\d{1,50}$/).parse(mediaId);
+  const user = graph === facebookGraph ? externalId : "me";
   const [media, profile] = await Promise.all([
-    api(instagram + "/" + id + "/insights?metric=" + metrics.join(","), token)
+    api(graph + "/" + id + "/insights?metric=" + metrics.join(","), token)
       .then((result) => response.parse(result).data)
       .catch(() => null),
-    api(instagram + "/me?fields=followers_count", token)
+    api(graph + "/" + user + "?fields=followers_count", token)
       .then((result) => count.parse(result.followers_count))
       .catch(() => null),
   ]);

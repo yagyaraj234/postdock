@@ -59,7 +59,7 @@ export async function deliver(id: string) {
     preparation = await withAccountLock(accountId, async () => {
       const account = await activeAccount(accountId, post.channel);
       const [current] = await db.select({ id: posts.id }).from(posts).where(preparing);
-      if (current) return { ready: preparePublication(post, account.externalId, account.token) };
+      if (current) return { ready: preparePublication(post, account) };
     });
     if (!preparation) return;
   } catch (error) {

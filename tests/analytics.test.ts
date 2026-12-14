@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { instagramInsights } from "../lib/analytics";
+import { facebookGraph, instagram } from "../lib/providers";
+
+const account = { token: "test", externalId: "101", graph: instagram };
 
 test("Instagram analytics keep unavailable insights distinct from zero", async (t) => {
   const requests: URL[] = [];
@@ -16,9 +19,9 @@ test("Instagram analytics keep unavailable insights distinct from zero", async (
       ],
     });
   });
-  await assert.rejects(instagramInsights("test", "123/../me"));
+  await assert.rejects(instagramInsights(account, "123/../me"));
   assert.equal(requests.length, 0);
-  assert.deepEqual(await instagramInsights("test", "123"), {
+  assert.deepEqual(await instagramInsights(account, "123"), {
     Views: 314, Reach: null, Likes: null, Shares: null, Saves: 0, Followers: 82, failed: false,
   });
   assert.equal(requests.length, 2);
@@ -29,9 +32,10 @@ test("Instagram analytics keep unavailable insights distinct from zero", async (
 
 test("a denied media insights request leaves profile counts available", async (t) => {
   t.mock.method(globalThis, "fetch", async (url: string) =>
-    url.includes("/me?") ? Response.json({ followers_count: 0 }) : new Response(null, { status: 403 }),
+    url === facebookGraph + "/101?fields=followers_count"
+      ? Response.json({ followers_count: 0 }) : new Response(null, { status: 403 }),
   );
-  const metrics = await instagramInsights("test", "123");
+  const metrics = await instagramInsights({ ...account, graph: facebookGraph }, "123");
   assert.equal(metrics.failed, true);
   assert.equal(metrics.Followers, 0);
   assert.equal(metrics.Views, null);

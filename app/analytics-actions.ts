@@ -11,7 +11,7 @@ import { accounts, posts, rules } from "../lib/schema";
 export async function insights(accountId: string, mediaId: string) {
   if (!(await signedIn())) throw Error("Session expired.");
   const account = await activeAccount(z.uuid().parse(accountId), "instagram");
-  const metrics = await instagramInsights(account.token, mediaId);
+  const metrics = await instagramInsights(account, mediaId);
   const current = metrics.Followers;
   if (current === null) return { metrics, growth: null };
   const [baseline] = await db.update(accounts)

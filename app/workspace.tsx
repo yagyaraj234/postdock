@@ -355,6 +355,10 @@ export function Dashboard(props: Props) {
     }
     const platform = provider ? names[provider] : "Provider";
     if (flow === "success") setNotice("Account connected.");
+    else if (flow === "selection")
+      setNotice("Select exactly one Instagram account in Meta and try connecting again.");
+    else if (flow === "subscription")
+      setNotice("Instagram sign-in worked, but the account wasn't saved. Check the comments webhook and permissions in Meta, then reconnect.");
     else if (flow === "setup")
       setNotice(`${platform} sign-in isn't configured. Set the app ID and secret on the server, then restart Postdock.`);
     else if (flow === "denied")

@@ -74,6 +74,14 @@ test("restricted MCP advertises and accepts only permitted actions", async () =>
       await assert.rejects(call("save_post", draft), /not found/);
       continue;
     }
+    const { inputSchema } = result.tools.find(({ name }: { name: string }) => name === "save_post");
+    assert.deepEqual(Object.keys(inputSchema.properties).sort(), [
+      "accountId", "action", "body", "channel", "coverUploadToken", "coverUrl", "isAiGenerated",
+      "kind", "mediaUploadToken", "mediaUploadTokens", "mediaUrl", "mediaUrls", "requestId", "scheduledAt",
+      ...(scope === "schedule" ? ["id", "revision"] : []),
+    ].sort());
+    assert.equal(inputSchema.additionalProperties, false);
+    await assert.rejects(call("save_post", { ...draft, unexpected: true }), /Unrecognized/);
     await assert.rejects(call("save_post", { ...draft, action: "publish" }), /action/);
     if (scope === "draft") {
       await assert.rejects(call("save_post", { ...draft, id: other, revision: 1 }), /Unrecognized/);

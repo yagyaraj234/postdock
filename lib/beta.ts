@@ -80,7 +80,7 @@ export async function betaLogout() {
   jar.set(cookie, "", { path: "/beta", maxAge: 0 });
 }
 
-export async function betaWorkspace() {
+async function betaWorkspace() {
   if (!betaSecret()) return;
   const token = (await cookies()).get(cookie)?.value;
   if (!validToken(token)) return;

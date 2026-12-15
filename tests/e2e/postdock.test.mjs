@@ -3742,6 +3742,8 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await b.goto(base + "/beta");
   await signup(a, "a@example.test", "Hyderabad workspace", invite("b@example.test"));
   await a.getByRole("alert").waitFor();
+  // Let the error page hydrate before refilling the server-action form.
+  await a.waitForLoadState("networkidle");
   await signup(a, "a@example.test", "Hyderabad workspace", invite("a@example.test"));
   await a.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
   await signup(b, "b@example.test", "Bangalore workspace", invite("b@example.test"));
@@ -3779,4 +3781,15 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await a.getByText("No drafts yet.").waitFor();
   await b.reload();
   await b.getByText("Bangalore test draft", { exact: true }).waitFor();
+});
+
+test("beta route is unavailable when the invite secret is unset", async () => {
+  await stop();
+  try {
+    await start({ POSTDOCK_BETA_INVITE_SECRET: "" });
+    assert.equal((await fetch(base + "/beta")).status, 404);
+  } finally {
+    await stop();
+    await start();
+  }
 });

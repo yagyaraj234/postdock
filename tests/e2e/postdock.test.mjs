@@ -3727,9 +3727,25 @@ test("an Instagram edit that expires waiting for the post lock preserves the dra
 
 test("invited beta creators get separate drafts and no owner privileges", async (t) => {
   const { inviteCode } = await tsImport("../../lib/beta-credentials.ts", import.meta.url);
-  const a = await open(t);
   const b = await open(t);
-  const password = "test-only workspace password";
+  const context = await browser.newContext();
+  const errors = [];
+  context.on("weberror", (event) => errors.push(event.error().name));
+  t.after(async () => {
+    await context.close();
+    assert.deepEqual(errors, []);
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
+  );
+  context.setDefaultTimeout(5000);
+  const a = await context.newPage();
+  const password = "क".repeat(90);
+  async function signIn(email) {
+    await a.getByLabel("Email", { exact: true }).fill(email);
+    await a.getByLabel("Password", { exact: true }).fill(password);
+    await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  }
   async function signup(page, email, workspace, code) {
     await page.getByLabel("Invited email").fill(email);
     await page.getByLabel("Workspace name").fill(workspace);
@@ -3767,20 +3783,31 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   const cookie = (await a.context().cookies()).find((entry) => entry.name === "postdock_beta");
   assert.ok(cookie?.httpOnly);
   assert.equal(cookie.path, "/beta");
+  const stale = await context.newPage();
+  await stale.goto(base + "/beta");
+  await stale.getByLabel("Caption").fill("Only for Hyderabad");
   await a.getByRole("button", { name: "Sign out" }).click();
   await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
   assert.equal((await a.context().cookies()).some((entry) => entry.name === "postdock_beta"), false);
   await a.context().addCookies([cookie]);
   await a.reload();
   await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
-  await a.getByLabel("Email", { exact: true }).fill("a@example.test");
-  await a.getByLabel("Password", { exact: true }).fill(password);
-  await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  await signIn("b@example.test");
+  await a.getByRole("heading", { name: "Bangalore workspace" }).waitFor();
+  await stale.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
+  assert.equal(await stale.getByLabel("Caption").inputValue(), "Only for Hyderabad");
+  await stale.getByRole("button", { name: "Save draft" }).click();
+  await stale.getByRole("alert").filter({ hasText: "Your session changed" }).waitFor();
+  assert.equal(await stale.getByLabel("Caption").inputValue(), "");
+  await a.getByRole("button", { name: "Sign out" }).click();
+  await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
+  await signIn("a@example.test");
   await a.getByText("Hyderabad test draft", { exact: true }).waitFor();
   await a.getByRole("button", { name: "Delete draft" }).click();
   await a.getByText("No drafts yet.").waitFor();
   await b.reload();
   await b.getByText("Bangalore test draft", { exact: true }).waitFor();
+  assert.equal(await b.getByRole("listitem").count(), 1);
 });
 
 test("beta route is unavailable when the invite secret is unset", async () => {

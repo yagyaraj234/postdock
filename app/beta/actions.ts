@@ -19,9 +19,9 @@ export async function logout() {
   await betaLogout();
   redirect("/beta");
 }
-export async function saveDraft(form: FormData) {
-  const ok = await saveBetaDraft(field(form, "caption").trim());
-  redirect(ok ? "/beta" : "/beta?error=draft");
+export async function saveDraft(expectedWorkspaceId: string, form: FormData) {
+  const error = await saveBetaDraft(expectedWorkspaceId, field(form, "caption").trim());
+  redirect(error ? `/beta?error=${error}` : "/beta");
 }
 export async function removeDraft(form: FormData) {
   const ok = await deleteBetaDraft(field(form, "draft"));

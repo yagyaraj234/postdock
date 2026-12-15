@@ -10,6 +10,7 @@ const errors: Record<string, string> = {
   signup: "Could not create a workspace. Check the invite or sign in if you already joined.",
   login: "Could not sign in. Check your details or try again in a minute.",
   draft: "Could not change that draft.",
+  workspace: "Your session changed. The draft was not saved. Check your workspace before trying again.",
 };
 const label = "grid gap-1.5";
 const input = "rounded-md border bg-background px-3 py-2";
@@ -31,7 +32,7 @@ export default async function BetaPage({ searchParams }: { searchParams: Promise
       {message && <p role="alert">{message}</p>}
       {planner ? <>
         <form action={logout}><button className={input}>Sign out</button></form>
-        <form action={saveDraft} className={panel}>
+        <form action={saveDraft.bind(null, planner.id)} className={panel}>
           <label className={label}>Caption<textarea name="caption" className={input} maxLength={2200} required rows={4} /></label>
           <button className={button}>Save draft</button>
         </form>

@@ -216,11 +216,13 @@ Apply migrations `0015` through `0020` before starting this build. Older workers
 
 Run `npm run typecheck`, `npm test` and `npm run build`. After schema edits run `npm run db:generate` and review the SQL before migrating.
 
-The delivery test uses fake provider responses and **clears the instagram_comments, posts, rule_requests, rules and accounts tables in its test database**. Use a disposable local database named `postdock_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
+**Both the delivery and end-to-end tests erase data in the disposable local `postdock_test` database.** They clear all beta users, workspaces, sessions and drafts, along with accounts, posts, comments, rules, rule requests, MCP grants, refresh tokens and media discard records. Keep the beta instance on a separate database.
+
+The delivery test uses fake provider responses. Set `TEST_DATABASE_URL` to the local Postgres URL for `postdock_test`, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
 
 ### End-to-end tests
 
-Both database suites clear all comment IDs, accounts, posts, rule request IDs and rules in the disposable local `postdock_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
+Run the two database suites sequentially because they reset the same tables. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
 
 With Chrome installed and port 3487 free, run the following from the project root. Set `TEST_DATABASE_URL` to a local Postgres URL for `postdock_test` without query parameters before running these commands.
 
@@ -246,7 +248,8 @@ open the owner dashboard, connect social accounts, use MCP or manage replies.
    secret (for example, generate it with `openssl rand -hex 32`). Leave it
    unset on the existing owner instance. Without it, `/beta` is unavailable.
 2. On that instance, run `node --import tsx scripts/beta-invite.ts creator@example.com`.
-   Share the output privately with that email's owner. Each code is bound to
+   The configured `OWNER_EMAIL` is reserved and cannot receive an invite.
+   Share the output privately with the invited creator. Each code is bound to
    the normalized address, expires after 48 hours, and cannot provision a
    second workspace for an existing account. Rotating the secret invalidates
    unredeemed invites; it does not revoke existing sessions.

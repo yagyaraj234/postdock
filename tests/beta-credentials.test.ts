@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { betaEmail, inviteCode, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "../lib/beta-credentials";
 
@@ -17,6 +18,16 @@ test("beta invite binds normalized email, secret and expiry", () => {
   assert.equal(betaEmail("not an address"), undefined);
 });
 
+test("beta invite CLI rejects the normalized owner email without printing a code", () => {
+  const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/beta-invite.ts", " Owner@Example.test "], {
+    encoding: "utf8",
+    env: { NODE_ENV: "test", OWNER_EMAIL: "owner@example.test", POSTDOCK_BETA_INVITE_SECRET: secret },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /OWNER_EMAIL/);
+  assert.equal(result.stdout, "");
+});
+
 test("beta passwords are salted and verified without storing plaintext", async () => {
   const password = "synthetic test password";
   const stored = await passwordHash(password);
@@ -24,6 +35,12 @@ test("beta passwords are salted and verified without storing plaintext", async (
   assert.ok(await verifyPassword(password, stored));
   assert.ok(!(await verifyPassword("incorrect password", stored)));
   assert.ok(!(await verifyPassword(password)));
+});
+
+test("beta password limits match the form's UTF-16 length checks", () => {
+  assert.ok(validPassword("क".repeat(256)));
+  assert.ok(validPassword("🔑".repeat(6)));
+  assert.ok(!validPassword("🔑".repeat(129)));
   assert.ok(!validPassword("a".repeat(257)));
   assert.ok(!validPassword("too short"));
 });

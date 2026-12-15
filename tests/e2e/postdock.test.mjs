@@ -2513,6 +2513,38 @@ test("Analytics shows each pending action and distinguishes unavailable data fro
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
+test("Automations combines account, status and trigger filters with search on mobile", async (t) => {
+  const [a, b] = await instagramPair();
+  for (const [accountId, mediaId, keyword, enabled] of [
+    [a.id, "1011", "link", true],
+    [a.id, "1012", "*", true],
+    [a.id, "1013", "*", false],
+    [b.id, "2021", "*", true],
+  ]) {
+    await call("save_rule", { requestId: randomUUID(), accountId, mediaId, keyword, enabled, dm: "Details" });
+  }
+  const page = await open(t);
+  await login(page);
+  await navigate(page, "Automations");
+  await page.setViewportSize({ width: 375, height: 800 });
+  await pick(page, "Filter by account", a.name + " · " + a.externalId);
+  await page.getByText("3 of 4", { exact: true }).waitFor();
+  await pick(page, "Filter by status", "Active");
+  await page.getByText("2 of 4", { exact: true }).waitFor();
+  await page.getByRole("combobox", { name: "Filter by trigger" }).press("Enter");
+  await page.getByRole("option", { name: "Any comment" }).press("Enter");
+  await page.getByText("1 of 4", { exact: true }).waitFor();
+  await row(page, "1012").waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const search = page.getByLabel("Search rules");
+  await search.fill("2021");
+  await page.getByText("No matching rules.").waitFor();
+  await click(page, "Clear filters");
+  await page.getByText("4 of 4", { exact: true }).waitFor();
+  assert.equal(await search.inputValue(), "");
+  assert.equal(await page.locator("main tbody tr").count(), 4);
+});
+
 test("Instagram rule lifecycle keeps a manual media ID distinct from all posts when browsing", async (t) => {
   const [one, two] = await instagramPair();
   const page = await open(t);

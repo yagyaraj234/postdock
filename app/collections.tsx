@@ -119,6 +119,14 @@ function Columns({ labels }: { labels: string[] }) {
     </TableHeader>
   );
 }
+export function AccountOption({ account }: { account: Account }) {
+  return (
+    <SelectItem value={account.id}>
+      <span className="account-name">{account.name}</span>
+      <span className="shrink-0">· {account.externalId}</span>
+    </SelectItem>
+  );
+}
 export function accountStatus(a: Account) {
   return !a.connected
     ? "Disconnected"
@@ -286,6 +294,24 @@ export function Accounts({
   );
 }
 
+function RuleFilter({ label, value, onChange, children }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger aria-label={label}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" align="start">
+        <SelectGroup>{children}</SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function Automations({
   accounts,
   rules,
@@ -300,6 +326,9 @@ export function Automations({
   remove: (r: Removal) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [accountId, setAccountId] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [trigger, setTrigger] = useState("all");
   const profiles = accounts.filter((a) => a.channel === "instagram");
   const needsAccount = connect && !profiles.some((a) => accountStatus(a) === "Connected");
   if (!rules.length)
@@ -322,23 +351,53 @@ export function Automations({
         )}
       </Empty>
     );
+  const term = query.trim().toLowerCase();
+  const filtered = term || accountId !== "all" || statusFilter !== "all" || trigger !== "all";
   const rows = rules
     .map((rule) => {
       const account = accounts.find((a) => a.id === rule.accountId);
       return { rule, name: account?.name ?? rule.accountId, status: ruleStatus(rule, account) };
     })
-    .filter(({ rule: r, name }) =>
+    .filter(({ rule: r, name, status }) =>
+      (accountId === "all" || r.accountId === accountId) &&
+      (statusFilter === "all" || status === statusFilter) &&
+      (trigger === "all" || (r.trigger?.type ?? (r.keyword === "*" ? "any_comment" : "keywords")) === trigger) &&
       [name, commentTriggerLabel(r.keyword, r.trigger), r.mediaId || "All posts and Reels", r.dm, r.reply, ...(r.publicReplies ?? [])]
         .join(" ")
         .toLowerCase()
-        .includes(query.trim().toLowerCase()),
+        .includes(term),
     );
   return (
     <>
       <div className="tools">
         <SearchBox placeholder="Search rules" query={query} change={setQuery} />
+        <RuleFilter label="Filter by account" value={accountId} onChange={setAccountId}>
+          <SelectItem value="all">All accounts</SelectItem>
+          {profiles.map((a) => <AccountOption key={a.id} account={a} />)}
+        </RuleFilter>
+        <RuleFilter label="Filter by status" value={statusFilter} onChange={setStatusFilter}>
+          <SelectItem value="all">All statuses</SelectItem>
+          {["Active", "Paused", "Reconnect required", "Active · Renewal failed", "Account unavailable"].map((status) => (
+            <SelectItem key={status} value={status}>{status}</SelectItem>
+          ))}
+        </RuleFilter>
+        <RuleFilter label="Filter by trigger" value={trigger} onChange={setTrigger}>
+          <SelectItem value="all">All triggers</SelectItem>
+          <SelectItem value="any_comment">Any comment</SelectItem>
+          <SelectItem value="keywords">Keywords</SelectItem>
+        </RuleFilter>
+        {filtered && (
+          <Button variant="ghost" size="sm" onClick={() => {
+            setQuery("");
+            setAccountId("all");
+            setStatusFilter("all");
+            setTrigger("all");
+          }}>
+            <X /> Clear filters
+          </Button>
+        )}
         {needsAccount && <Button onClick={connect}>Reconnect Instagram</Button>}
-        <small>
+        <small aria-live="polite">
           {rows.length} of {rules.length}
         </small>
       </div>

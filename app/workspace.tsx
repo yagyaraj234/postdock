@@ -53,7 +53,7 @@ import { MediaLibrary } from "./media-library";
 import { Icon } from "./art";
 import { Navigation } from "./navigation";
 import { pageForPath, pageUrl, type Page } from "./dashboard-pages";
-import { accountStatus, type Removal } from "./collections";
+import { AccountOption, accountStatus, type Removal } from "./collections";
 import { change, media, planner } from "./actions";
 import { carouselLimit, channels, type Channel, names, postLimit, plannerTabs as tabs } from "../lib/channels";
 import type { Account, Post, Rule } from "../lib/schema";
@@ -72,15 +72,6 @@ export function add(d: Date, n: number) {
 }
 export function unconfirmed(p: Post) {
   return p.status === "failed" && /uncertain|interrupted|missing receipt/i.test(p.error ?? "");
-}
-
-export function AccountOption({ account }: { account: Account }) {
-  return (
-    <SelectItem value={account.id}>
-      <span className="account-name">{account.name}</span>
-      <span className="shrink-0">· {account.externalId}</span>
-    </SelectItem>
-  );
 }
 
 function AccountPicker({

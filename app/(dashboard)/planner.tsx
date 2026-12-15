@@ -19,8 +19,8 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { channels, names, plannerTabs as tabs } from "@/lib/channels";
 import { Artwork, Icon } from "../art";
 import { Batch } from "../batch";
-import { RowActions, SearchBox } from "../collections";
-import { AccountOption, add, dateLabel, unconfirmed, useDashboard } from "../workspace";
+import { AccountOption, RowActions, SearchBox } from "../collections";
+import { add, dateLabel, unconfirmed, useDashboard } from "../workspace";
 
 export function Planner() {
   const { accounts = [], active, busy, compose, duplicate, go, setRemoval, planner } = useDashboard();

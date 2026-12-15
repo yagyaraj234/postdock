@@ -342,7 +342,7 @@ export function Automations({
           {rows.length} of {rules.length}
         </small>
       </div>
-      <Table className="records">
+      <Table className="records md:max-lg:[&_tr>*]:px-2!">
         <Columns labels={["Account", "Keyword", "Target", "Replies", "Status"]} />
         <TableBody>
           {rows.map(({ rule: r, name, status }) => (
@@ -359,7 +359,7 @@ export function Automations({
                 </Badge>
               </TableCell>
               <TableCell>{r.mediaId || "All posts and Reels"}</TableCell>
-              <TableCell>
+              <TableCell className="w-1/3 *:truncate *:[contain:inline-size]">
                 {(r.publicReplies ?? (r.reply ? [r.reply] : [])).map((reply, i) => (
                   <p key={i}>
                     <small>Public · </small>

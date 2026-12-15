@@ -51,10 +51,11 @@ export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "c
     for (const [name, value] of [["media", url], ["cover", cover]]) {
       if (value === undefined) continue;
       try {
-        if (new URL(value).protocol !== "https:") throw Error();
+        if (new URL(value).protocol === "https:") continue;
       } catch {
-        fail(`Provide a public HTTPS ${name} URL.`);
+        // Malformed and non-HTTPS URLs use the same error.
       }
+      fail(`Provide a public HTTPS ${name} URL.`);
     }
     const key = JSON.stringify([accountId, time, body.trim(), kind, url]);
     if (seen.has(key)) fail("Duplicate delivery. Change the account, time or content.");

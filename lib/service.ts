@@ -23,7 +23,7 @@ function editTarget(id: string | undefined, revision: number | undefined, source
   return { id, revision, nextRevision: revision + 1 };
 }
 const keyword = z.string().trim().min(1).max(100);
-export const commentTrigger = z.discriminatedUnion("type", [
+const commentTrigger = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("keywords"),
     keywords: z.array(keyword.refine((value) => value !== "*", "Choose any_comment for all comments.")).min(1).max(20),
@@ -35,7 +35,7 @@ const messages = {
   reply: z.string().trim().min(1).max(1000).optional(),
   dm: z.string().trim().min(1).max(1000).optional(),
 };
-export const publicRepliesInput = z.array(messages.reply.unwrap()).max(publicReplyLimit).optional();
+const publicRepliesInput = z.array(messages.reply.unwrap()).max(publicReplyLimit).optional();
 function checkMessages(
   { reply, publicReplies, dm }: { reply?: string; publicReplies?: string[]; dm?: string },
   enabled: boolean,

@@ -10,6 +10,11 @@ export function betaEmail(value: string) {
   return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : undefined;
 }
 
+export function betaInviteEmail(value: string) {
+  const email = betaEmail(value);
+  return email === betaEmail(process.env.OWNER_EMAIL ?? "") ? undefined : email;
+}
+
 export function inviteCode(secret: string, email: string, expiry: number) {
   const mac = createHmac("sha256", secret).update(JSON.stringify(["beta-invite", email, expiry])).digest("hex");
   return `${expiry}.${mac}`;
@@ -23,7 +28,7 @@ export function validInvite(secret: string, email: string, code: string, now = D
 }
 
 export function validPassword(password: string) {
-  return password.length >= 12 && Buffer.byteLength(password) <= 256;
+  return password.length >= 12 && password.length <= 256;
 }
 
 function derive(password: string, salt: Buffer) {

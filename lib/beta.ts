@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { cookies } from "next/headers";
-import { betaEmail, betaSecret, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "./beta-credentials";
+import { betaEmail, betaInviteEmail, betaSecret, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "./beta-credentials";
 import { db } from "./db";
 import { appOrigin } from "./origin";
 import { betaDrafts, betaSessions, betaUsers, betaWorkspaces } from "./schema";
@@ -41,8 +41,8 @@ async function startSession(userId: string) {
 
 export async function betaSignup(rawEmail: string, password: string, name: string, code: string) {
   const secret = betaSecret();
-  const email = betaEmail(rawEmail);
-  if (!secret || !email || email === betaEmail(process.env.OWNER_EMAIL ?? "") ||
+  const email = betaInviteEmail(rawEmail);
+  if (!secret || !email ||
       !validPassword(password) || !name || name.length > 80 ||
       !validInvite(secret, email, code)) return false;
   return limited(async () => {
@@ -98,14 +98,14 @@ export async function betaPlanner() {
   const drafts = await db.select({ id: betaDrafts.id, caption: betaDrafts.caption })
     .from(betaDrafts).where(eq(betaDrafts.workspaceId, workspace.id))
     .orderBy(desc(betaDrafts.createdAt), desc(betaDrafts.id)).limit(50);
-  return { name: workspace.name, drafts };
+  return { id: workspace.id, name: workspace.name, drafts };
 }
 
-export async function saveBetaDraft(caption: string) {
+export async function saveBetaDraft(expectedWorkspaceId: string, caption: string) {
   const workspace = await betaWorkspace();
-  if (!workspace || !caption || caption.length > 2200) return false;
+  if (!workspace || workspace.id !== expectedWorkspaceId) return "workspace";
+  if (!caption || caption.length > 2200) return "draft";
   await db.insert(betaDrafts).values({ workspaceId: workspace.id, caption });
-  return true;
 }
 
 export async function deleteBetaDraft(id: string) {

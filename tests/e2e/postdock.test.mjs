@@ -38,6 +38,7 @@ const environment = {
   INSTAGRAM_APP_ID: "instagram",
   INSTAGRAM_CONFIG_ID: "",
   INSTAGRAM_INSIGHTS: "true",
+  POSTDOCK_BETA_INVITE_SECRET: secret(),
   INSTAGRAM_APP_SECRET: secret(),
   INSTAGRAM_API_VERSION: "v25.0",
   LINKEDIN_APP_ID: "linkedin",
@@ -443,7 +444,7 @@ async function chooseAction(page, name) {
 let browser;
 after(async () => browser?.close());
 async function open(t, timezoneId = "Asia/Kolkata") {
-  browser ??= await chromium.launch({ channel: "chrome" });
+  browser ??= await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" });
   const page = await browser.newPage({
     timezoneId,
     reducedMotion: "reduce",
@@ -3722,4 +3723,60 @@ test("an Instagram edit that expires waiting for the post lock preserves the dra
     release.resolve();
     await sql.end();
   }
+});
+
+test("invited beta creators get separate drafts and no owner privileges", async (t) => {
+  const { inviteCode } = await tsImport("../../lib/beta-credentials.ts", import.meta.url);
+  const a = await open(t);
+  const b = await open(t);
+  const password = "test-only workspace password";
+  async function signup(page, email, workspace, code) {
+    await page.getByLabel("Invited email").fill(email);
+    await page.getByLabel("Workspace name").fill(workspace);
+    await page.getByLabel("Invite code").fill(code);
+    await page.getByLabel("New password").fill(password);
+    await page.getByRole("button", { name: "Create workspace" }).click();
+  }
+  const invite = (email) => inviteCode(environment.POSTDOCK_BETA_INVITE_SECRET, email, Date.now() + 60_000);
+  await a.goto(base + "/beta");
+  await b.goto(base + "/beta");
+  await signup(a, "a@example.test", "Hyderabad workspace", invite("b@example.test"));
+  await a.getByRole("alert").waitFor();
+  await signup(a, "a@example.test", "Hyderabad workspace", invite("a@example.test"));
+  await a.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
+  await signup(b, "b@example.test", "Bangalore workspace", invite("b@example.test"));
+  await b.getByRole("heading", { name: "Bangalore workspace" }).waitFor();
+
+  await a.getByLabel("Caption").fill("Hyderabad test draft");
+  await a.getByRole("button", { name: "Save draft" }).click();
+  await a.getByText("Hyderabad test draft", { exact: true }).waitFor();
+  await b.reload();
+  await b.getByText("No drafts yet.").waitFor();
+  await b.getByLabel("Caption").fill("Bangalore test draft");
+  await b.getByRole("button", { name: "Save draft" }).click();
+  await b.getByText("Bangalore test draft", { exact: true }).waitFor();
+  await a.reload();
+  assert.equal(await a.getByText("Bangalore test draft", { exact: true }).count(), 0);
+
+  await a.goto(base);
+  await a.getByRole("button", { name: "Open workspace", exact: true }).waitFor();
+  assert.equal((await a.request.post(base + "/mcp")).status(), 401);
+  await a.goto(base + "/beta");
+  const cookie = (await a.context().cookies()).find((entry) => entry.name === "postdock_beta");
+  assert.ok(cookie?.httpOnly);
+  assert.equal(cookie.path, "/beta");
+  await a.getByRole("button", { name: "Sign out" }).click();
+  await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
+  assert.equal((await a.context().cookies()).some((entry) => entry.name === "postdock_beta"), false);
+  await a.context().addCookies([cookie]);
+  await a.reload();
+  await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
+  await a.getByLabel("Email", { exact: true }).fill("a@example.test");
+  await a.getByLabel("Password", { exact: true }).fill(password);
+  await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  await a.getByText("Hyderabad test draft", { exact: true }).waitFor();
+  await a.getByRole("button", { name: "Delete draft" }).click();
+  await a.getByText("No drafts yet.").waitFor();
+  await b.reload();
+  await b.getByText("Bangalore test draft", { exact: true }).waitFor();
 });

@@ -232,3 +232,30 @@ npm run typecheck && npm test && npm run build && npm run test:e2e
 ```
 
 The end-to-end suite starts its own production server, signs in with a temporary owner, exercises the UI in headless Chrome and calls the MCP endpoint with the SDK. It stops and restarts that server to test delivery recovery. Provider responses and OAuth consent are simulated. No real account credentials or live publications are needed.
+
+## Draft-only SaaS beta
+
+The owner dashboard remains single-owner and public signup stays off. This
+first SaaS slice adds a separate private preview at `/beta`: invited creators
+can sign up, sign in and save or remove their own caption drafts. These drafts
+are separate from the owner queue and cannot publish. The beta session cannot
+open the owner dashboard, connect social accounts, use MCP or manage replies.
+
+1. Use a **separate test instance and database**. Apply migration 0021 and set
+   `POSTDOCK_BETA_INVITE_SECRET` to an independent lowercase 32-byte hex
+   secret (for example, generate it with `openssl rand -hex 32`). Leave it
+   unset on the existing owner instance. Without it, `/beta` is unavailable.
+2. On that instance, run `node --import tsx scripts/beta-invite.ts creator@example.com`.
+   Share the output privately with that email's owner. Each code is bound to
+   the normalized address, expires after 48 hours, and cannot provision a
+   second workspace for an existing account. Rotating the secret invalidates
+   unredeemed invites; it does not revoke existing sessions.
+3. Check two fresh browser contexts: join with distinct invitations, save a
+   draft in each, refresh, and verify each only shows its own draft. Sign out
+   and back in, and verify the existing owner sign-in and MCP still require
+   their own credentials.
+
+Do not use this mode for public signup. Before an external beta, add shared
+abuse controls and account recovery. Social connections, publishing, uploads,
+rules and API access need their own workspace authorization and provider
+verification before beta users can access them. No existing data is moved.

@@ -163,3 +163,32 @@ export const mcpOAuthRefreshTokens = pgTable("mcp_oauth_refresh_tokens", {
   grantId: uuid("grant_id").notNull().references(() => mcpOAuthGrants.id, { onDelete: "cascade" }),
   usedAt: time("used_at"),
 }, (t) => [index().on(t.grantId)]);
+
+// The draft-only SaaS beta intentionally does not share owner tables or jobs.
+export const betaWorkspaces = pgTable("beta_workspaces", {
+  id: uuid().defaultRandom().primaryKey(),
+  name: text().notNull(),
+});
+export const betaUsers = pgTable("beta_users", {
+  id: uuid().defaultRandom().primaryKey(),
+  email: text().notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  workspaceId: uuid("workspace_id").notNull().unique()
+    .references(() => betaWorkspaces.id, { onDelete: "cascade" }),
+});
+export const betaSessions = pgTable("beta_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => betaUsers.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+export const betaDrafts = pgTable(
+  "beta_drafts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").notNull()
+      .references(() => betaWorkspaces.id, { onDelete: "cascade" }),
+    caption: text().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index().on(t.workspaceId, t.createdAt)],
+);

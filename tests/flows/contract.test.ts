@@ -36,9 +36,14 @@ test("legacy rule and direct flow preview the same private and public replies", 
 test("a scoped preview rejects another profile without editing saved rules", async () => {
   const { id: accountId } = await profile();
   const { id: other } = await profile("102");
+  const rule = await call("save_rule", {
+    requestId: crypto.randomUUID(), accountId, keyword: "work", mediaId: "124",
+    dm: "Local offer", enabled: true,
+  });
   process.env.MCP_ACCOUNT_IDS = accountId;
   try {
     const before = await call("list_rules");
+    assert.ok(before.some((r: { id: string }) => r.id === rule.id));
     await assert.rejects(call("preview_flow", { accountId, flow: direct(other) }), /account/i);
     await assert.rejects(call("preview_flow", { accountId: other, flow: direct(other) }), /outside MCP/i);
     assert.deepEqual(await call("list_rules"), before);
@@ -135,5 +140,46 @@ test("starter flows require a deliberate target before preview", async () => {
     await assert.rejects(call("preview_flow", { accountId, flow }), /target/);
     const result = await call("preview_flow", { accountId, flow: { ...flow, scope: { type: "profile" } } });
     assert.equal(result.dm, sample === "direct" ? "Thanks for your comment!" : "Reply to get the link.");
+  }
+});
+
+test("strict follow checks cannot release the offer through a negative or unknown exit", async () => {
+  const { id: accountId } = await profile();
+  const flow = conversation(accountId);
+  const check = { id: "check", type: "follow", strict: true };
+  const prompt = { id: "prompt", type: "message", text: "Please follow this profile, then reply again." };
+  const preview = (no: string, unknown: string, message = prompt, extra: object[] = []) =>
+    call("preview_flow", { accountId, flow: {
+      ...flow,
+      nodes: [...flow.nodes, check, ...([no, unknown].includes("stop") ? [{ id: "stop", type: "end" }] : []),
+        ...([no, unknown].includes("prompt") ? [message] : [])],
+      edges: [
+        flow.edges[0], { from: "response", exit: "reply", to: "check" },
+        { from: "check", exit: "yes", to: "offer" },
+        { from: "check", exit: "no", to: no }, { from: "check", exit: "unknown", to: unknown }, ...extra,
+      ],
+    } });
+  assert.equal((await preview("prompt", "stop")).dm, "Hyderabad");
+  await assert.rejects(preview("prompt", "offer"), /check.*unknown/i);
+  await assert.rejects(preview("offer", "stop"), /check.*no/i);
+  await assert.rejects(preview("prompt", "stop", { ...prompt, text: "https://example.test/job" }), /check.*no/i);
+  await assert.rejects(preview("prompt", "stop", prompt, [{ from: "prompt", exit: "next", to: "offer" }]), /check.*no/i);
+});
+
+test("opener preview renders the reviewed labels and links without URL.parse", async () => {
+  const { id: accountId } = await profile();
+  const flow = direct(accountId);
+  const links = [{ label: "Apply", url: "https://example.test/job" }];
+  const preview = () => call("preview_flow", { accountId, flow: {
+    ...flow, nodes: [{ ...flow.nodes[0], links }],
+  } });
+  const expected = "Hyderabad\nApply: https://example.test/job";
+  assert.equal((await preview()).dm, expected);
+  const parse = URL.parse;
+  try {
+    Reflect.deleteProperty(URL, "parse");
+    assert.equal((await preview()).dm, expected);
+  } finally {
+    URL.parse = parse;
   }
 });

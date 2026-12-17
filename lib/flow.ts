@@ -43,6 +43,15 @@ export function nextNode(flow: Flow, id: string, exit: FlowExit) {
   return flow.nodes.find((n) => n.id === edge?.to);
 }
 
+export function renderMessage(node: Extract<FlowNode, { type: "message" }>) {
+  return [node.text, ...(node.links ?? []).map(({ label, url }) => label + ": " + url)].join("\n");
+}
+
+export function previewOpener(flow: Flow) {
+  const entry = flow.nodes.find((node) => node.id === flow.entry);
+  return { dm: entry?.type === "message" ? renderMessage(entry) : null, publicReplies: flow.publicReplies ?? [] };
+}
+
 export function validateFlow(flow: Flow, accountId: string) {
   const issues: { nodeId?: string; message: string }[] = [];
   if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
@@ -60,7 +69,8 @@ export function validateFlow(flow: Flow, accountId: string) {
     if (node.type === "message") {
       if (!node.text.trim()) issues.push({ nodeId: node.id, message: "Enter a message." });
       for (const link of node.links ?? []) {
-        const url = URL.parse(link.url);
+        let url;
+        try { url = new URL(link.url); } catch { /* Report invalid links at this step. */ }
         if (!link.label.trim() || url?.protocol !== "https:" || url.username || url.password)
           issues.push({ nodeId: node.id, message: "Add a label and a public HTTPS link." });
       }
@@ -86,6 +96,18 @@ export function validateFlow(flow: Flow, accountId: string) {
       issues.push({ nodeId: to, message: "Another DM requires a qualifying response." });
     if (nodes.get(to)?.type === "wait" && nodes.get(from)?.type !== "message")
       issues.push({ nodeId: to, message: "Wait requires a message." });
+  }
+  for (const node of flow.nodes) {
+    if (node.type !== "follow" || !node.strict) continue;
+    const unknown = nextNode(flow, node.id, "unknown");
+    if (unknown && unknown.type !== "end")
+      issues.push({ nodeId: node.id, message: "The unknown exit must wait for a verified follow." });
+    const no = nextNode(flow, node.id, "no");
+    if (!no || no.type === "end") continue;
+    const after = nextNode(flow, no.id, "next");
+    if (no.type !== "message" || no.links?.length || /:\/\/|[\w-]+\.[a-z]{2,}/i.test(no.text)
+      || (after && after.type !== "end") || nextNode(flow, node.id, "yes")?.id === no.id)
+      issues.push({ nodeId: node.id, message: "Use only one plain text prompt on the no exit." });
   }
   const active = new Set<string>();
   const seen = new Set<string>();
@@ -122,6 +144,20 @@ export function legacyFlow(rule: Rule): Flow {
     nodes: [rule.dm ? { id: "open", type: "message", text: rule.dm } : { id: "open", type: "end" }],
     edges: [],
   };
+}
+
+// Callers supply enabled candidates for a single account in newest-first order.
+export function matchRule<T extends Rule | { flow: Flow }>(newestFirst: T[], mediaId: string, comment: string) {
+  const text = comment.toLowerCase();
+  let fallback: T | undefined;
+  for (const candidate of newestFirst) {
+    const { scope, trigger } = "flow" in candidate ? candidate.flow : legacyFlow(candidate);
+    if (trigger.type === "keywords" && !trigger.keywords.some((value) => text.includes(value.toLowerCase())))
+      continue;
+    if (scope.type === "media" && scope.mediaId === mediaId) return candidate;
+    if (scope.type === "profile") fallback ??= candidate;
+  }
+  return fallback;
 }
 
 export function sampleFlow(accountId: string, mode: "direct" | "conversation"): Flow {

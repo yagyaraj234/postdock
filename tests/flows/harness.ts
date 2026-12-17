@@ -5,7 +5,7 @@ import { resetDatabase, testDatabaseUrl } from "../database.mjs";
 const secret = () => randomBytes(32).toString("hex");
 Object.assign(process.env, {
   DATABASE_URL: testDatabaseUrl(process.env.TEST_DATABASE_URL).href,
-  APP_URL: "http://127.0.0.1:3467", POSTDOCK_SIMULATION: "1", INSTAGRAM_APP_ID: "123",
+  APP_URL: "http://127.0.0.1:3467", POSTDOCK_SIMULATION: "1", POSTDOCK_SIMULATE_STRICT_POLICY: "1", INSTAGRAM_APP_ID: "123",
   MCP_TOKEN: secret(), MCP_SCOPE: "full", ACCOUNT_KEY: secret(),
   INSTAGRAM_APP_SECRET: secret(), INSTAGRAM_VERIFY_TOKEN: secret(), INSTAGRAM_CONFIG_ID: "",
 });

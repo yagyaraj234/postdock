@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { flowSchema, legacyFlow, sampleFlow, validateFlow } from "../../lib/flow";
+import { flowSchema, legacyFlow, previewOpener, sampleFlow, validateFlow } from "../../lib/flow";
 import { db } from "../../lib/db";
 import { z } from "zod";
 import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp-oauth";
@@ -125,8 +125,7 @@ export async function POST(req: Request) {
       }
       const [issue] = validateFlow(flow, accountId);
       if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
-      const entry = flow.nodes.find((node) => node.id === flow.entry);
-      return { dm: entry?.type === "message" ? entry.text : null, publicReplies: flow.publicReplies ?? [] };
+      return previewOpener(flow);
     },
   );
   const canSchedule = scope === "schedule" || scope === "full";

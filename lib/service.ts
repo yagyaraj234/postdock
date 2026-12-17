@@ -3,7 +3,7 @@ import { z } from "zod";
 import { eq, and, desc, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { postPage } from "./planner";
-import { posts, r2MediaDiscards, rules, ruleRequests, type Post, type Rule } from "./schema";
+import { posts, r2MediaDiscards, rules, ruleRequests, type Post } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
 import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
@@ -452,15 +452,7 @@ export async function setInstagramCommentDm(input: z.infer<typeof commentDmInput
 export function listRules() {
   return db.select().from(rules).orderBy(desc(rules.createdAt));
 }
-export function matchRule(newestFirst: Rule[], mediaId: string, comment: string) {
-  const text = comment.toLowerCase();
-  const eligible = newestFirst.filter(({ keyword, trigger }) => {
-    if (trigger?.type === "any_comment") return true;
-    const keywords = trigger?.keywords ?? [keyword];
-    return keywords.some((value) => value === "*" || text.includes(value.toLowerCase()));
-  });
-  return eligible.find((rule) => rule.mediaId === mediaId) ?? eligible.find((rule) => !rule.mediaId);
-}
+export { matchRule } from "./flow";
 export async function deleteRule({ id, revision }: z.infer<typeof reviewed>) {
   const [rule] = await db.delete(rules)
     .where(and(eq(rules.id, id), eq(rules.revision, revision)))

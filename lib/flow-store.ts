@@ -91,24 +91,29 @@ export async function manageFlow(input: FlowCommand) {
     if (action === "copy" || (action === "save" && !id)) {
       if (!name || !requestId) throw new InputError("Use a name and fresh requestId for a new flow.");
       const destination = destinationId ?? accountId;
+      const identity = action === "copy" ? [accountId, id, revision, destination, name] : [accountId, name, draft];
+      const requestHash = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+      const retry = () => tx.select({ id: flows.id }).from(flows)
+        .where(and(eq(flows.accountId, destination), eq(flows.requestId, requestId), eq(flows.requestHash, requestHash)));
       let template = draft;
       if (action === "copy") {
         if (!destinationId || !id || !revision || draft)
           throw new InputError("Supply the source id, revision and destinationId.");
         await requireAccount(destinationId, "instagram", tx);
         const [source] = await tx.select({ draft: flows.draft }).from(flows).where(target).for("share");
-        if (!source) throw new InputError(stale);
+        if (!source) {
+          const [original] = await retry();
+          if (!original) throw new InputError(stale);
+          return { flows: await listFlows(destination, tx, original.id) };
+        }
         template = copiedDraft(source.draft, destinationId);
       } else if (revision) throw new InputError("Omit revision for a new flow.");
       if (!template || template.accountId !== destination) throw new InputError("Provide a draft for this account.");
-      const identity = action === "copy" ? [accountId, id, revision, destination, name] : [accountId, name, draft];
-      const requestHash = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
       const [created] = await tx.insert(flows).values({
         accountId: destination, name, draft: template, requestId, requestHash,
         copyReviewedRevision: action === "copy" ? 0 : null,
       }).onConflictDoNothing({ target: flows.requestId }).returning({ id: flows.id });
-      const [original] = created ? [created] : await tx.select({ id: flows.id }).from(flows)
-        .where(and(eq(flows.accountId, destination), eq(flows.requestId, requestId), eq(flows.requestHash, requestHash)));
+      const original = created ?? (await retry())[0];
       if (!original) throw new InputError("This request ID belongs to a different flow.");
       return { flows: await listFlows(destination, tx, original.id) };
     }

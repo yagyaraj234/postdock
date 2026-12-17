@@ -109,3 +109,16 @@ test("copying a conversation strips reminder destinations even on a private draf
   const copy = await manage(source, "copy", { ...ref(saved), destinationId, name: "Blr", requestId: crypto.randomUUID() });
   assert.equal(copy.draft.reminders.unclickedLink.text, "Apply now");
 });
+
+test("a retried copy returns the original destination draft after the source changes", async () => {
+  const { id: source } = await profile("208");
+  const { id: destinationId } = await profile("209");
+  const first = await create(source, "20877");
+  const fields = { ...ref(first), destinationId, name: "Bangalore", requestId: crypto.randomUUID() };
+  const copy = await manage(source, "copy", fields);
+  await manage(source, "save", { ...ref(first), name: "New offer", draft: first.draft });
+  const edited = await manage(destinationId, "save", { ...ref(copy), name: "Reviewed offer", draft: copy.draft });
+  assert.deepEqual(await manage(source, "copy", fields), edited);
+  assert.deepEqual((await call("manage_flow", { accountId: destinationId, action: "list" })).flows, [edited]);
+  await assert.rejects(manage(source, "copy", { ...fields, requestId: crypto.randomUUID() }), /stale/i);
+});

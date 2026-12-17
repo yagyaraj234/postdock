@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { questionPrompt, flowSchema, nextNode, postPath, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
+import { questionPrompt, flowSchema, inboxTarget, nextNode, postPath, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
 import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
@@ -206,6 +206,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   }, [dirty]);
 
   function check() {
+    if (invalid?.path[1] === "cooldownSeconds") return document.getElementById("flow-cooldown")?.focus();
     if (invalid?.path[1] === "exclusions" || flow.trigger.exclusions?.some(k => !k.trim()))
       return document.getElementById("flow-exclusions")?.focus();
     if (invalid?.path[0] === "trigger") return document.getElementById("flow-keywords")?.focus();
@@ -223,7 +224,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
     const target = typeof link === "number" && link >= 0 ? field + node?.id + "-" + link :
       node ? "message-" + node.id :
       (flow.scope.type === "permalink" && !postPath(flow.scope.permalink)) ||
-      flow.scope.type === "unset" || (flow.scope.type === "media" && !/^\d+$/.test(flow.scope.mediaId)) ? "flow-media" :
+      flow.scope.type === "unset" || ((flow.scope.type === "media" || flow.scope.type === "share") && !/^\d+$/.test(flow.scope.mediaId)) ? "flow-media" :
       flow.trigger.type === "keywords" && (!flow.trigger.keywords.length || flow.trigger.keywords.some(k => !k.trim() || k.trim() === "*"))
         ? "flow-keywords" : "reply-" + flow.publicReplies?.findIndex(r => !r.trim());
     const fieldElement = document.getElementById(target);
@@ -269,8 +270,8 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
           </div>
           <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
             <div className="grid min-w-0 content-start gap-3">
-              {(flow.scope.type !== "story" || !!flow.publicReplies?.length) && <PublicReplies flow={flow} update={update} />}
-              {(flow.scope.type !== "story" || flow.includeThreads || flow.oncePerPost || flow.publicCap || flow.recovery) &&
+              {(!inboxTarget(flow.scope) || !!flow.publicReplies?.length) && <PublicReplies flow={flow} update={update} />}
+              {(!inboxTarget(flow.scope) || flow.includeThreads || flow.oncePerPost || flow.publicCap || flow.recovery) &&
                 <FlowPublic account={account} flow={flow} update={update} />}
               {visual ? <FlowCanvas flow={flow} onChange={update} /> : <Guided flow={flow} update={update} showVisual={() => setVisual(true)} />}
               <Reminders flow={flow} update={update} />
@@ -280,6 +281,8 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
         </fieldset>
         <div className="grid gap-1">
           <strong>{!saved?.active ? "Private draft" : saved.enabled ?
+            saved.active.scope.type === "dm" ? "Active for incoming DMs" :
+            saved.active.scope.type === "share" ? "Active for shares of post " + saved.active.scope.mediaId :
             saved.active.scope.type === "story" ? "Active for new Story events" :
             saved.active.scope.type === "next" ? saved.nextMediaId ? "Active for new comments on post " + saved.nextMediaId :
               "Waiting for the next eligible publication." :

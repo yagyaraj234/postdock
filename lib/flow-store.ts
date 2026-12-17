@@ -12,7 +12,7 @@ import { nextMediaId, resolvePermalink } from "./flow-target";
 import { checkDraftMedia, requireRichMedia } from "./flow-rich";
 import { copiedDraft } from "./flow-library";
 import { db } from "./db";
-import { flowSchema, validateFlow, type Flow } from "./flow";
+import { flowSchema, inboxTarget, validateFlow, type Flow } from "./flow";
 import { flowRuns, flows, flowVersions, posts } from "./schema";
 import { InputError } from "./security";
 
@@ -74,11 +74,17 @@ export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: 
     .orderBy(desc(flowVersions.createdAt), desc(flows.id)).for("share", { of: flows });
 }
 
+function requireDMSupport(flow: Flow) {
+  if ((flow.scope.type === "dm" || flow.scope.type === "share") && !instagramSimulation())
+    throw new InputError("Incoming DM and share triggers are unverified. Only simulation is available.");
+}
+
 export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
   checkTrackedLength(flow);
+  requireDMSupport(flow);
   if (flow.nodes.some(node => node.type === "question") && !instagramSimulation())
     throw new InputError("Audience questions are available in simulation only.");
-  const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = flow.scope.type === "story"
+  const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = inboxTarget(flow.scope)
     ? ["messages", "typedReplies", "consent", "textOpener"] : ["comments", "textOpener"];
   if (flow.scope.type === "story") requireStorySupport();
   if (flow.recovery) required.push("rejection", "typedReplies", "consent");
@@ -130,9 +136,10 @@ export async function manageFlow(input: FlowCommand) {
     if (!flow) throw new InputError("Publish a version before resuming.");
     const [issue] = validateFlow(flow, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+    requireDMSupport(flow);
     if (flow.scope.type === "story") await verifyStory(accountId, flow.scope.storyId);
     if (flow.scope.type === "permalink") resolved = await resolvePermalink(accountId, flow.scope.permalink);
-    if (flow.scope.type === "media") await verifyInstagramMedia(accountId, flow.scope.mediaId);
+    if (flow.scope.type === "media" || flow.scope.type === "share") await verifyInstagramMedia(accountId, flow.scope.mediaId);
   }
   return db.transaction(async (tx) => {
     await requireAccount(accountId, "instagram", tx, { allowInactive: true });

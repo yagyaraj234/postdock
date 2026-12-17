@@ -6,6 +6,8 @@ import { StoryTarget } from "./flow-story";
 import type { Flow } from "../lib/flow";
 
 export function scopeLabel(scope: Flow["scope"]) {
+  if (scope.type === "dm") return "Incoming DM";
+  if (scope.type === "share") return "Shared post " + scope.mediaId;
   if (scope.type === "story") return scope.event === "mention" ? "Story mentions" :
     (scope.storyId ? "Story " + scope.storyId : "Any eligible Story") + " · " + scope.event;
   if (scope.type === "next") return "Next publication";
@@ -17,27 +19,49 @@ export function scopeLabel(scope: Flow["scope"]) {
 
 export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) => void }) {
   const { scope, trigger } = flow;
-  const label = scope.type === "story" ? "Story trigger" : "Comment trigger";
+  const label = scope.type === "dm" ? "DM trigger" : scope.type === "share" ? "Share trigger" : scope.type === "story" ? "Story trigger" : "Comment trigger";
   return (
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
       <div className="grid min-w-0 content-start gap-2">
         Target scope
         <Select value={scope.type === "unset" ? "media" : scope.type}
           onValueChange={v => update({ ...flow, scope: v === "story" ? { type: v, event: "reply" } :
+            v === "dm" ? { type: v } : v === "share" ? { type: v, mediaId: "" } :
             v === "permalink" ? { type: v, permalink: "" } :
             v === "profile" || v === "attachment" || v === "next" ? { type: v } : { type: "unset" } })}>
-          <SelectTrigger className="w-full" aria-label="Target scope"><SelectValue /></SelectTrigger>
+          {/* Anchor focus before the portal opens after Publish re-enables the dialog. */}
+          <SelectTrigger className="w-full" aria-label="Target scope"
+            onPointerDownCapture={e => { if (e.pointerType === "mouse" && e.button === 0) e.currentTarget.focus(); }}><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="media">One post or Reel</SelectItem>
             <SelectItem value="attachment">Upcoming post</SelectItem>
             <SelectItem value="next">Next publication</SelectItem>
             <SelectItem value="permalink">Instagram permalink</SelectItem>
+            <SelectItem value="dm">Incoming DM</SelectItem>
+            <SelectItem value="share">Shared post or Reel</SelectItem>
             <SelectItem value="story">Instagram Story</SelectItem>
             <SelectItem value="profile">All posts and Reels</SelectItem>
           </SelectContent>
         </Select>
         {scope.type === "story" ? <StoryTarget accountId={flow.accountId} scope={scope}
           update={scope => update({ ...flow, scope })} /> :
+          scope.type === "dm" ? <>
+            <small>Simulation only. Waiting conversations and keywords take priority over a catch-all.</small>
+            {trigger.type === "any_comment" && <>
+              <label>Catch-all cooldown in seconds
+                <Input type="number" id="flow-cooldown" min={1} max={86400} value={scope.cooldownSeconds ?? 86400}
+                  onChange={e => update({ ...flow, scope: { ...scope, cooldownSeconds: Number(e.target.value) } })} />
+              </label>
+              <small>Wait 1 to 86400 seconds per person on this profile. Account pacing still applies.</small>
+            </>}
+          </> :
+          scope.type === "share" ? <>
+            <label>Shared post ID
+              <Input id="flow-media" inputMode="numeric" maxLength={100} value={scope.mediaId}
+                onChange={e => update({ ...flow, scope: { ...scope, mediaId: e.target.value } })} />
+            </label>
+            <small>Simulation only. Choose your own post or Reel shared directly to this profile.</small>
+          </> :
           scope.type === "profile" ? <small>Every post and Reel on this profile can start the flow.</small> :
           scope.type === "attachment" ? <small>Attach this version in Planner or Bulk schedule. Replies start after publication.</small> :
           scope.type === "next" ? <small>Bind once to the next confirmed Postdock publication on this profile.
@@ -63,7 +87,7 @@ export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) 
         })}>
           <SelectTrigger className="w-full" aria-label={label}><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="any_comment">{scope.type === "story" ? "Any " + scope.event : "Any comment"}</SelectItem>
+            <SelectItem value="any_comment">{scope.type === "dm" ? "Any DM" : scope.type === "share" ? "Any share of this post" : scope.type === "story" ? "Any " + scope.event : "Any comment"}</SelectItem>
             <SelectItem value="keywords">Keywords</SelectItem>
           </SelectContent>
         </Select>

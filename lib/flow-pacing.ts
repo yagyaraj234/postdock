@@ -185,7 +185,8 @@ export async function markHandled(post: Post) {
       .innerJoin(accounts, eq(accounts.id, flowEvents.accountId))
       .innerJoin(posts, and(eq(posts.runId, flowRuns.id), eq(posts.id, post.id), eq(posts.status, "published")))
       .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.runId, runId),
-        eq(flowEvents.kind, "response"), gt(flowEvents.expiresAt, new Date()), activeCredential(),
+        inArray(flowEvents.kind, ["response", "dm", "dm_catchall", "share", "story_reply", "story_mention", "story_reaction"]),
+        gt(flowEvents.expiresAt, new Date()), activeCredential(),
         lte(flowEvents.createdAt, posts.replyStartedAt)))
       .orderBy(desc(flowEvents.createdAt)).limit(1);
     if (!response?.pacing?.markRead || !readSupported(response) || response.data?.readClaimed) return;

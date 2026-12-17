@@ -5,6 +5,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { scenarioSchema, simulateFlow } from "../../lib/flow-simulation";
 import { flowSchema, legacyFlow, previewOpener, sampleFlow, validateFlow } from "../../lib/flow";
 import { listFlowAttachments } from "../../lib/flow-attachment";
+import { verifyAd } from "../../lib/flow-ads";
 import { verifyStory } from "../../lib/flow-story";
 import { resolvePermalink } from "../../lib/flow-target";
 import { flowCommand, manageFlow } from "../../lib/flow-store";
@@ -145,13 +146,14 @@ export async function POST(req: Request) {
       const [issue] = validateFlow(flow, accountId);
       if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
       if (flow.scope.type === "permalink") await resolvePermalink(accountId, flow.scope.permalink);
+      if (flow.scope.type === "ad") await verifyAd(accountId, flow.scope.adId);
       if (flow.scope.type === "story") await verifyStory(accountId, flow.scope.storyId);
       return previewOpener(flow);
     },
   );
   if (manageReplies) tool(
     "manage_flow",
-    "Manage Instagram flows for one account. Inspect queue health with action pacing. Save reviewed limits with setPacing, revision and pacing. Zero disables each limit. Mark read is simulated only. Copy with source accountId, id, revision, destinationId, name and fresh requestId. Save the new target and links, then explicitly review them with action review, destination accountId, id and revision. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause, archive or restore disabled. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused. In simulation only, preview_misses takes an active flow id, revision and one mediaId. Review eligible comment IDs and exclusions from the latest 250 signed comments per profile. Only with explicit approval use recover_misses with those same inputs and the returned confirmation within ten minutes. Use report with optional id, versionId, mediaId, from and through (inclusive UTC start dates) for outcomes and estimated clicks per eligible person.",
+    "Manage Instagram flows for one account. Use action ads to list simulated creatives and consented reply conversion receipts. Attribution is unknown. Inspect queue health with action pacing. Save reviewed limits with setPacing, revision and pacing. Zero disables each limit. Mark read is simulated only. Copy with source accountId, id, revision, destinationId, name and fresh requestId. Save the new target and links, then explicitly review them with action review, destination accountId, id and revision. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause, archive or restore disabled. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused. In simulation only, preview_misses takes an active flow id, revision and one mediaId. Review eligible comment IDs and exclusions from the latest 250 signed comments per profile. Only with explicit approval use recover_misses with those same inputs and the returned confirmation within ten minutes. Use report with optional id, versionId, mediaId, from and through (inclusive UTC start dates) for outcomes and estimated clicks per eligible person.",
     flowCommand.extend({ accountId, destinationId: accountId.optional() }),
     manageFlow,
   );

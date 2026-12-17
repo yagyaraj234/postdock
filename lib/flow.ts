@@ -29,6 +29,7 @@ const reminder = z.strictObject({
   text: z.string().max(1000),
 });
 const terms = z.array(z.string().max(100)).max(20);
+export const adDisclosure = "Reply YES TRACK to share this reply as an ad conversion. Any other reply continues privately.";
 export const flowSchema = z.strictObject({
   version: z.literal(1),
   accountId: z.uuid().toLowerCase(),
@@ -38,6 +39,9 @@ export const flowSchema = z.strictObject({
     z.strictObject({ type: z.literal("next") }),
     z.strictObject({ type: z.literal("profile") }),
     z.strictObject({ type: z.literal("share"), mediaId: z.string().max(100) }),
+    z.strictObject({ type: z.literal("ad"), event: z.enum(["comment", "referral"]), adId: z.string().max(100),
+      conversion: z.literal("consented_reply").optional().describe("Requires a wait after an opener containing: " + adDisclosure),
+    }),
     z.strictObject({ type: z.literal("dm"), cooldownSeconds: z.int().positive().max(86400).optional() }),
     z.strictObject({ type: z.literal("story"), event: z.enum(["reply", "reaction", "mention"]), storyId: z.string().regex(/^\d{1,100}$/).optional() }),
     z.strictObject({ type: z.literal("attachment") }),
@@ -120,18 +124,20 @@ export function postPath(link: string) {
 const containsLink = /:\/\/|[\w-]+\.[a-z]{2,}/i;
 
 export function inboxTarget(scope: Flow["scope"]) {
-  return scope.type === "story" || scope.type === "dm" || scope.type === "share";
+  return (scope.type === "ad" && scope.event === "referral") || scope.type === "story" || scope.type === "dm" || scope.type === "share";
 }
 
 export function validateFlow(flow: Flow, accountId: string) {
   const issues: { nodeId?: string; message: string }[] = [];
+  const conversion = flow.scope.type === "ad" && flow.scope.conversion;
   if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
   if (inboxTarget(flow.scope)) {
     if (flow.publicReplies?.length || flow.includeThreads || flow.recovery || flow.publicCap || flow.oncePerPost)
-      issues.push({ message: "Remove comment settings before publishing a Story, DM or share flow." });
+      issues.push({ message: "Remove comment settings before publishing a Story, DM, ad referral or share flow." });
     if (flow.scope.type === "story" && flow.scope.event === "mention" && flow.scope.storyId)
       issues.push({ message: "A mention comes from another profile’s Story. Remove the selected Story." });
   }
+  if (flow.scope.type === "ad" && !/^\d+$/.test(flow.scope.adId)) issues.push({ message: "Select a verified ad." });
   if (flow.scope.type === "unset") issues.push({ message: "Select an explicit target." });
   if (flow.scope.type === "permalink" && !postPath(flow.scope.permalink))
     issues.push({ message: "Enter an Instagram permalink for a post or Reel." });
@@ -179,6 +185,8 @@ export function validateFlow(flow: Flow, accountId: string) {
     }
     if (node.type === "message") {
       const texts = variants(node);
+      if ((!conversion || node.id !== flow.entry) && texts.some(text => text.includes(adDisclosure)))
+        issues.push({ nodeId: node.id, message: "Remove the ad conversion disclosure from messages without conversion reporting." });
       if (texts.some(text => !text.trim())) issues.push({ nodeId: node.id, message: "Enter a message." });
       if (texts.some(invalidVariable) || node.links?.some(link => /\{\{|\}\}/.test(link.label + " " + link.url)))
         issues.push({ nodeId: node.id, message: "Use {{name|there}} or {{profile|us}} as separate words in message text only. Give each variable a plain fallback of 1–60 characters." });
@@ -204,6 +212,9 @@ export function validateFlow(flow: Flow, accountId: string) {
     if (!nodes.has(to)) issues.push({ nodeId: from, message: "Missing target " + to });
   }
   const entry = nodes.get(flow.entry);
+  if (conversion && (entry?.type !== "message" ||
+      variants(entry).some(text => !text.endsWith(adDisclosure)) || nextNode(flow, flow.entry, "next")?.type !== "wait" || flow.recovery))
+    issues.push({ nodeId: flow.entry, message: "End the opener with the ad conversion disclosure and wait for a reply. Disable recovery." });
   if (entry?.type === "end" && !flow.publicReplies?.length)
     issues.push({ nodeId: entry.id, message: "Add a message or a public reply." });
   if (entry?.type === "wait") issues.push({ nodeId: entry.id, message: "Wait requires an opener." });

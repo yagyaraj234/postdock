@@ -1,3 +1,4 @@
+import { matchAd, verifyAd } from "./flow-ads";
 import { personalize } from "./flow-variation";
 import { eq } from "drizzle-orm";
 import { accounts } from "./schema";
@@ -16,6 +17,7 @@ const minute = z.number().int().nonnegative().optional();
 export const scenarioSchema = z.strictObject({
   mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID.").optional(),
   comment: z.string().max(2200),
+  ad: z.strictObject({ event: z.enum(["referral", "comment"]), adId: z.string().regex(/^\d{1,100}$/) }).optional(),
   dmEvent: z.enum(["dm", "share"]).optional(),
   storyEvent: z.enum(["reply", "reaction", "mention"]).optional(),
   events: z.array(z.discriminatedUnion("type", [
@@ -159,8 +161,10 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   const story = draft?.scope.type === "story" ? draft.scope : undefined;
   const event = scenario.storyEvent ?? story?.event;
   const dm = scenario.dmEvent ?? (draft?.scope.type === "share" || draft?.scope.type === "dm" ? draft.scope.type : undefined);
-  if (dm && event) throw new InputError("Choose one incoming event.");
-  const mediaId = dm === "dm" ? "dm" : event === "mention" ? "mention" : scenario.mediaId ?? story?.storyId ??
+  const ad = scenario.ad ?? (draft?.scope.type === "ad" ? draft.scope : undefined);
+  if ((ad && (dm || event || scenario.mediaId)) || (dm && event)) throw new InputError("Choose one incoming event.");
+  if (draft?.scope.type === "ad" && ad?.adId !== draft.scope.adId) await verifyAd(accountId, draft.scope.adId);
+  const mediaId = ad ? (await verifyAd(accountId, ad.adId)).mediaId : dm === "dm" ? "dm" : event === "mention" ? "mention" : scenario.mediaId ?? story?.storyId ??
     (draft?.scope.type === "media" || draft?.scope.type === "share" ? draft.scope.mediaId : undefined);
   if (!mediaId) throw new InputError("Enter a numeric sample media ID.");
   if (dm === "share") {
@@ -177,11 +181,17 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
       throw new InputError("Flow unavailable for this account.");
   }
   if (draft) candidates.unshift({ id: "draft", flow: draft });
-  const winner = dm ? matchDM(candidates, comment.trim(), dm === "share" ? mediaId : undefined) :
+  const winner = ad ? matchAd(candidates, ad.event, ad.adId, ad.event === "referral" ? comment.trim() : comment) :
+    dm ? matchDM(candidates, comment.trim(), dm === "share" ? mediaId : undefined) :
     event ? matchStory(candidates, event, mediaId, comment) : matchRule(candidates, mediaId, comment);
   const skipped = candidates.filter((item) => item !== winner).map((item) => ({
     id: item.id,
-    reason: dm ? skippedDM(item.flow, dm, comment.trim(), mediaId, winner?.flow)
+    reason: ad || item.flow.scope.type === "ad"
+      ? !ad || item.flow.scope.type !== "ad" || item.flow.scope.event !== ad.event ? "Different event."
+      : item.flow.scope.adId !== ad.adId ? "Different ad."
+      : ad.event === "referral" && (!comment.trim() || /^(stop|unsubscribe|opt out)$/i.test(comment.trim())) ? "No eligible incoming DM."
+      : matchAd([item], ad.event, ad.adId, comment) ? "Newer match takes priority." : triggerDecision(item.flow.trigger, comment).reason
+      : dm ? skippedDM(item.flow, dm, comment.trim(), mediaId, winner?.flow)
       : item.flow.scope.type === "share" || item.flow.scope.type === "dm" ? "Different event."
       : item.flow.scope.type === "story" ? (
       item.flow.scope.event !== event ? "Different event."
@@ -201,7 +211,7 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
     simulated: true,
     winner: winner ? {
       id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type,
-      reason: dm && winner.flow.trigger.type === "any_comment" ? dm === "share" ? "Matching share." : "Any incoming DM."
+      reason: ad ? "Matching ad " + ad.event + "." : dm && winner.flow.trigger.type === "any_comment" ? dm === "share" ? "Matching share." : "Any incoming DM."
         : event && winner.flow.trigger.type === "any_comment"
         ? "Any Story " + event + "." : triggerDecision(winner.flow.trigger, comment).reason,
     } : null,

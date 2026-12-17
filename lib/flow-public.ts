@@ -1,3 +1,4 @@
+import { matchAd } from "./flow-ads";
 import { randomInt } from "node:crypto";
 import { and, count, eq, gt, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import { matchRule, nextNode, previewOpener } from "./flow";
@@ -7,10 +8,12 @@ import { requireFlowCapabilities } from "./flow-store";
 import { accounts, flowEvents, flowRuns, flowVersions, posts, type Post } from "./schema";
 import { InputError } from "./security";
 
-export type Comment = { id: string; text: string; media: { id: string }; from: { id: string; username?: string }; parent_id?: string | null };
+export type Comment = { adId?: string | null; id: string; text: string; media: { id: string }; from: { id: string; username?: string }; parent_id?: string | null };
 
 export function commentWinner(c: Comment, matches: Awaited<ReturnType<typeof activeCandidates>>) {
-  return matchRule(c.parent_id ? matches.filter(m => m.flow.includeThreads) : matches, c.media.id, c.text);
+  const eligible = c.parent_id ? matches.filter(m => m.flow.includeThreads) : matches;
+  if (c.adId !== undefined) return c.adId ? matchAd(eligible, "comment", c.adId, c.text) : undefined;
+  return matchRule(eligible, c.media.id, c.text);
 }
 
 // The caller holds the account row lock from eligibility checks through enqueue.

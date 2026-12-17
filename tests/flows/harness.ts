@@ -24,6 +24,10 @@ before(async () => {
   await resetDatabase(db.$client);
   const subscriptions = new Map<string, string[]>();
   mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.includes("/me/assigned_instagram_accounts?")) {
+      const id = new Headers(init.headers).get("Authorization")!.slice(-3);
+      return Response.json({ data: [{ id, username: "user" + id }] });
+    }
     if (url.includes("/me?")) {
       const id = new Headers(init.headers).get("Authorization")!.slice(-3);
       return Response.json({ user_id: id, username: "user" + id });

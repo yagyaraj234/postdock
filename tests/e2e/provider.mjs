@@ -47,6 +47,11 @@ globalThis.fetch = async (input, options = {}) => {
       record({ path });
       return json({ success: true });
     }
+    if (path === "/v27.0/303/subscribed_apps" && !body && auth.endsWith("-ads"))
+      return json({ data: [{
+        id: process.env.INSTAGRAM_APP_ID,
+        subscribed_fields: ["comments", "messages", "messaging_postbacks"],
+      }] });
     if (path === "/v27.0/303/media")
       return json({
         data: [{

@@ -1,3 +1,4 @@
+import { recordConversion } from "./flow-ads";
 import { acceptAnswer, eraseAnswers, knownAnswer } from "./flow-audience";
 import { followCheckLimit, questionPrompt, nextNode, renderMessage, type Flow, type FlowNode } from "./flow";
 import { createHash } from "node:crypto";
@@ -33,7 +34,8 @@ export async function stopParticipant(tx: FlowTransaction, accountId: string, pa
 export async function consumeResponse(tx: FlowTransaction, run: typeof flowRuns.$inferSelect, flow: Flow) {
   if (typeof run.state.sentAt !== "number" || +run.expiresAt <= Date.now()) return false;
   // A response during a rate-limited attempt cannot qualify the subsequent retry.
-  const [response] = await tx.select({ id: flowEvents.eventId, expiresAt: flowEvents.expiresAt })
+  const [response] = await tx.select({ id: flowEvents.eventId, expiresAt: flowEvents.expiresAt,
+    adConsent: sql<boolean>`${flowEvents.data}->>'adConsent' = 'true'`, body: posts.body, nodeId: posts.nodeId })
     .from(flowEvents).innerJoin(posts, and(
       eq(posts.runId, flowEvents.runId), eq(posts.status, "published"),
       sql`${posts.id}::text = ${flowEvents.data}->>'postId'`,
@@ -46,6 +48,8 @@ export async function consumeResponse(tx: FlowTransaction, run: typeof flowRuns.
   if (!response?.expiresAt) return false;
   await tx.update(flowEvents).set({ kind: "response", data: null })
     .where(and(eq(flowEvents.accountId, run.accountId), eq(flowEvents.eventId, response.id)));
+  if (response.adConsent && response.nodeId === flow.entry)
+    await recordConversion(tx, run, flow, response.body);
   const current = flow.nodes.find(n => n.id === run.nodeId);
   if (current?.type === "question") {
     const result = await acceptAnswer(tx, run, current, response.id);

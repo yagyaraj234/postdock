@@ -1,3 +1,4 @@
+import { matchAd, readReferral, simulatedAds } from "./flow-ads";
 import { and, eq, inArray, gt } from "drizzle-orm";
 import { z } from "zod";
 import { requireInstagramCapabilities } from "./accounts";
@@ -47,6 +48,8 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     throw error;
   }
   const input = { accountId, eventId, participantId: sender.id, timestamp };
+  const adId = readReferral(event);
+  if (adId !== undefined && (!adId || story || !message?.text || message.attachments !== undefined || message.reply_to)) return;
   if (story && message) {
     const mediaId = story.storyId;
     if (await optedOut(tx, accountId, sender.id)) return;
@@ -64,6 +67,13 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     .for("update", { of: flowRuns });
   const expectsReply = candidates.some(({ run, flow }) => run.status === "waiting" ||
     run.state.promptFor || nextNode(flow, run.nodeId, "next")?.type === "wait");
+  if (adId && message) {
+    if (expectsReply || await optedOut(tx, accountId, sender.id)) return;
+    const winner = matchAd(await publishedFlows(accountId, tx, new Date(timestamp)), "referral", adId, message.text);
+    const ad = simulatedAds(profileId).find(item => item.id === adId);
+    if (winner && ad) return startInbound(tx, input, winner, "ad_referral", ad.mediaId);
+    return;
+  }
   if (!expectsReply) {
     if (message && !message.reply_to) return startDM(tx, input, message.text, shared);
     return;
@@ -98,7 +108,8 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     if (!message) return;
     await stageAnswer(tx, run, question, eventId, message.text);
   }
-  await tx.update(flowEvents).set({ kind: "pending", runId: run.id, nodeId: waitId, data: { postId, quoted } })
+  const adConsent = flow.scope.type === "ad" && flow.scope.conversion && /^YES TRACK$/i.test(message?.text ?? "");
+  await tx.update(flowEvents).set({ kind: "pending", runId: run.id, nodeId: waitId, data: { postId, quoted, adConsent: adConsent || undefined } })
     .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, eventId)));
   if (!early && await consumeResponse(tx, run, flow)) return true;
   // A terminal answer still needs its expiry scheduled.

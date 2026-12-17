@@ -1,3 +1,4 @@
+import { adConversions, listAds, verifyAd } from "./flow-ads";
 import { exportHistory } from "./flow-exports";
 import { checkTrackedLength } from "./flow-clicks";
 import { createHash } from "node:crypto";
@@ -28,7 +29,7 @@ export type Pacing = z.infer<typeof pacingSchema>;
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories", "pacing", "setPacing", "preview_misses", "recover_misses", "report", "exports"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "ads", "stories", "pacing", "setPacing", "preview_misses", "recover_misses", "report", "exports"]),
   pacing: pacingSchema.optional(),
   confirmation: z.string().min(1).max(32768).optional(),
   mediaId: z.string().regex(/^\d+$/).max(64).optional(),
@@ -83,6 +84,7 @@ function requireDMSupport(flow: Flow) {
 export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
   checkTrackedLength(flow);
   requireDMSupport(flow);
+  if (flow.scope.type === "ad") await verifyAd(flow.accountId, flow.scope.adId, tx);
   if (flow.nodes.some(node => node.type === "question") && !instagramSimulation())
     throw new InputError("Audience questions are available in simulation only.");
   const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = inboxTarget(flow.scope)
@@ -115,6 +117,7 @@ export async function manageFlow(input: FlowCommand) {
     return { flows: [], recovery: await recoverComments(accountId, id, revision, mediaId, confirmation) };
   }
   if (mediaId || confirmation) throw new InputError("Use mediaId and confirmation only for missed comments.");
+  if (action === "ads") return { flows: [], ads: await listAds(accountId), conversions: await adConversions(accountId) };
   if (action === "exports") return { flows: [], exports: await exportHistory(accountId) };
   if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
   if (action === "save" && draft?.accountId === accountId) await checkDraftMedia(draft);
@@ -139,6 +142,7 @@ export async function manageFlow(input: FlowCommand) {
     const [issue] = validateFlow(flow, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
     requireDMSupport(flow);
+    if (action === "review" && flow.scope.type === "ad") await verifyAd(accountId, flow.scope.adId);
     if (flow.scope.type === "story") await verifyStory(accountId, flow.scope.storyId);
     if (flow.scope.type === "permalink") resolved = await resolvePermalink(accountId, flow.scope.permalink);
     if (flow.scope.type === "media" || flow.scope.type === "share") await verifyInstagramMedia(accountId, flow.scope.mediaId);

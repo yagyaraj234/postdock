@@ -163,6 +163,7 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   const dm = scenario.dmEvent ?? (draft?.scope.type === "share" || draft?.scope.type === "dm" ? draft.scope.type : undefined);
   const ad = scenario.ad ?? (draft?.scope.type === "ad" ? draft.scope : undefined);
   if ((ad && (dm || event || scenario.mediaId)) || (dm && event)) throw new InputError("Choose one incoming event.");
+  if (draft?.scope.type === "ad" && ad?.adId !== draft.scope.adId) await verifyAd(accountId, draft.scope.adId);
   const mediaId = ad ? (await verifyAd(accountId, ad.adId)).mediaId : dm === "dm" ? "dm" : event === "mention" ? "mention" : scenario.mediaId ?? story?.storyId ??
     (draft?.scope.type === "media" || draft?.scope.type === "share" ? draft.scope.mediaId : undefined);
   if (!mediaId) throw new InputError("Enter a numeric sample media ID.");

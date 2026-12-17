@@ -166,3 +166,27 @@ test("ad simulation selects only the chosen creative and event, without disclosi
     delete process.env.MCP_ACCOUNT_IDS;
   }
 });
+
+test("both opener variants must disclose the ad conversion before publication", async () => {
+  const nodes = [
+    { id: "open", type: "message", text: "A. " + disclosure, alternate: "B" },
+    { id: "wait", type: "wait" }, { id: "offer", type: "message", text: "Here" },
+  ];
+  const scope = { ...ad("41201"), conversion: "consented_reply" };
+  await assert.rejects(publish("412", { scope, nodes }), /disclosure/);
+  nodes[0].alternate = "B. " + disclosure;
+  const { accountId } = await publish("412", { scope, nodes });
+  await referral("412", "711", "ab", "41201");
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 1);
+  assert.match(deliveries.find(d => d.profileId === "412")!.message.text, /^[AB]\. Reply YES TRACK/);
+  await message("412", "711", "track", "YES TRACK");
+  assert.equal((await call("manage_flow", { action: "ads", accountId })).conversions[0].accepted, 1);
+});
+
+test("an opener preview cannot claim a foreign creative even with another ad in the scenario", async () => {
+  const { id: accountId } = await profile("413");
+  const flow = { ...await call("preview_flow", { accountId, sample: "direct" }), scope: ad("41401") };
+  const scenario = { ad: { adId: "41301", event: "referral" }, comment: "link" };
+  await assert.rejects(call("preview_flow", { accountId, flow }), /ad ownership/);
+  await assert.rejects(call("preview_flow", { accountId, flow, scenario }), /ad ownership/);
+});

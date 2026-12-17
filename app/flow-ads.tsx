@@ -24,11 +24,14 @@ export function AdTarget({ flow, scope, update }: {
   const receipts = result.conversions?.filter(row => row.adId === scope.adId && row.event === scope.event);
 
   function report(enabled: boolean) {
+    function disclose(copy: string) {
+      const text = copy.endsWith(adDisclosure) ? copy.slice(0, -adDisclosure.length).trimEnd() : copy;
+      return enabled ? text + "\n" + adDisclosure : text;
+    }
     update({ ...flow, scope: { ...scope, conversion: enabled ? "consented_reply" : undefined },
       nodes: flow.nodes.map(node => {
         if (node.id !== flow.entry || node.type !== "message") return node;
-        const text = node.text.endsWith(adDisclosure) ? node.text.slice(0, -adDisclosure.length).trimEnd() : node.text;
-        return { ...node, text: enabled ? text + "\n" + adDisclosure : text };
+        return { ...node, text: disclose(node.text), alternate: node.alternate && disclose(node.alternate) };
       }),
     });
   }

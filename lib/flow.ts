@@ -210,7 +210,7 @@ export function validateFlow(flow: Flow, accountId: string) {
   }
   const entry = nodes.get(flow.entry);
   if (flow.scope.type === "ad" && flow.scope.conversion && (entry?.type !== "message" ||
-      !entry.text.endsWith(adDisclosure) || nextNode(flow, flow.entry, "next")?.type !== "wait" || flow.recovery))
+      variants(entry).some(text => !text.endsWith(adDisclosure)) || nextNode(flow, flow.entry, "next")?.type !== "wait" || flow.recovery))
     issues.push({ nodeId: flow.entry, message: "End the opener with the ad conversion disclosure and wait for a reply. Disable recovery." });
   if (entry?.type === "end" && !flow.publicReplies?.length)
     issues.push({ nodeId: entry.id, message: "Add a message or a public reply." });

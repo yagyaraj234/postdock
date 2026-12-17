@@ -32,12 +32,18 @@ async function decodes(file: Buffer, mime: string) {
     "-f", video ? "mov" : "wav", "-i", "pipe:0", "-map", video ? "0:v:0" : "0:a:0",
     "-abort_on", "empty_output", "-f", "null", "-",
   ];
-  return new Promise<boolean>(resolve => {
-    const child = execFile(pdf ? "pdfinfo" : "ffmpeg", args, {
+  const tool = pdf ? "pdfinfo" : "ffmpeg";
+  return new Promise<boolean | Response>(resolve => {
+    let writeFailed = false;
+    const child = execFile(tool, args, {
       env: { PATH: process.env.PATH, NODE_ENV: process.env.NODE_ENV, LC_ALL: "C" },
       encoding: "utf8", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 16384,
-    }, (error, output, warnings) => resolve(!error && !warnings && (!pdf || /^Pages:\s+[1-9]\d*$/m.test(output))));
-    child.stdin!.on("error", () => resolve(false)).end(file);
+    }, (error, output, warnings) => {
+      if (error?.code === "ENOENT" || error?.code === "EACCES")
+        return resolve(new Response(tool + " is unavailable. Install it on the server and check PATH.", { status: 503 }));
+      resolve(!writeFailed && !error && !warnings && (!pdf || /^Pages:\s+[1-9]\d*$/m.test(output)));
+    });
+    child.stdin?.on("error", () => { writeFailed = true; }).end(file);
   });
 }
 
@@ -99,7 +105,9 @@ export async function uploadAsset(req: Request, accountId: string) {
   }
   const file = Buffer.concat(chunks);
   const mime = format(file);
-  if (!mime || mime !== req.headers.get("content-type") || !await decodes(file, mime))
+  const checked = mime && mime === req.headers.get("content-type") && await decodes(file, mime);
+  if (checked instanceof Response) return checked;
+  if (!mime || !checked)
     return new Response("Choose a valid JPEG, PNG, WAV, MP4 or PDF.", { status: 415 });
   const type = kind(mime);
   const assetId = Date.now() + "-" + digest(accountId, file) + "." + type;

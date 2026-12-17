@@ -229,4 +229,28 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
     assert.deepEqual(statuses, [415, 415, 415, 415, 415, 415, 415]);
     assert.deepEqual(await (await page.request.get(library)).json(), []);
   });
+
+  test("A16 missing validators identify the unavailable tool to the signed-in owner", async t => {
+    const { id } = await connect("instagram");
+    await stop();
+    try {
+      await start({ PATH: "/nonexistent-postdock-validators" });
+      const page = await open(t);
+      await login(page);
+      await navigate(page, "Automations");
+      await page.getByRole("heading", { name: "Conversation flows" }).waitFor();
+      await click(page, "New flow");
+      const video = await readFile(new URL("./fixtures/red-frame.mp4", import.meta.url));
+      const result = await page.request.post(base + "/api/flow-media?accountId=" + id, {
+        data: video, headers: { "content-type": "video/mp4", origin: base },
+      });
+      assert.equal(result.status(), 503);
+      assert.match(await result.text(), /ffmpeg/i);
+      await page.getByLabel("offer upload", { exact: true }).setInputFiles(pdf);
+      await page.getByText(/pdfinfo.*unavailable/i).waitFor();
+    } finally {
+      await stop();
+      await start();
+    }
+  });
 }

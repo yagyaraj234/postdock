@@ -16,6 +16,7 @@ import { manageFlow } from "./flow-actions";
 import { FlowPacing } from "./flow-pacing";
 import { scopeLabel } from "./flow-target";
 import { PrivateAudience } from "./flow-audience";
+import { FlowRecovery } from "./flow-recovery";
 import { FlowEditor } from "./flow-editor";
 
 function changeFilters(values: Record<string, string>, clear = false) {
@@ -168,6 +169,8 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
             <small>Last activity {item.lastActivity.toLocaleString()}</small>
           </div>
           {!item.archivedAt && <>
+            {owner.instagramCapabilities?.textOpener === "Simulated" &&
+              <FlowRecovery key={item.revision} item={item} profile={owner.name} />}
             <Button className="max-w-full" disabled={busy} variant="outline" onClick={() => setEditing(item)}>
               <span className="truncate">Edit {item.name}</span>
             </Button>

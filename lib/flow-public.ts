@@ -7,15 +7,19 @@ import { requireFlowCapabilities } from "./flow-store";
 import { accounts, flowEvents, flowRuns, flowVersions, posts, type Post } from "./schema";
 import { InputError } from "./security";
 
-type Comment = { id: string; text: string; media: { id: string }; from: { id: string }; parent_id?: string | null };
+export type Comment = { id: string; text: string; media: { id: string }; from: { id: string }; parent_id?: string | null };
+
+export function commentWinner(c: Comment, matches: Awaited<ReturnType<typeof activeCandidates>>) {
+  return matchRule(c.parent_id ? matches.filter(m => m.flow.includeThreads) : matches, c.media.id, c.text);
+}
 
 // The caller holds the account row lock from eligibility checks through enqueue.
 export async function startComment(
   tx: FlowTransaction, accountId: string, profileId: string, c: Comment,
-  matches: Awaited<ReturnType<typeof activeCandidates>>, expiresAt: Date,
+  matches: Awaited<ReturnType<typeof activeCandidates>>, expiresAt: Date, rerun = false,
 ) {
   if (c.from.id === profileId) return false;
-  const winner = matchRule(c.parent_id ? matches.filter(m => m.flow.includeThreads) : matches, c.media.id, c.text);
+  const winner = commentWinner(c, matches);
   if (!winner || await optedOut(tx, accountId, c.from.id)) return false;
   if ("versionId" in winner) {
     if (winner.flow.oncePerPost) {
@@ -38,7 +42,7 @@ export async function startComment(
   const body = dm ?? reply;
   if (!body) return false;
   const [run] = "rule" in winner ? [] : await tx.insert(flowRuns).values({
-    accountId, versionId: winner.versionId, sourceEventId: c.id,
+    accountId, versionId: winner.versionId, sourceEventId: rerun ? "rerun:" + c.id : c.id,
     participantId: c.from.id, mediaId: c.media.id, nodeId: winner.flow.entry,
     status: "queued", expiresAt,
   }).returning({ id: flowRuns.id });
@@ -64,7 +68,7 @@ export async function startComment(
   return true;
 }
 
-async function publicCapReached(tx: FlowTransaction, accountId: string, mediaId: string, cap?: number) {
+export async function publicCapReached(tx: FlowTransaction, accountId: string, mediaId: string, cap?: number, reserved = 0) {
   if (!cap) return false;
   // A pending DM reserves a place until its receipt atomically queues the public reply.
   const [{ used }] = await tx.select({ used: count() }).from(posts).where(and(
@@ -72,7 +76,7 @@ async function publicCapReached(tx: FlowTransaction, accountId: string, mediaId:
     or(eq(posts.kind, "reply"), and(isNotNull(posts.publicReplyAfterDm),
       inArray(posts.status, ["scheduled", "preparing", "sending"]))),
   ));
-  return used >= cap;
+  return used + reserved >= cap;
 }
 
 // Commit failure and the mutually exclusive fallback together, under the failed post's claim.

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { instagramSimulation, requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
 import { managePacing } from "./flow-pacing";
 import { listStories, requireStorySupport, storyIssues, verifyStory } from "./flow-story";
+import { recoverComments } from "./flow-recovery";
 import { outcomes } from "./flow-outcomes";
 import { nextMediaId, resolvePermalink } from "./flow-target";
 import { copiedDraft } from "./flow-library";
@@ -24,8 +25,10 @@ export type Pacing = z.infer<typeof pacingSchema>;
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories", "pacing", "setPacing"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories", "pacing", "setPacing", "preview_misses", "recover_misses"]),
   pacing: pacingSchema.optional(),
+  confirmation: z.string().min(1).max(32768).optional(),
+  mediaId: z.string().regex(/^\d+$/).max(64).optional(),
   id: z.uuid().optional(),
   destinationId: z.uuid().toLowerCase().optional(),
   revision: z.int().positive().optional(),
@@ -83,14 +86,22 @@ export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
 }
 
 export async function manageFlow(input: FlowCommand) {
-  const { accountId, action, id, revision, requestId, name, draft, destinationId, pacing } = flowCommand.parse(input);
+  const { accountId, action, id, revision, requestId, name, draft, destinationId, pacing, mediaId, confirmation } = flowCommand.parse(input);
   if (action === "pacing" || action === "setPacing") {
-    if (id || requestId || name || draft || destinationId || (action === "pacing" ? pacing || revision : !pacing || !revision))
+    if (mediaId || confirmation || id || requestId || name || draft || destinationId || (action === "pacing" ? pacing || revision : !pacing || !revision))
       throw new InputError("Set pacing with only the reviewed profile, revision and pacing settings.");
     const result = await managePacing(accountId, revision, pacing);
     return { flows: [], pacing: result.pacing, queue: result.queue, readSupported: result.readSupported };
   }
   if (pacing) throw new InputError("Use setPacing for reply settings.");
+  if (action === "preview_misses" || action === "recover_misses") {
+    if ((action === "recover_misses") !== !!confirmation)
+      throw new InputError("Preview misses first, then supply the reviewed confirmation to rerun.");
+    if (!id || !revision || !mediaId || destinationId || draft || name || requestId)
+      throw new InputError("Review one flow id, revision and mediaId.");
+    return { flows: [], recovery: await recoverComments(accountId, id, revision, mediaId, confirmation) };
+  }
+  if (mediaId || confirmation) throw new InputError("Use mediaId and confirmation only for missed comments.");
   if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };

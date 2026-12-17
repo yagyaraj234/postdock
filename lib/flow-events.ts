@@ -54,8 +54,9 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     const check = early ? run.state.promptFor : next?.type === "follow" ? next.id : null;
     const waitId = typeof check === "string" ? check : next?.type === "wait" ? next.id : null;
     if (!waitId || typeof run.state.sentAt !== "number" || run.state.sentAt > timestamp) return [];
-    const recovery = run.state.recoveryPost && waitId === nextNode(flow, flow.entry, "next")?.id;
-    if (recovery && (quoted || !message || message.text.toLowerCase() !== flow.recovery?.keyword.toLowerCase())) return [];
+    // The keyword opens recovery. Typed rechecks use that receipt until a private prompt replaces it.
+    const recovery = run.state.recoveryPost && run.state.recoveryPost === run.state.sentPost;
+    if (recovery && (quoted || !message || (!check && message.text.toLowerCase() !== flow.recovery?.keyword.toLowerCase()))) return [];
     const match = sent.find(post => post.runId === run.id &&
       (recovery ? post.id === run.state.recoveryPost : post.kind === "private") && (!postback || postback.payload === "flow:" + post.id)
       && (!quoted || quoted === post.remoteId || (early && !knownQuote))

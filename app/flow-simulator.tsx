@@ -14,10 +14,15 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
   const [mediaId, setMediaId] = useState<string>();
   const [comment, setComment] = useState("");
   const [minute, setMinute] = useState("");
+  const [sampleKey, setSampleKey] = useState("");
+  const [answers, setAnswers] = useState<NonNullable<Scenario["answers"]>>([]);
   const [busy, setBusy] = useState(false);
   const [last, setLast] = useState<{ flow: Flow; events: Events; result: Result }>();
   const current = last?.flow === flow ? last : undefined;
   const result = current?.result;
+  const conditions = flow.nodes.filter(n => n.type === "condition");
+  const question = flow.nodes.find(n => n.id === (result && "steps" in result && result.steps.at(-1)?.nodeId));
+  const choices = question?.type === "question" && conditions.some(c => c.field === question.field) ? question.choices : undefined;
   const story = flow.scope.type === "story" ? flow.scope : undefined;
   const dm = flow.scope.type === "dm" ? "DM" : flow.scope.type === "share" ? "share" : undefined;
   const media = mediaId ?? story?.storyId ?? (flow.scope.type === "media" || flow.scope.type === "share" ? flow.scope.mediaId : "");
@@ -27,7 +32,8 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
     const events = event ? [...(current?.events ?? []), { ...event, minute: minute ? Number(minute) : undefined }] : [];
     setBusy(true);
     try {
-      const result = await simulateDraft(flow, { mediaId: dm === "DM" ? undefined : media || undefined, comment, events }, flowId);
+      const result = await simulateDraft(flow, { mediaId: dm === "DM" ? undefined : media || undefined, comment, events,
+        sampleKey: sampleKey || undefined, answers }, flowId);
       setLast({ flow, events, result });
     } catch {
       setLast({ flow, events, result: { error: "Could not simulate. Try again." } });
@@ -50,6 +56,22 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
           <Input maxLength={2200} value={comment}
             onChange={e => { setComment(e.target.value); setLast(undefined); }} />
         </label>
+        {flow.nodes.some(n => n.type === "split") && <label>Sample participant key
+          <Input placeholder="sample" value={sampleKey} maxLength={100}
+            onChange={e => { setSampleKey(e.target.value); setLast(undefined); }} />
+        </label>}
+        {conditions.filter((n, i) => conditions.findIndex(c => c.field === n.field && c.purpose === n.purpose) === i)
+          .map(({ field, purpose }) => <label key={field + ":" + purpose}>Sample {field} for {purpose}
+            <Input maxLength={40} placeholder="Leave blank for absent"
+              value={answers.find(a => a.field === field && a.purpose === purpose)?.value ?? ""}
+              onChange={e => {
+                const value = e.target.value;
+                const other = answers.filter(a => a.field !== field);
+                setAnswers(value ? [...other, { field, purpose, value }] : other);
+                setLast(undefined);
+              }} />
+          </label>)}
+        {!!conditions.length && <small>Use synthetic choices only. A known choice skips its matching question.</small>}
       </fieldset>
       <Button type="button" variant="outline" disabled={busy} onClick={() => run()}>{dm ? "Simulate " + dm : story ? "Simulate Story" : "Simulate comment"}</Button>
       <div aria-live="polite" className="min-w-0 break-words">
@@ -79,7 +101,11 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
               {type[0].toUpperCase() + type.slice(1)}
             </Button>)}
           {flow.nodes.some(n => n.type === "question") && <>
-            <Button type="button" size="sm" variant="outline" onClick={() => run({ type: "answered" })}>Answer question</Button>
+            {choices ? choices.map(choice =>
+              <Button key={choice} type="button" size="sm" variant="outline" onClick={() => run({ type: "answered", choice })}>
+                Answer · {choice}
+              </Button>) :
+              <Button type="button" size="sm" variant="outline" onClick={() => run({ type: "answered" })}>Answer question</Button>}
             <Button type="button" size="sm" variant="outline" onClick={() => run({ type: "skip" })}>Skip question</Button>
           </>}
           {(["yes", "no", "unknown"] as const).map(state =>

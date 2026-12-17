@@ -89,6 +89,8 @@ function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", 
       if (node.type === "delay") {
         step(id, "delay", "Wait " + node.minutes + " minutes, then check eligibility.");
         wakeAt = Math.min(minute + node.minutes, expiresAt);
+        // Queued runs cannot send a reminder until the delay has finished.
+        if (pending?.path === "unclickedLink") pending.minute = Math.max(wakeAt, pending.minute);
         return node;
       }
       if (node.type === "split") {

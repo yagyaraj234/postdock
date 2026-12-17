@@ -142,3 +142,32 @@ test("a delay reaching the reply deadline expires, even when someone clicks befo
   assert.ok(outcomes.some((outcome: { status: string }) => outcome.status === "expired"));
   assert.deepEqual(deliveries.filter(d => d.profileId === "246" && d.recipient.id), []);
 });
+
+test("a click during a queued delay can still suppress the deferred link reminder", async t => {
+  const route = journey({ type: "delay", minutes: 10 }, ["next"]);
+  route.edges[1].to = "links";
+  const { accountId } = await publish("248", {
+    ...route, reminders: { unclickedLink: { delayMinutes: 5, text: "Reminder" } },
+    nodes: [...route.nodes.slice(0, -1), { id: "next", type: "end" },
+      { id: "links", type: "message", text: "Jobs", links: [{ label: "Go", url: "https://jobs.test" }] }],
+    edges: [...route.edges, { from: "links", exit: "next", to: "route" }],
+  });
+  const preview = (events: object[]) => call("preview_flow", { accountId, scenario: {
+    mediaId: "24877", comment: "link", events: [{ type: "reply" }, ...events],
+  } });
+  const { steps } = await preview([{ type: "click", minute: 7 }]);
+  assert.equal(steps.some((step: { type: string }) => step.type === "reminder"), false);
+  assert.equal((await preview([])).steps.at(-1).minute, 10);
+  await comment("248", "810", "980");
+  await sent(accountId, 1);
+  await message("248", "980", "ready");
+  await sent(accountId, 2);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 420_000 });
+  const url = deliveries.find(d => d.recipient.id === "980")!.message.text.split("Go: ")[1];
+  const { GET } = await import("../../app/c/[token]/route");
+  assert.equal((await GET(new Request(url), { params: Promise.resolve({ token: new URL(url).pathname.split("/").at(-1)! }) })).status, 302);
+  t.mock.timers.tick(181_000);
+  await comment("248", "811", "981");
+  await sent(accountId, 3);
+  assert.deepEqual(deliveries.filter(d => d.profileId === "248" && d.message.text === "Reminder"), []);
+});

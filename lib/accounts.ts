@@ -33,11 +33,11 @@ function capabilities({ unified, evidence, connected, expiresAt, refreshFailedAt
   const simulated = !inactive && evidence?.simulated && instagramSimulation();
   const messaging = inactive || !evidence?.messages ? "Unavailable" : simulated ? "Simulated" : "Unverified";
   return {
-    recovery: inactive || !evidence?.messages || !evidence?.postbacks
+    recovery: inactive || !evidence?.comments || !evidence?.messages || !evidence?.postbacks
       ? "Check app subscriptions and reconnect in Connected accounts." : null,
     checkedAt: evidence?.checkedAt ?? null,
     login: unified ? "Unified Login" : "Instagram Login",
-    comments: subscription(evidence ? true : undefined),
+    comments: subscription(evidence?.comments),
     messages: subscription(evidence?.messages),
     postbacks: subscription(evidence?.postbacks),
     textOpener: inactive ? "Unavailable" : simulated ? "Simulated" : "Unverified",
@@ -45,7 +45,8 @@ function capabilities({ unified, evidence, connected, expiresAt, refreshFailedAt
     typedReplies: messaging,
     consent: messaging,
     followLookup: messaging,
-    strictPolicy: simulated && evidence?.messages ? "Simulated" : "Unverified",
+    strictPolicy: simulated && evidence?.messages && process.env.POSTDOCK_SIMULATE_STRICT_POLICY === "1"
+      ? "Simulated" : "Unverified",
     media: messaging,
     rejection: messaging,
   };
@@ -187,6 +188,7 @@ export async function connect(
       instagramEvidence = {
         checkedAt: new Date().toISOString(),
         simulated: instagramSimulation(),
+        comments: Array.isArray(fields) ? fields.includes("comments") : undefined,
         messages: Array.isArray(fields) ? fields.includes("messages") : undefined,
         postbacks: Array.isArray(fields) ? fields.includes("messaging_postbacks") : undefined,
       };

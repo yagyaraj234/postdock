@@ -28,6 +28,7 @@ export const accounts = pgTable(
     instagramEvidence: jsonb("instagram_evidence").$type<{
       checkedAt: string;
       simulated: boolean;
+      comments?: boolean;
       messages?: boolean;
       postbacks?: boolean;
     }>(),

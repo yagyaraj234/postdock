@@ -210,7 +210,8 @@ globalThis.fetch = async (input, options = {}) => {
     if (path.endsWith("/subscribed_apps") && !body)
       return json({ data: [{
         id: process.env.INSTAGRAM_APP_ID,
-        subscribed_fields: auth.endsWith("-404") ? ["comments"] : ["comments", "messages", "messaging_postbacks"],
+        subscribed_fields: auth.endsWith("-missing-comments") ? ["messages", "messaging_postbacks"]
+          : auth.endsWith("-404") ? ["comments"] : ["comments", "messages", "messaging_postbacks"],
       }] });
     if (path.endsWith("/subscribed_apps") && body.get("subscribed_fields") === "comments")
       return json({ success: true });

@@ -28,6 +28,7 @@ const environment = {
   NEXT_MANUAL_SIG_HANDLE: "true",
   DATABASE_URL: target.href,
   POSTDOCK_SIMULATION: "1",
+  POSTDOCK_SIMULATE_STRICT_POLICY: "1",
   DIRECT_URL: target.href,
   APP_URL: base,
   OWNER_EMAIL: "owner@example.test",
@@ -1447,6 +1448,13 @@ test("Instagram capabilities reflect each profile’s own subscriptions", async 
   }
 });
 
+test("Instagram capabilities report missing comments after a successful subscription request", async () => {
+  const { instagramCapabilities } = await connect("instagram", { token: secret() + "-missing-comments" });
+  assert.equal(instagramCapabilities.comments, "Missing");
+  assert.equal(instagramCapabilities.messages, "Simulated");
+  assert.match(instagramCapabilities.recovery, /reconnect/);
+});
+
 test("Instagram capabilities keep strict and technical clearance separate without direct fallback", async () => {
   const account = await connect("instagram", { token: secret() + "-404", externalId: "404" });
   await assert.rejects(call("save_rule", {
@@ -1457,6 +1465,21 @@ test("Instagram capabilities keep strict and technical clearance separate withou
   assert.deepEqual(deliveries(), []);
   assert.equal(account.instagramCapabilities.followLookup, "Unavailable");
   assert.equal(account.instagramCapabilities.strictPolicy, "Unverified");
+});
+
+test("Instagram capabilities keep technical follow support without granting strict policy clearance", async () => {
+  const { instagramCapabilities: initial } = await connect("instagram");
+  assert.equal(initial.strictPolicy, "Simulated");
+  await stop();
+  try {
+    await start({ POSTDOCK_SIMULATE_STRICT_POLICY: "" });
+    const [{ instagramCapabilities: saved }] = await call("list_accounts");
+    assert.equal(saved.followLookup, "Simulated");
+    assert.equal(saved.strictPolicy, "Unverified");
+  } finally {
+    await stop();
+    await start();
+  }
 });
 
 test("Instagram capabilities keep dated simulated evidence after a restart", async () => {

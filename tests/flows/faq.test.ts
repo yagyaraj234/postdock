@@ -7,7 +7,7 @@ const question = "Where can I apply?";
 const source = "Apply on our careers page.";
 const draft = {
   question, source, language: "English", tone: "direct",
-  expiresAt: new Date(Date.now() + 3600000).toISOString(),
+  expiresAt: new Date(Date.now() + 7200000).toISOString(),
 };
 const faq = (accountId: string, action: string, args = {}) => call("manage_faq", { accountId, action, ...args });
 const reviewed = ({ id, revision }: { id: string; revision: number }) => ({ id, revision });
@@ -107,4 +107,46 @@ test("paused updates need a separate resume and stale edits cannot reactivate", 
   assert.equal((await faq(id, "preview", { question })).handoff, "unsupported");
   await faq(id, "resume", reviewed(updated));
   assert.equal((await faq(id, "preview", { question })).answer, "👋 " + source);
+});
+
+test("a delayed create retry cannot approve an unseen revision", async () => {
+  const { id } = await profile("408");
+  const requestId = crypto.randomUUID();
+  const save = () => faq(id, "save", { draft, requestId });
+  const saved = await save();
+  assert.deepEqual(await save(), saved);
+  await faq(id, "save", { ...reviewed(saved), draft: { ...draft, source: "Unseen edit." } });
+  await assert.rejects(save(), /review|stale/i);
+});
+
+test("delayed signed DMs must pass current conflict checks and event-time eligibility", async () => {
+  const { id } = await profile("409");
+  const before = Date.now() - 2000;
+  await approve(id);
+  const during = Date.now();
+  await approve(id, { ...draft, source: "Closed." });
+  await message("409", "909", "before", question, before);
+  await message("409", "910", "during", question, during);
+  assert.deepEqual((await faq(id, "list")).unanswered.map((u: { reason: string }) => u.reason), ["conflict"]);
+  assert.deepEqual(await call("list_posts", { accountId: id }), []);
+});
+
+test("a new conflict while paced hands off instead of dispatching the pinned answer", async () => {
+  const { id: accountId } = await profile("410");
+  const limit = (revision: number, hourlyLimit: number) => call("manage_flow", {
+    action: "setPacing", accountId, revision,
+    pacing: { hourlyLimit, publicHourlyLimit: 0, delaySeconds: 0, cooldownSeconds: 0, markRead: false },
+  });
+  const queue = async () => (await call("manage_flow", { action: "pacing", accountId })).queue;
+  await approve(accountId);
+  await limit(1, 1);
+  await message("410", "912", "first", question);
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 1);
+  await message("410", "913", "held", question);
+  await eventually(async () => (await queue()).reasons.hourly === 1);
+  await approve(accountId, { ...draft, source: "Closed." });
+  await limit(2, 0);
+  await eventually(async () => (await queue()).queued === 0);
+  assert.equal(deliveries.filter(d => d.profileId === "410").length, 1);
+  assert.equal((await faq(accountId, "list")).unanswered[0].reason, "conflict");
 });

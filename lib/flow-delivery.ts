@@ -1,3 +1,4 @@
+import { conflictingFaq } from "./flow-faq";
 import { trackLinks } from "./flow-clicks";
 import { eligibleReminder, reminderNode, scheduleReminder } from "./flow-reminders";
 import { and, eq, type SQL } from "drizzle-orm";
@@ -49,6 +50,7 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   if (!current) return;
   const { run, flow } = current;
   await requireFlowCapabilities(flow, tx);
+  if (await conflictingFaq(tx, run, flow, preparing)) return;
   if (run.sourceEventId.startsWith("rerun:") && run.status === "queued" && run.nodeId === flow.entry &&
     post.nodeId === flow.entry && post.commentId && !run.state.recoveryPost &&
     await supersededRerun(tx, run, preparing)) return;

@@ -50,7 +50,7 @@ export async function startDM(tx: FlowTransaction, input: Inbound, text: string,
 }
 
 export async function startInbound(tx: FlowTransaction, input: Inbound,
-  winner: { flow: Flow; versionId: string; deadline?: number }, kind: string, mediaId?: string) {
+  winner: { flow: Flow; versionId: string; deadline?: number; faqId?: string }, kind: string, mediaId?: string) {
   const { accountId, eventId, participantId, timestamp } = input;
   try {
     await requireFlowCapabilities(winner.flow, tx);
@@ -60,6 +60,7 @@ export async function startInbound(tx: FlowTransaction, input: Inbound,
   }
   const [run] = await tx.insert(flowRuns).values({
     accountId, versionId: winner.versionId, sourceEventId: eventId, participantId, mediaId,
+    state: winner.faqId ? { faqId: winner.faqId } : undefined,
     nodeId: winner.flow.entry, status: "queued", expiresAt: new Date(Math.min(timestamp + responseWindow, winner.deadline ?? Infinity)),
   }).returning();
   await tx.update(flowEvents).set({ kind, runId: run.id })

@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
-import { and, count, desc, eq, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNotNull, lte, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { instagramSimulation, requireAccount } from "./accounts";
 import { db } from "./db";
 import { previewOpener, validateFlow, type Flow } from "./flow";
-import type { FlowTransaction } from "./flow-inbound";
+import type { FlowTransaction, Run } from "./flow-inbound";
 import { requireFlowCapabilities } from "./flow-store";
 import type { Inbound } from "./flow-dm";
-import { flowEvents, flows, flowRuns, flowVersions, type FaqDocument } from "./schema";
+import { flowEvents, flows, flowRuns, flowVersions, posts, type FaqDocument } from "./schema";
 import { InputError } from "./security";
 
 const document = z.strictObject({
@@ -41,19 +41,25 @@ function proposal(accountId: string, draft: FaqDocument): Flow {
 }
 
 function active(tx: FlowTransaction, accountId: string, time: Date) {
-  return tx.select({ faq: flows.faq, flow: flowVersions.flow, versionId: flowVersions.id })
+  return tx.select({
+    id: flows.id, approved: sql<FaqDocument>`${flows.faq}->'approved'`,
+    flow: flowVersions.flow, versionId: flowVersions.id,
+    eligible: sql<boolean>`${lte(flows.enabledAt, time)}`,
+  })
     .from(flows).innerJoin(flowVersions, eq(flowVersions.id, flows.activeVersionId))
-    .where(and(eq(flows.accountId, accountId), isNotNull(flows.faq), eq(flows.enabled, true),
-      lte(flows.enabledAt, time))).for("share", { of: flows });
+    .where(and(eq(flows.accountId, accountId), isNotNull(flows.faq), eq(flows.enabled, true))).for("share", { of: flows });
+}
+
+function normalizedQuestion(value: string) {
+  return value.trim().normalize("NFC").toLowerCase();
 }
 
 function decide(rows: Awaited<ReturnType<typeof active>>, question: string) {
-  const compare = (value: string) => value.trim().normalize("NFC").toLowerCase();
-  const matches = rows.filter(row => row.faq?.approved && compare(row.faq.approved.question) === compare(question));
+  const matches = rows.filter(row => row.approved && normalizedQuestion(row.approved.question) === normalizedQuestion(question));
+  const match = matches.find(m => m.eligible);
+  if (!match) return { handoff: "unsupported" } as const;
   if (matches.length > 1) return { handoff: "conflict" } as const;
-  const match = matches[0];
-  const approved = match?.faq?.approved;
-  if (!approved) return { handoff: "unsupported" } as const;
+  const { approved } = match;
   if (!(Date.parse(approved.expiresAt) > Date.now())) return { handoff: "expired" } as const;
   return { match, approved };
 }
@@ -62,19 +68,38 @@ export async function faqFallback(tx: FlowTransaction, input: Inbound, text: str
   if (!instagramSimulation()) return;
   const { accountId, participantId, timestamp } = input;
   const rows = await active(tx, accountId, new Date(timestamp));
-  if (!rows.length) return;
+  if (!rows.some(row => row.eligible)) return;
   const [busy] = await tx.select({ id: flowRuns.id }).from(flowRuns).where(and(
     eq(flowRuns.accountId, accountId), eq(flowRuns.participantId, participantId),
     inArray(flowRuns.status, ["waiting", "queued"]), gt(flowRuns.expiresAt, new Date()),
   )).limit(1);
   if (busy) return;
   const result = decide(rows, text);
-  if (!result.handoff) return { ...result.match, deadline: Date.parse(result.approved.expiresAt) };
+  if (!result.handoff) return { ...result.match, faqId: result.match.id, deadline: Date.parse(result.approved.expiresAt) };
+  await handoff(tx, accountId, input.eventId, text, result.handoff);
+}
+
+async function handoff(tx: FlowTransaction, accountId: string, eventId: string, text: string, reason: string) {
   const topic = /\b(deadline|expires?|closing)\b/i.test(text) ? "deadline"
     : /\b(apply|application)\b/i.test(text) ? "application"
     : /\b(job|opening|vacanc(y|ies))s?\b/i.test(text) ? "vacancy" : "other";
-  await tx.update(flowEvents).set({ kind: "faq_handoff", data: { reason: result.handoff, topic, timestamp } })
-    .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, input.eventId)));
+  await tx.update(flowEvents).set({ kind: "faq_handoff", data: { reason, topic } })
+    .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, eventId)));
+}
+
+export async function conflictingFaq(tx: FlowTransaction, run: Run, flow: Flow, preparing: SQL) {
+  if (!run.state.faqId || flow.trigger.type !== "keywords") return false;
+  const question = flow.trigger.keywords[0];
+  // Pause and revision changes preserve the pinned answer. Another source can still contradict it.
+  const rows = await active(tx, run.accountId, new Date());
+  if (!rows.some(row => row.id !== run.state.faqId && row.approved &&
+    normalizedQuestion(row.approved.question) === normalizedQuestion(question))) return false;
+  const updatedAt = new Date();
+  await handoff(tx, run.accountId, run.sourceEventId, question, "conflict");
+  await tx.update(flowRuns).set({ status: "canceled", updatedAt }).where(eq(flowRuns.id, run.id));
+  await tx.update(posts).set({ status: "cancelled", updatedAt, retryAt: null,
+    error: "Conflicting FAQ sources. Review in Instagram inbox." }).where(preparing);
+  return true;
 }
 
 export async function manageFaq(input: FaqCommand) {
@@ -92,7 +117,7 @@ export async function manageFaq(input: FaqCommand) {
         .leftJoin(flowRuns, eq(flowRuns.versionId, flowVersions.id))
         .where(profile).groupBy(flows.id).orderBy(flows.createdAt);
       const unanswered = await tx.select({
-        at: sql`to_timestamp((${flowEvents.data}->>'timestamp')::double precision / 1000)`.mapWith(flowEvents.createdAt),
+        at: sql`${flowEvents.expiresAt} - interval '24 hours'`.mapWith(flowEvents.createdAt),
         reason: sql<string>`${flowEvents.data}->>'reason'`,
         topic: sql<string>`${flowEvents.data}->>'topic'`,
       }).from(flowEvents).where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.kind, "faq_handoff"),
@@ -120,6 +145,7 @@ export async function manageFaq(input: FaqCommand) {
       const [retry] = await tx.select(fields).from(flows).where(and(profile,
         eq(flows.requestId, requestId), eq(flows.requestHash, requestHash)));
       if (!retry) throw new InputError("Request ID already used.");
+      if (retry.revision !== 1) throw new InputError(stale);
       return retry;
     }
     if (!id || !revision || requestId) throw new InputError("Supply the reviewed FAQ id and revision.");

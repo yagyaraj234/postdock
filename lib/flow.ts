@@ -1,0 +1,146 @@
+import type { Rule } from "./schema";
+import { publicReplyLimit } from "./channels";
+import { z } from "zod";
+
+const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+const node = z.discriminatedUnion("type", [
+  z.strictObject({
+    id, type: z.literal("message"), text: z.string().max(1000),
+    links: z.array(z.strictObject({ label: z.string().max(80), url: z.string().max(2048) })).max(3).optional(),
+  }),
+  z.strictObject({ id, type: z.literal("wait") }),
+  z.strictObject({ id, type: z.literal("follow"), strict: z.boolean() }),
+  z.strictObject({ id, type: z.literal("end") }),
+]);
+export const flowSchema = z.strictObject({
+  version: z.literal(1),
+  accountId: z.uuid().toLowerCase(),
+  scope: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("media"), mediaId: z.string().max(100) }),
+    z.strictObject({ type: z.literal("profile") }),
+    z.strictObject({ type: z.literal("unset") }),
+  ]),
+  publicReplies: z.array(z.string().max(1000)).max(publicReplyLimit).optional(),
+  trigger: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("keywords"), keywords: z.array(z.string().max(100)).max(20) }),
+    z.strictObject({ type: z.literal("any_comment") }),
+  ]),
+  entry: id,
+  layout: z.record(id, z.strictObject({ x: z.number(), y: z.number() })).optional(),
+  nodes: z.array(node).max(100),
+  edges: z.array(z.strictObject({ from: id, exit: z.enum(["next", "reply", "yes", "no", "unknown"]), to: id })).max(300),
+});
+export type Flow = z.infer<typeof flowSchema>;
+export type FlowNode = Flow["nodes"][number];
+
+export type FlowExit = Flow["edges"][number]["exit"];
+export const exits: Record<FlowNode["type"], FlowExit[]> = {
+  message: ["next"], wait: ["reply"], follow: ["yes", "no", "unknown"], end: [],
+};
+
+export function nextNode(flow: Flow, id: string, exit: FlowExit) {
+  const edge = flow.edges.find((e) => e.from === id && e.exit === exit);
+  return flow.nodes.find((n) => n.id === edge?.to);
+}
+
+export function validateFlow(flow: Flow, accountId: string) {
+  const issues: { nodeId?: string; message: string }[] = [];
+  if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
+  if (flow.scope.type === "unset") issues.push({ message: "Select an explicit target." });
+  if (flow.scope.type === "media" && !/^\d+$/.test(flow.scope.mediaId))
+    issues.push({ message: "Select a numeric media ID." });
+  if (flow.trigger.type === "keywords" &&
+    (!flow.trigger.keywords.length || flow.trigger.keywords.some((k) => !k.trim() || k.trim() === "*")))
+    issues.push({ message: "Enter a keyword or choose any comment." });
+  if (flow.publicReplies?.some((r) => !r.trim())) issues.push({ message: "Complete each public reply." });
+  const nodes = new Map<string, FlowNode>();
+  for (const node of flow.nodes) {
+    if (nodes.has(node.id)) issues.push({ nodeId: node.id, message: "Duplicate step ID." });
+    nodes.set(node.id, node);
+    if (node.type === "message") {
+      if (!node.text.trim()) issues.push({ nodeId: node.id, message: "Enter a message." });
+      for (const link of node.links ?? []) {
+        const url = URL.parse(link.url);
+        if (!link.label.trim() || url?.protocol !== "https:" || url.username || url.password)
+          issues.push({ nodeId: node.id, message: "Add a label and a public HTTPS link." });
+      }
+    }
+  }
+  if (!nodes.has(flow.entry)) issues.push({ nodeId: flow.entry, message: "Missing entry step." });
+  for (const { from, to } of flow.edges) {
+    if (!nodes.has(from)) issues.push({ nodeId: from, message: "Missing source." });
+    if (!nodes.has(to)) issues.push({ nodeId: from, message: "Missing target " + to });
+  }
+  const entry = nodes.get(flow.entry);
+  if (entry?.type === "end" && !flow.publicReplies?.length)
+    issues.push({ nodeId: entry.id, message: "Add a message or a public reply." });
+  if (entry?.type === "wait") issues.push({ nodeId: entry.id, message: "Wait requires an opener." });
+  if (entry?.type === "follow") issues.push({ nodeId: entry.id, message: "Checking a follow requires a response." });
+  for (const { from, to, exit } of flow.edges) {
+    const source = nodes.get(from);
+    if (source && !exits[source.type].includes(exit))
+      issues.push({ nodeId: from, message: "Invalid exit: " + exit });
+    if (from === flow.entry && nodes.get(to)?.type === "follow")
+      issues.push({ nodeId: to, message: "Checking a follow requires a response." });
+    if (from === flow.entry && nodes.get(to)?.type === "message")
+      issues.push({ nodeId: to, message: "Another DM requires a qualifying response." });
+    if (nodes.get(to)?.type === "wait" && nodes.get(from)?.type !== "message")
+      issues.push({ nodeId: to, message: "Wait requires a message." });
+  }
+  const active = new Set<string>();
+  const seen = new Set<string>();
+  function visit(id: string) {
+    if (active.has(id)) issues.push({ nodeId: id, message: "Cycle is not allowed." });
+    if (seen.has(id)) return;
+    active.add(id);
+    seen.add(id);
+    for (const edge of flow.edges) if (edge.from === id) visit(edge.to);
+    active.delete(id);
+  }
+  visit(flow.entry);
+  for (const id of nodes.keys()) {
+    if (!seen.has(id)) issues.push({ nodeId: id, message: "Unreachable step." });
+  }
+  for (const node of flow.nodes) {
+    for (const exit of exits[node.type]) {
+      const count = flow.edges.filter((edge) => edge.from === node.id && edge.exit === exit).length;
+      if (count > 1 || (!count && node.type !== "message"))
+        issues.push({ nodeId: node.id, message: "Connect one target for " + exit });
+    }
+  }
+  return issues;
+}
+
+export function legacyFlow(rule: Rule): Flow {
+  return {
+    version: 1,
+    accountId: rule.accountId,
+    scope: rule.mediaId ? { type: "media", mediaId: rule.mediaId } : { type: "profile" },
+    trigger: rule.trigger ?? (rule.keyword === "*" ? { type: "any_comment" } : { type: "keywords", keywords: [rule.keyword] }),
+    publicReplies: rule.publicReplies ?? (rule.reply ? [rule.reply] : []),
+    entry: "open",
+    nodes: [rule.dm ? { id: "open", type: "message", text: rule.dm } : { id: "open", type: "end" }],
+    edges: [],
+  };
+}
+
+export function sampleFlow(accountId: string, mode: "direct" | "conversation"): Flow {
+  const flow: Flow = {
+    version: 1, accountId, scope: { type: "unset" }, trigger: { type: "any_comment" },
+    entry: "open",
+    nodes: [{ id: "open", type: "message", text: "Thanks for your comment!" }],
+    edges: [],
+  };
+  if (mode === "conversation") {
+    flow.nodes = [
+      { id: "open", type: "message", text: "Reply to get the link." },
+      { id: "response", type: "wait" },
+      { id: "offer", type: "message", text: "Here is the link.", links: [{ label: "Open", url: "https://example.com" }] },
+    ];
+    flow.edges = [
+      { from: "open", exit: "next", to: "response" },
+      { from: "response", exit: "reply", to: "offer" },
+    ];
+  }
+  return flow;
+}

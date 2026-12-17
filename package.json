@@ -12,7 +12,7 @@
     "start": "NEXT_MANUAL_SIG_HANDLE=true next start -p ${PORT:-3467}",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts && if [ -n \"$TEST_DATABASE_URL\" ]; then tsx --test --test-concurrency=1 tests/flows/*.test.ts; fi",
     "typecheck": "tsc --noEmit",
     "test:e2e": "node --test tests/e2e/*.test.mjs"
   },

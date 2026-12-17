@@ -1,0 +1,54 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { after, before, mock } from "node:test";
+import { resetDatabase, testDatabaseUrl } from "../database.mjs";
+
+const secret = () => randomBytes(32).toString("hex");
+Object.assign(process.env, {
+  DATABASE_URL: testDatabaseUrl(process.env.TEST_DATABASE_URL).href,
+  APP_URL: "http://127.0.0.1:3467", POSTDOCK_SIMULATION: "1", INSTAGRAM_APP_ID: "123",
+  MCP_TOKEN: secret(), MCP_SCOPE: "full", ACCOUNT_KEY: secret(),
+  INSTAGRAM_APP_SECRET: secret(), INSTAGRAM_VERIFY_TOKEN: secret(), INSTAGRAM_CONFIG_ID: "",
+});
+delete process.env.MCP_ACCOUNT_IDS;
+const { db } = await import("../../lib/db");
+const { POST } = await import("../../app/mcp/route");
+const { drain } = await import("../../lib/queue");
+const { connect } = await import("../../lib/accounts");
+
+before(async () => {
+  await resetDatabase(db.$client);
+  mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.includes("/me?")) {
+      const id = new Headers(init.headers).get("Authorization")!.slice(-3);
+      return Response.json({ user_id: id, username: "user" + id });
+    }
+    if (url.includes("/subscribed_apps")) return Response.json(init.method === "POST" ? { success: true } : {
+      data: [{ id: process.env.INSTAGRAM_APP_ID, subscribed_fields: ["comments", "messages", "messaging_postbacks"] }],
+    });
+    throw Error("Unexpected provider request");
+  });
+});
+after(async () => {
+  await drain();
+  await db.$client.end();
+  mock.restoreAll();
+});
+
+export function profile(externalId = "101") {
+  return connect({ channel: "instagram", token: randomUUID() + externalId });
+}
+
+export async function call(name: string, args = {}) {
+  const response = await POST(new Request("http://localhost:3467/mcp", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + process.env.MCP_TOKEN,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  }));
+  const { result, error } = await response.json();
+  if (error || result.isError) throw Error(error?.message ?? result.content[0].text);
+  return JSON.parse(result.content[0].text);
+}

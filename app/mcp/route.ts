@@ -1,9 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { flowSchema, legacyFlow, sampleFlow, validateFlow } from "../../lib/flow";
+import { db } from "../../lib/db";
 import { z } from "zod";
 import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp-oauth";
 import { equal, InputError } from "../../lib/security";
-import { listAccounts, disconnect, recentMedia } from "../../lib/accounts";
+import { listAccounts, disconnect, recentMedia, requireAccount } from "../../lib/accounts";
 import {
   discardMediaUpload, discardMediaUploadInput, recoverPostMedia, recoverPostMediaInput,
 } from "../../lib/r2-recovery";
@@ -103,6 +105,29 @@ export async function POST(req: Request) {
     "List Instagram comment automations.",
     z.object({}),
     async () => (await listRules()).filter((row) => allowed(row.accountId)),
+  );
+  if (manageReplies) tool(
+    "preview_flow",
+    "Validate an Instagram conversation without sending anything.",
+    z.strictObject({
+      accountId, flow: flowSchema.optional(), ruleId: z.uuid().optional(),
+      sample: z.enum(["direct", "conversation"]).optional(),
+    }),
+    async ({ accountId, flow, ruleId, sample }) => {
+      await requireAccount(accountId, "instagram", db);
+      if ([sample, ruleId, flow].filter(Boolean).length !== 1)
+        throw new InputError("Choose one flow, ruleId or sample.");
+      if (sample) return sampleFlow(accountId, sample);
+      if (!flow) {
+        const rule = (await listRules()).find((r) => r.accountId === accountId && r.id === ruleId);
+        if (!rule) throw new InputError("Rule unavailable for this account.");
+        flow = legacyFlow(rule);
+      }
+      const [issue] = validateFlow(flow, accountId);
+      if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+      const entry = flow.nodes.find((node) => node.id === flow.entry);
+      return { dm: entry?.type === "message" ? entry.text : null, publicReplies: flow.publicReplies ?? [] };
+    },
   );
   const canSchedule = scope === "schedule" || scope === "full";
   if (canSchedule) tool(

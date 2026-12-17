@@ -3,6 +3,7 @@ import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
 import { outcomes } from "./flow-outcomes";
+import { checkDraftMedia, requireRichMedia } from "./flow-rich";
 import { copiedDraft } from "./flow-library";
 import { db } from "./db";
 import { flowSchema, validateFlow, type Flow } from "./flow";
@@ -54,7 +55,8 @@ export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: 
     .orderBy(desc(flowVersions.createdAt), desc(flows.id)).for("share", { of: flows });
 }
 
-export function requireFlowCapabilities(flow: Flow, tx: Reader) {
+export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
+  await requireRichMedia(flow, tx);
   const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = ["comments", "textOpener"];
   if (flow.nodes.some((node) => node.type === "wait")) required.push("typedReplies", "consent");
   if (flow.nodes.some((node) => node.type === "follow")) required.push("followLookup");
@@ -64,6 +66,7 @@ export function requireFlowCapabilities(flow: Flow, tx: Reader) {
 
 export async function manageFlow(input: FlowCommand) {
   const { accountId, action, id, revision, requestId, name, draft, destinationId } = flowCommand.parse(input);
+  if (action === "save" && draft?.accountId === accountId) await checkDraftMedia(draft);
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };
   const stale = "Stale flow revision. Reload and review.";

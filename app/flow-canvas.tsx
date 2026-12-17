@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
+import { RichMessage } from "./flow-rich";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -180,6 +181,8 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
           {issues.filter((issue) => issue.nodeId === node.id).map((issue, i) => (
             <p key={i} role="alert" className="text-destructive">{issue.message}</p>
           ))}
+          {node.type === "message" && node.id !== flow.entry &&
+            <RichMessage key={node.id} accountId={flow.accountId} node={node} patch={patch => update({ ...node, ...patch })} />}
           {node.type === "message" && (
             <label className="grid gap-1">
               Message text

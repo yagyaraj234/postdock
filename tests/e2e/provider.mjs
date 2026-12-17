@@ -201,7 +201,13 @@ globalThis.fetch = async (input, options = {}) => {
       const account = auth.endsWith("-202") ? "202" : "101";
       const { message, recipient } = JSON.parse(body);
       if (recipient?.id && process.env.SIMULATE_FLOW_RATE_LIMIT === "1") return new Response(null, { status: 429 });
+      if (message?.attachment) {
+        const { type, data } = message.attachment;
+        message.attachment = { type, bytes: Buffer.from(data, "base64").length };
+      }
       record({ path, account, message, recipient });
+      if (message?.attachment?.type === "pdf" && process.env.SIMULATE_PDF_REJECTION === "1")
+        return deny();
       return json({ id: "301", message_id: "302" });
     }
     if (path.endsWith("/me")) {

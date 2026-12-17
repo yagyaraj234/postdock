@@ -15,6 +15,7 @@ export function copiedDraft(source: Flow, accountId: string): Flow {
   }
   for (const node of draft.nodes) {
     if (node.type !== "message") continue;
+    if (accountId !== source.accountId && node.rich && node.rich.type !== "cards") delete node.rich.assetId;
     node.text = clearLinks(node.text);
     for (const link of node.links ?? []) {
       link.label = clearLinks(link.label);

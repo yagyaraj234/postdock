@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { truncate, utimes, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+const png = {
+  name: "map.png", mimeType: "image/png",
+  buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iZV8AAAAASUVORK5CYII=", "base64"),
+};
+const pdf = {
+  name: "jobs.pdf", mimeType: "application/pdf",
+  buffer: Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"),
+};
+const links = [
+  { label: "Design", url: "https://jobs.example.test/design" },
+  { label: "Engineering", url: "https://jobs.example.test/engineering" },
+];
+
+export default function ({ open, login, navigate, connect, click, pick, call, webhook, event, deliveries, eventually, environment, secret, start, stop, base }) {
+  const save = async draft => (await call("manage_flow", {
+    action: "save", requestId: randomUUID(), accountId: draft.accountId, name: "Careers", draft,
+  })).flows[0];
+  const publish = ({ accountId, id, revision }) => call("manage_flow", { action: "publish", accountId, id, revision });
+
+  async function sequence(t, accountId) {
+    const draft = await call("preview_flow", { accountId, sample: "conversation" });
+    draft.scope = { type: "media", mediaId: "10177" };
+    draft.nodes.splice(2, 1,
+      { id: "map", type: "message", text: "Our office" },
+      { id: "guide", type: "message", text: "Open roles" },
+      { id: "jobs", type: "message", text: "Apply", links });
+    draft.edges[1].to = "map";
+    draft.edges.push({ from: "map", exit: "next", to: "guide" }, { from: "guide", exit: "next", to: "jobs" });
+    await save(draft);
+    const page = await open(t);
+    await login(page);
+    await navigate(page, "Automations");
+    await click(page, "Edit Careers");
+    for (const [step, file] of [["map", png], ["guide", pdf]]) {
+      await page.getByLabel(step + " upload", { exact: true }).setInputFiles(file);
+      await page.getByText(step + " · Uploaded").waitFor();
+    }
+    await pick(page, "jobs format", "Cards");
+    await click(page, "Visual");
+    await page.getByRole("region", { name: "Visual editor" }).waitFor();
+    await click(page, "Save draft");
+    await page.getByText("Saved · revision 2").waitFor();
+    return (await call("manage_flow", { accountId, action: "list" })).flows[0];
+  }
+
+  async function respond(profile) {
+    assert.ok((await webhook(event(profile, { id: "9016" }))).ok);
+    const [opener] = await eventually(async () => {
+      const sent = await call("list_posts", { accountId: profile.id, status: "published" });
+      return sent.length && sent;
+    });
+    assert.equal(deliveries().filter(d => d.recipient).length, 1);
+    const reply = JSON.stringify({ object: "instagram", entry: [{ id: profile.externalId, messaging: [{
+      sender: { id: "44" }, recipient: { id: profile.externalId }, timestamp: Date.now(),
+      postback: { mid: "qualified", payload: "flow:" + opener.id },
+    }] }] });
+    await Promise.all([webhook(reply), webhook(reply)]);
+    return reply;
+  }
+
+  test("A16 ordered preview and simulated image, PDF and two cards wait for a qualifying reply", async t => {
+    const profile = await connect("instagram");
+    const accountId = profile.id;
+    const saved = await sequence(t, accountId);
+    const preview = await call("preview_flow", {
+      accountId, flow: saved.draft, scenario: { mediaId: "10177", comment: "jobs", events: [{ type: "reply" }] },
+    });
+    assert.deepEqual(preview.steps.filter(s => s.type === "dm").slice(1).map(s => s.text), [
+      "[Image] Our office", "[PDF] Open roles",
+      "[Carousel] Apply\nDesign: https://jobs.example.test/design\nEngineering: https://jobs.example.test/engineering",
+    ]);
+    await publish(saved);
+    await respond(profile);
+    await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 4);
+    const messages = deliveries().filter(d => d.recipient?.id === "44").map(d => d.message);
+    for (const card of messages[2].cards) {
+      if (!card.url.startsWith(base + "/c/")) continue;
+      const redirect = await fetch(card.url, { redirect: "manual" });
+      assert.equal(redirect.status, 302);
+      card.url = redirect.headers.get("location");
+    }
+    assert.deepEqual(messages, [
+      { text: "Our office", attachment: { type: "image", bytes: png.buffer.length } },
+      { text: "Open roles", attachment: { type: "pdf", bytes: pdf.buffer.length } },
+      { text: "Apply", cards: links },
+    ]);
+  });
+
+  test("A16 expired, oversized, unsupported and foreign uploads identify the blocked step", async t => {
+    const profile = await connect("instagram");
+    const other = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+    const saved = await sequence(t, profile.id);
+    const { id, revision, accountId, draft } = saved;
+    const guide = draft.nodes.find(n => n.id === "guide");
+    const file = join(environment.MEDIA_DIR, "flows", accountId, guide.rich.assetId);
+    const old = new Date(Date.now() - 31 * 86400000);
+    await utimes(file, old, old);
+    await assert.rejects(publish(saved), /guide.*expired/i);
+    await truncate(file, 9 * 1024 * 1024);
+    await assert.rejects(publish(saved), /guide.*8 MiB/i);
+    await writeFile(file, "An executable disguised as a PDF");
+    await assert.rejects(publish(saved), /guide.*valid media/i);
+    await assert.rejects(save({ ...draft, accountId: other.id }), /map.*profile/i);
+    const { flows: [copy] } = await call("manage_flow", {
+      action: "copy", id, revision, accountId, destinationId: other.id, name: "New city", requestId: randomUUID(),
+    });
+    assert.doesNotMatch(JSON.stringify(copy), /assetId|jobs\.example/);
+    assert.equal(copy.enabled, false);
+    await assert.rejects(publish(copy), /review/i);
+    assert.equal(deliveries().filter(d => d.recipient).length, 0);
+  });
+
+  test("A16 rejected PDF stops the carousel and restart never repeats the image", async t => {
+    const profile = await connect("instagram");
+    await publish(await sequence(t, profile.id));
+    await stop();
+    await start({ SIMULATE_PDF_REJECTION: "1" });
+    const reply = await respond(profile);
+    const failed = await eventually(async () =>
+      (await call("list_posts", { accountId: profile.id, status: "failed" }))[0]);
+    assert.equal(failed.body, "[PDF] Open roles");
+    await stop();
+    await start();
+    await webhook(reply);
+    assert.equal((await call("list_posts", { accountId: profile.id })).length, 3);
+    assert.deepEqual(deliveries().filter(d => d.recipient?.id).map(d => d.message.text), ["Our office", "Open roles"]);
+  });
+
+  test("A16 reuse private audio and video in the visual and guided editors without public URLs", async t => {
+    const profile = await connect("instagram");
+    const accountId = profile.id;
+    const page = await open(t);
+    const library = base + "/api/flow-media?accountId=" + accountId;
+    assert.equal((await page.request.get(library)).status(), 401);
+    await login(page);
+    const upload = (mime, data) => page.request.post(library, {
+      data, headers: { "content-type": mime, origin: base },
+    });
+    assert.equal((await upload("audio/wav", png.buffer)).status(), 415);
+    const wav = Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex");
+    const mp4 = Buffer.from("\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp42\x00\x00\x00\x08moov\x00\x00\x00\x09mdatx");
+    for (const [mime, data] of [["audio/wav", wav], ["video/mp4", mp4]])
+      assert.equal((await upload(mime, data)).status(), 201);
+    const uploads = await (await page.request.get(library)).json();
+    assert.deepEqual(uploads.map(item => item.type).sort(), ["audio", "video"]);
+    assert.doesNotMatch(JSON.stringify(uploads), /https?:/);
+    const draft = await call("preview_flow", { accountId, sample: "conversation" });
+    draft.scope = { type: "media", mediaId: "10177" };
+    draft.nodes.splice(2, 1, { type: "message", id: "offer", text: "Tour" },
+      { type: "message", id: "story", text: "Our story" });
+    draft.edges.push({ from: "offer", to: "story", exit: "next" });
+    await save(draft);
+    await navigate(page, "Automations");
+    await click(page, "Edit Careers");
+    await click(page, "Reuse offer upload");
+    await pick(page, "offer library", /Video/);
+    await click(page, "Visual");
+    await page.locator("#step-story").click();
+    await click(page, "Reuse story upload");
+    await pick(page, "story library", /Audio/);
+    await click(page, "Save draft");
+    await page.getByText("Saved · revision 2").waitFor();
+    const { flows: [saved] } = await call("manage_flow", { accountId, action: "list" });
+    await publish(saved);
+    await respond(profile);
+    await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 3);
+    assert.deepEqual(deliveries().filter(d => d.recipient?.id).map(d => d.message.attachment), [
+      { type: "video", bytes: mp4.length }, { type: "audio", bytes: wav.length },
+    ]);
+  });
+}

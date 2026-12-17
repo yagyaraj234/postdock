@@ -1,3 +1,4 @@
+import type { RichPost } from "./flow-rich";
 import { setTimeout as wait } from "node:timers/promises";
 import { InputError } from "./security";
 import { instagramContainerStates, type Post } from "./schema";
@@ -110,7 +111,7 @@ export async function readInstagramContainerStatus(id: string, { graph, token }:
   throw new InputError("Could not verify the Instagram container status.");
 }
 
-async function sendDirect(post: Post, { externalId: user, token, graph }: ProviderAccount, participantId?: string) {
+async function sendDirect(post: RichPost, { externalId: user, token, graph }: ProviderAccount, participantId?: string) {
   const { channel, kind, body, mediaUrl, commentId } = post;
   if (channel === "telegram") {
     const method = kind === "image" ? "sendPhoto" : kind === "video" ? "sendVideo" : "sendMessage";
@@ -146,10 +147,12 @@ async function sendDirect(post: Post, { externalId: user, token, graph }: Provid
     return result(
       (await api(graph + "/" + commentId + "/replies", token, json({ message: body }))).id,
     );
+  const message = post.richMessage ?? { text: body };
+  if (post.richMessage && post.richLinks) post.richMessage.cards = post.richLinks;
   const data = await api(
     graph + "/" + user + "/messages",
     token,
-    json({ recipient: participantId ? { id: participantId } : { comment_id: commentId }, message: { text: body } }),
+    json({ recipient: participantId ? { id: participantId } : { comment_id: commentId }, message }),
   );
   return result(data.message_id);
 }

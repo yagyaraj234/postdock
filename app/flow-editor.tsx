@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
+import { RichMessage } from "./flow-rich";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -141,6 +142,7 @@ function Guided({ flow, update, showVisual }: Fields & { showVisual: () => void 
                 onChange={e => patch({ text: e.target.value })} />
             </label>
             <small>{renderMessage(node).length}/1000 characters including links</small>
+            {!prompt && node.id !== flow.entry && <RichMessage accountId={flow.accountId} node={node} patch={patch} />}
             {links.map((link, index) => (
               <div key={index} className="grid min-w-0 gap-2 sm:grid-cols-[1fr_2fr]">
                 <label>Link {index + 1} label

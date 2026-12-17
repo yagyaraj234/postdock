@@ -1,6 +1,7 @@
 import { and, eq, type SQL } from "drizzle-orm";
 import { requireAccount } from "./accounts";
 import { requireFlowCapabilities } from "./flow-store";
+import { prepareRichMessage } from "./flow-rich";
 import { nextNode } from "./flow";
 import { consumeResponse, moveTo, optedOut, type FlowTransaction } from "./flow-inbound";
 import { flowRuns, flowVersions, posts, type Post } from "./schema";
@@ -37,6 +38,7 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   const { run, flow } = current;
   await requireFlowCapabilities(flow, tx);
   if (post.kind === "reply") return { participantId: undefined };
+  await prepareRichMessage(post, flow);
   await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now, sentPost: post.id } }).where(eq(flowRuns.id, run.id));
   return { participantId: run.nodeId === flow.entry ? undefined : run.participantId };
 }

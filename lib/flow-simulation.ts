@@ -8,7 +8,7 @@ import { InputError } from "./security";
 
 const minute = z.number().int().nonnegative().optional();
 export const scenarioSchema = z.strictObject({
-  mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID."),
+  mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID.").optional(),
   comment: z.string().max(2200),
   events: z.array(z.discriminatedUnion("type", [
     z.strictObject({ type: z.enum(["reply", "click", "expire"]), minute }),
@@ -92,7 +92,9 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
     if (draft.scope.type === "permalink") draft = { ...draft, scope: await resolvePermalink(accountId, draft.scope.permalink) };
   }
-  const { mediaId, comment } = scenario;
+  const { comment } = scenario;
+  const mediaId = scenario.mediaId ?? (draft?.scope.type === "media" ? draft.scope.mediaId : undefined);
+  if (!mediaId) throw new InputError("Enter a numeric sample media ID.");
   const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);
   if (flowId) {
     if (!draft) throw new InputError("Include an edited draft with flowId.");

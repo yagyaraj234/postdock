@@ -27,6 +27,7 @@ function changeFilters(values: Record<string, string>, clear = false) {
 
 function scopeLabel(scope: Flow["scope"]) {
   if (scope.type === "media") return "Post " + scope.mediaId;
+  if (scope.type === "permalink") return scope.permalink || "Choose a post";
   if (scope.type === "profile") return "All posts and Reels";
   return scope.type === "unset" ? "Choose a post" : "Upcoming post";
 }
@@ -205,8 +206,8 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
             <label>Copy name<Input disabled={busy} maxLength={100} value={name} onChange={e => setName(e.target.value)} /></label>
             <Button disabled={busy || !name.trim() || !destinationId} onClick={() => change(dialog.item, "copy")}>Create disabled copy</Button>
           </> : <>
-            <strong>{dialog.item.draft.scope.type === "media" ? "Post " + dialog.item.draft.scope.mediaId :
-              ["unset", "profile"].includes(dialog.item.draft.scope.type) ? "Choose a new post in Edit" : "Upcoming post"}</strong>
+            <strong className="wrap-anywhere">{["unset", "profile"].includes(dialog.item.draft.scope.type)
+              ? "Choose a new post in Edit" : scopeLabel(dialog.item.draft.scope)}</strong>
             {dialog.item.draft.publicReplies?.map((text, i) => <p key={i}>Public · {text}</p>)}
             {dialog.item.draft.nodes.map(node => node.type === "message" &&
               <p key={node.id} className="whitespace-pre-wrap">{renderMessage(node)}</p>)}

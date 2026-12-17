@@ -32,6 +32,7 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
       className="mx-auto grid w-full max-w-72 min-w-0 gap-3 self-start rounded-[2rem] border-4 border-foreground/80 p-4 wrap-anywhere lg:sticky lg:top-0">
       <h3 className="border-b pb-2 text-center font-medium">{account.name}
         <small className="block">{flow.scope.type === "profile" ? "All posts and Reels" :
+          flow.scope.type === "permalink" ? flow.scope.permalink :
           flow.scope.type === "attachment" ? "Upcoming post" :
           flow.scope.type === "media" ? "Post " + flow.scope.mediaId : "Choose a post"}</small>
       </h3>
@@ -186,7 +187,8 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   const dirty = flow !== saved?.draft || name !== saved?.name;
   const invalid = flowSchema.safeParse(flow).error?.issues[0];
   const issue = invalid ? {
-    message: invalid.path[0] === "trigger" ? "Enter up to 20 keywords of at most 100 characters each." :
+    message: invalid.path[1] === "exclusions" ? "Enter up to 20 phrases of at most 100 characters each." :
+      invalid.path[0] === "trigger" ? "Enter up to 20 keywords of at most 100 characters each." :
       invalid.path[2] === "delayMinutes" ? "Choose a whole number from 1 to 1439 minutes." : invalid.message,
     nodeId: undefined,
   } : validateFlow(flow, account.id)[0];
@@ -203,6 +205,8 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   }, [dirty]);
 
   function check() {
+    if (invalid?.path[1] === "exclusions" || flow.trigger.exclusions?.some(k => !k.trim()))
+      return document.getElementById("flow-exclusions")?.focus();
     if (invalid?.path[0] === "trigger") return document.getElementById("flow-keywords")?.focus();
     if (invalid?.path[2] === "delayMinutes")
       return document.getElementById("delay-" + String(invalid.path[1]))?.focus();

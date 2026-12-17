@@ -3804,7 +3804,29 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await staleLogout.goto(base + "/beta");
   await staleLogout.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
   await stale.getByLabel("Caption").fill("Only for Hyderabad");
-  await a.getByRole("button", { name: "Sign out" }).click();
+
+  // Queue sign-out ahead of a save on the same session. Both must reach the database before release.
+  const racing = await context.newPage();
+  await racing.goto(base + "/beta", { waitUntil: "networkidle" });
+  await racing.getByLabel("Caption").fill("Must not survive logout");
+  const sql = postgres(target.href);
+  t.after(() => sql.end());
+  const waiting = (count) => eventually(async () => {
+    const rows = await sql`select pid from pg_stat_activity where datname = current_database()
+      and wait_event_type = 'Lock' and query like '%"beta_sessions"%'`;
+    return rows.length === count;
+  });
+  await sql.begin(async (tx) => {
+    await tx`select user_id from beta_sessions where user_id =
+      (select id from beta_users where email = 'a@example.test') for update`;
+    await click(a, "Sign out");
+    await waiting(1);
+    await tx`select id from beta_users where email = 'a@example.test' for share nowait`;
+    await click(racing, "Save draft");
+    await waiting(2);
+  });
+  await racing.getByRole("alert").filter({ hasText: "Your session changed" }).waitFor();
+  assert.equal((await sql`select id from beta_drafts where caption = 'Must not survive logout'`).length, 0);
   await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
   assert.equal((await a.context().cookies()).some((entry) => entry.name === "postdock_beta"), false);
   await a.context().addCookies([cookie]);
@@ -3832,6 +3854,31 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await stale.getByRole("alert").filter({ hasText: "Could not change that draft" }).waitFor();
   await a.getByRole("button", { name: "Delete draft" }).click();
   await a.getByText("No drafts yet.").waitFor();
+
+  // Two tabs can submit the last available slot at the same time.
+  const [{ workspace_id }] = await sql`select workspace_id from beta_users where email = 'a@example.test'`;
+  await sql`insert into beta_drafts (workspace_id, caption)
+    select ${workspace_id}, 'Saved ' || n from generate_series(1, 49) n`;
+  const other = await context.newPage();
+  await other.goto(base + "/beta", { waitUntil: "networkidle" });
+  await a.getByLabel("Caption").fill("First tab");
+  await other.getByLabel("Caption").fill("Second tab");
+  await Promise.all([a, other].map(async (page) => {
+    await click(page, "Save draft");
+    await page.getByText(/Draft limit reached/).waitFor();
+  }));
+  const rejected = (page) => page.getByRole("alert").filter({ hasText: "Draft not saved" }).count();
+  assert.equal(await rejected(a) + await rejected(other), 1);
+  assert.equal((await sql`select id from beta_drafts where workspace_id = ${workspace_id}`).length, 50);
+  await a.getByRole("button", { name: "Delete draft" }).first().click();
+  await a.getByLabel("Caption").waitFor();
+
+  await sql`update beta_sessions set expires_at = now() - interval '1 minute'
+    where user_id = (select id from beta_users where email = 'a@example.test')`;
+  await click(a, "Sign out");
+  await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
+  assert.equal(await a.locator("main [role=alert]").count(), 0);
+  assert.equal((await context.cookies()).some((entry) => entry.name === "postdock_beta"), false);
   await b.reload();
   await b.getByText("Bangalore test draft", { exact: true }).waitFor();
   assert.equal(await b.getByRole("listitem").count(), 1);
@@ -3861,13 +3908,13 @@ test("beta operator revokes and replaces codes, recovery signs out every device 
   const replacement = secret();
   const workspace = "Writer's room";
   const heading = (page) => page.getByRole("heading", { name: workspace }).waitFor();
-  async function enroll(code) {
-    await a.goto(base + "/beta", { waitUntil: "networkidle" });
-    await a.getByLabel("Invited email").fill(email);
-    await a.getByLabel("Workspace name").fill(workspace);
-    await a.getByLabel("Invite code").fill(code);
-    await a.getByLabel("New password").fill(password);
-    await click(a, "Create workspace");
+  async function enroll(page, code) {
+    await page.goto(base + "/beta", { waitUntil: "networkidle" });
+    await page.getByLabel("Invited email").fill(email);
+    await page.getByLabel("Workspace name").fill(workspace);
+    await page.getByLabel("Invite code").fill(code);
+    await page.getByLabel("New password").fill(password);
+    await click(page, "Create workspace");
   }
   async function signIn(page, value) {
     await page.goto(base + "/beta", { waitUntil: "networkidle" });
@@ -3885,16 +3932,21 @@ test("beta operator revokes and replaces codes, recovery signs out every device 
   }
   const rejected = (page, text) => page.getByRole("alert").filter({ hasText: text }).waitFor();
   const revoked = manageBetaCode(email);
-  assert.equal(manageBetaCode(email, "--revoke"), "");
-  await enroll(revoked);
+  assert.equal(manageBetaCode(email, "--revoke"), "Revoked 1 pending code.");
+  assert.equal(manageBetaCode(email, "--revoke"), "Revoked 0 pending codes.");
+  await enroll(a, revoked);
   await rejected(a, "Could not create");
   const expired = manageBetaCode(email);
   await sql`update beta_codes set expires_at = now() - interval '1 minute' where email = ${email}`;
-  await enroll(expired);
+  await enroll(a, expired);
   await rejected(a, "Could not create");
   assert.equal((await sql`select id from beta_workspaces`).length, 0);
-  await enroll(manageBetaCode(email));
+  const invite = manageBetaCode(email);
+  await enroll(a, invite);
   await heading(a);
+  await enroll(b, invite);
+  await rejected(b, "Could not create");
+  assert.equal((await sql`select id from beta_workspaces`).length, 1);
   assert.equal((await sql`select email from beta_codes`).length, 0);
   await a.getByLabel("Caption").fill("Keep my draft");
   await click(a, "Save draft");
@@ -3918,6 +3970,7 @@ test("beta operator revokes and replaces codes, recovery signs out every device 
   await rejected(b, "Your session changed");
   await signIn(a, password);
   await rejected(a, "Could not sign in");
+  assert.equal(await a.getByText(/Your session ended/).count(), 0);
   await signIn(a, replacement);
   await heading(a);
   await a.getByText("Keep my draft", { exact: true }).waitFor();
@@ -3926,6 +3979,9 @@ test("beta operator revokes and replaces codes, recovery signs out every device 
   await sql`update beta_sessions set expires_at = now() - interval '1 minute'`;
   await a.reload();
   await a.getByText(/Your session ended/).waitFor();
+  await click(a, "Dismiss");
+  await a.getByText(/Your session ended/).waitFor({ state: "hidden" });
+  assert.equal((await a.context().cookies()).some((entry) => entry.name === "postdock_beta"), false);
   await a.getByRole("heading", { name: "Sign in" }).waitFor();
 });
 

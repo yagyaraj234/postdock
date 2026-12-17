@@ -5,15 +5,15 @@
 Release only the invite-only caption workspace. Keep the pilot off the owner host.
 No public registration, social connections, uploads, publishing, replies or billing.
 
-## Local acceptance record
+## Local acceptance record through migration 0023
 
 The tested source combined `main` at `6f64be2f1a051a934649fcd3f333b4c7b5a3ee5f`,
 [the owner guard](https://github.com/yagyaraj234/postdock/pull/54) at
-`52d19001ba62b4f306f21b0d8e529918106e11af` and [the pilot stack](https://github.com/yagyaraj234/postdock/pull/56)
-at `7c00551663043b102e968dc1d6e67e209f7f377a`. This includes #48, #52, #53 and #55.
+`932b6de378f1cb469215679324cffc7b4f314825` and [the pilot stack](https://github.com/yagyaraj234/postdock/pull/56)
+at `beadb947b8ce2672591d7ed5ddd675c384c0d7e6`. This includes #48, #52, #53 and #55.
 
-The isolated local commit was `fb8ba8b6c28acb92b15aa1a874baf8aac9924f17`.
-Its Git tree was `b1f0fa749a6dc071581b8c9ff429bc68ff2a0a1b`.
+The isolated local commit was `051d3c43ae4a0a0b602565ff47ab87dea0c049e8`.
+Its Git tree was `594c47f00c99ca6b04afadc715b4907bb3e8fcfb`.
 No integration branch was pushed. To reproduce the source, start in a fresh
 disposable checkout at the pilot stack revision above with all three commits
 available. Apply the changes from their common base and compare the tree.
@@ -22,8 +22,8 @@ available. Apply the changes from their common base and compare the tree.
 set -eu
 base=4dacf08c490f9a318014747e4c4950946bd16ead
 git diff --binary "$base" 6f64be2f1a051a934649fcd3f333b4c7b5a3ee5f | git apply --index
-git diff --binary "$base" 52d19001ba62b4f306f21b0d8e529918106e11af | git apply --index
-test "$(git write-tree)" = b1f0fa749a6dc071581b8c9ff429bc68ff2a0a1b
+git diff --binary "$base" 932b6de378f1cb469215679324cffc7b4f314825 | git apply --index
+test "$(git write-tree)" = 594c47f00c99ca6b04afadc715b4907bb3e8fcfb
 ```
 
 Commit the verified files locally before checking the clean revision. A
@@ -41,9 +41,12 @@ Build the reviewed revision in a fresh checkout without local environment
 files. Record the full Git commit and tree and require an empty status. If the
 base or any dependency changes, repeat the checks on the new combined tree.
 
-Use **two disposable loopback databases** with no connection URL parameters.
+Use **three disposable loopback databases** without URL parameters for the
+application and upgrade checks. Use a fresh fourth database for the restore.
 `TEST_DATABASE_URL` must point to `postdock_test` and
-`PILOT_TEST_DATABASE_URL` to `postdock_pilot_test`. Set `CHROME_PATH` to the
+`PILOT_TEST_DATABASE_URL` to `postdock_pilot_test`. Use a fresh
+`postdock_upgrade_test` for `UPGRADE_TEST_DATABASE_URL` and install `jq`
+for the staged upgrade check. Set `CHROME_PATH` to the
 browser executable. The main tests **erase data** in `postdock_test`. Run
 these checks sequentially. Ports 3487 and 3491 must be free.
 
@@ -70,10 +73,40 @@ node tests/pilot.mjs
 node --test --test-name-pattern='landing sections|MCP discovery|beta route' tests/e2e/postdock.test.mjs
 ```
 
-1. For an upgrade, start with the owner schema through 0020 and a synthetic
-   owner row. Apply 0021, create a test membership and draft, then apply
-   0022 twice. Check that the same three rows remain, there are 23 entries
-   in the migration journal, and `npm run db:generate` leaves Git clean.
+1. Rehearse the upgrade on a fresh disposable loopback database. Verify
+   its name and address before connecting. Drizzle applies every pending
+   entry, so use `jq` to limit a **copy** of the
+   migration journal in a temporary directory. Run from the repository root
+   after installing dependencies.
+
+   ```sh
+   set -eu
+   : "${UPGRADE_TEST_DATABASE_URL:?}"
+   scratch=$(mktemp -d)
+   cp -R drizzle package.json drizzle.config.ts "$scratch/"
+   ln -s "$PWD/node_modules" "$scratch/node_modules"
+   migrate_through() {
+     jq --argjson last "$1" '.entries |= map(select(.idx <= $last))' \
+       drizzle/meta/_journal.json > "$scratch/drizzle/meta/_journal.json"
+     (cd "$scratch" && DIRECT_URL="$UPGRADE_TEST_DATABASE_URL" npm run db:migrate)
+   }
+   migrate_through 20
+   # Insert a synthetic owner account before continuing.
+   migrate_through 21
+   # Insert a test workspace, member and caption draft before continuing.
+   migrate_through 22
+   migrate_through 22
+   # Expect 23 rows in drizzle.__drizzle_migrations.
+   migrate_through 23
+   migrate_through 23
+   # Expect 24 rows and the beta_sessions_user_id_index index.
+   npm run db:generate
+   git status --porcelain
+   ```
+
+   Run each stage separately. On each repeat the migrator should do nothing.
+   Check that the original account, workspace, member and draft remain
+   unchanged, then confirm the checkout is clean.
 2. Check the owner sign-in, queue, uploads and MCP independently. Verify
    `/beta` returns 404 without its secret. In the ordinary beta fixture,
    check two creators, expired and revoked codes, device sign-out after reset,
@@ -94,7 +127,7 @@ node --test --test-name-pattern='landing sections|MCP discovery|beta route' test
 1. Stop pilot traffic and the pilot process. Record the revision and last
    accepted write. Take a fresh protected backup before changing anything.
    If the app is healthy enough to read, record counts for each workspace.
-2. Keep the current database, including tables from 0021 and 0022. These
+2. Keep the current database, including the tables and index from 0021–0023. These
    migrations are additive. Never drop or truncate beta tables to roll back
    the application. Leave the owner service and its credentials untouched.
 3. Roll back only to a known pilot-compatible build that enforces the same
@@ -107,7 +140,9 @@ node --test --test-name-pattern='landing sections|MCP discovery|beta route' test
    and pending codes, rotate the pilot secret and verify affected creators
    before reissuing access. Retain the original database until reconciliation
    and a second restore check are complete.
-5. Recheck health, two creators and owner behavior before reopening traffic.
+5. Before reopening traffic, require HTTP 204 from `/api/live` and
+   `/api/ready` on the pilot. Require HTTP 404 from `/api/scheduler`, `/`,
+   `/api/media` and `/mcp`. Recheck two creators and the separate owner service.
 
 ## Public release gates
 

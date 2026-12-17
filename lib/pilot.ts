@@ -10,12 +10,19 @@ function pilotDatabase(value: string | undefined) {
     && [...url.searchParams.keys()].every((key) => key === "sslmode" || key === "channel_binding");
 }
 
+export function pilotMode() {
+  const flag = process.env.POSTDOCK_PILOT;
+  if (flag === undefined) return "owner";
+  return flag === "1" ? "pilot" : "invalid";
+}
+
 // A missing flag retains the existing owner startup and its optional /beta preview.
 // Invalid pilot settings must never fall through to owner jobs or credentials.
 export function validatePilot() {
-  const { POSTDOCK_PILOT, APP_URL, OWNER_EMAIL, DATABASE_URL } = process.env;
-  if (POSTDOCK_PILOT === undefined) return false;
-  if (POSTDOCK_PILOT !== "1") throw Error("Set POSTDOCK_PILOT to 1 or leave it unset.");
+  const mode = pilotMode();
+  if (mode === "owner") return false;
+  if (mode === "invalid") throw Error("Set POSTDOCK_PILOT to 1 or leave it unset.");
+  const { APP_URL, OWNER_EMAIL, DATABASE_URL } = process.env;
   const app = appOrigin(APP_URL ?? "");
   if (!app || app.origin !== APP_URL || app.hostname.replace(/\.$/, "") === "postdock.yagyaraj.com")
     throw Error("Set APP_URL to a dedicated pilot origin.");

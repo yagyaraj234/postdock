@@ -1,3 +1,4 @@
+import { checkTrackedLength } from "./flow-clicks";
 import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -56,7 +57,8 @@ export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: 
     .orderBy(desc(flowVersions.createdAt), desc(flows.id)).for("share", { of: flows });
 }
 
-export function requireFlowCapabilities(flow: Flow, tx: Reader) {
+export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
+  checkTrackedLength(flow);
   const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = flow.scope.type === "story"
     ? ["messages", "typedReplies", "consent", "textOpener"] : ["comments", "textOpener"];
   if (flow.scope.type === "story") requireStorySupport();

@@ -23,6 +23,7 @@ import registerA13 from "./A13.mjs";
 import registerA12 from "./A12.mjs";
 import registerA15 from "./A15.mjs";
 import registerA21 from "./A21.mjs";
+import registerA11 from "./A11.mjs";
 import { resetDatabase, testDatabaseUrl } from "../database.mjs";
 
 const target = testDatabaseUrl(process.env.TEST_DATABASE_URL);
@@ -4169,3 +4170,4 @@ registerA13(flowFixtures);
 registerA12(flowFixtures);
 registerA15(flowFixtures);
 registerA21(flowFixtures);
+registerA11(flowFixtures);

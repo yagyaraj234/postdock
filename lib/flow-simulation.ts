@@ -28,6 +28,21 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
   let expiresAt = (flow.scope.type === "story" ? 1 : 7) * 24 * 60;
   let linkSent = false;
   let checks = 0;
+  let responded = false;
+  let clicked = false;
+  let reminded = false;
+  let pending: { nodeId: string; minute: number; text: string; path: string } | undefined;
+  function schedule(nodeId: string, path: keyof NonNullable<Flow["reminders"]>) {
+    const reminder = flow.reminders?.[path];
+    if (!reminder || !responded || reminded || pending?.path === path || clicked) return;
+    pending = { nodeId, path, minute: minute + reminder.delayMinutes, text: reminder.text };
+  }
+  function dispatch(before: number) {
+    if (!pending || pending.minute >= before || pending.minute >= expiresAt) return;
+    steps.push({ nodeId: pending.nodeId, minute: pending.minute, type: "reminder", text: pending.text });
+    pending = undefined;
+    reminded = true;
+  }
   const prompted = new Set<string>();
   function step(nodeId: string, type: string, text: string, note?: string) {
     steps.push({ nodeId, type, text, minute, note });
@@ -38,7 +53,10 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
       const { id } = node;
       if (node.type === "message") {
         step(id, "dm", renderMessage(node));
-        if (node.links?.length) linkSent = true;
+        if (node.links?.length) {
+          linkSent = true;
+          schedule(id, "unclickedLink");
+        }
       }
       if (id === flow.entry && flow.publicReplies?.length) {
         const count = flow.publicReplies.length;
@@ -58,17 +76,24 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
     if (event.minute !== undefined && event.minute < minute)
       throw new InputError("Provide sample events in chronological order.");
     minute = event.minute ?? minute;
+    dispatch(minute);
     const id = waiting?.id ?? steps.at(-1)?.nodeId ?? flow.entry;
-    if (waiting && (event.type === "expire" || minute >= expiresAt)) {
+    if ((waiting || pending) && (event.type === "expire" || minute >= expiresAt)) {
+      pending = undefined;
       step(id, "expired", "Messaging window expired.");
       break;
     }
     if (event.type === "click") {
-      if (linkSent) step(id, "click", "Link clicked. This does not open a messaging window.");
-      else step(id, "skip", "A click is not a reply or proof of following.");
+      if (linkSent) {
+        clicked = true;
+        const suppressed = !!pending;
+        if (suppressed) pending = undefined;
+        step(id, "click", "Estimated click. This does not open a messaging window." + (suppressed ? " Reminder suppressed." : ""));
+      } else step(id, "skip", "A click is not a reply or proof of following.");
     } else if (!waiting) {
       step(id, "skip", "Conversation complete.");
     } else if (waiting.type === "wait" && event.type === "reply") {
+      responded = true;
       expiresAt = minute + 24 * 60;
       step(id, "reply", "Qualifying reply received.");
       waiting = advance(nextNode(flow, id, "reply"));
@@ -83,8 +108,11 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
           step(target.id, "dm", profilePrompt(target.text, handle));
           prompted.add(id);
         }
+        if (checks < followCheckLimit) schedule(id, "incompleteFollow");
+        else pending = undefined;
         step(id, "wait", (event.state === "no" ? "Not following." : "Follow status unknown.") + " Waiting for verification.");
       } else {
+        if (pending?.path === "incompleteFollow") pending = undefined;
         step(id, "follow", "Follow check returned " + event.state + ".");
         checks = 0;
         waiting = advance(target);
@@ -93,6 +121,7 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
       step(id, "skip", waiting.type === "wait" ? "A reply is required first." : "A reply cannot verify a follow.");
     }
   }
+  dispatch(Infinity);
   return steps;
 }
 

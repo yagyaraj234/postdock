@@ -49,11 +49,36 @@ export function FlowReport({ accountId }: { accountId: string }) {
       {invalid && <p role="alert">{invalid}</p>}
       {failed && <p role="alert">Could not load conversation outcomes. Refresh and try again.</p>}
       {rows?.length === 0 && <p role="status">No matches in this period.</p>}
+      {!!rows?.length && <p className="text-sm text-muted-foreground">
+        Dates select matches by profile, media and published version. Later outcomes stay with that match.
+        Eligible people count each participant who started once. Each tracked link counts once per message. Automated visits can inflate estimates.
+        Receipts and redirects cannot prove reading or explain follower growth.
+      </p>}
       {rows?.map(row => (
         <article className="grid gap-2 border-t py-3 text-sm wrap-anywhere" key={row.versionId + "/" + row.mediaId}>
           <h3 className="font-medium">{row.name} · Revision {row.revision} · {row.versionId.slice(0, 8)}</h3>
           <p>Media {row.mediaId ?? "unavailable"} · {row.firstStart.toISOString().slice(0, 10)} – {row.lastStart.toISOString().slice(0, 10)} UTC</p>
-          <p>{row.matches} matches · {row.eligiblePeople} eligible people</p>
+          <dl className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 xl:grid-cols-6">
+            {Object.entries({
+              Matches: row.matches, "Eligible people": row.eligiblePeople, "Accepted openers": row.acceptedOpeners,
+              Responses: row.responses, Responders: row.responders, "Links sent": row.linksSent,
+              "Follow checks": row.checks, Unknown: row.unknownChecks, Unavailable: row.unavailableChecks,
+              "Confirmed no to yes": row.confirmedChanges, "Estimated clicks": row.estimatedClicks,
+              "Estimated clickers": row.estimatedClickers, Skips: row.skips, Failed: row.failures,
+              Uncertain: row.uncertain, Cancelled: row.cancelled,
+            }).map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="text-lg font-medium">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {row.eligiblePeople > 0 && <div>
+            <p>{row.estimatedClicks} / {row.eligiblePeople} estimated clicks per eligible person</p>
+            <p>{row.estimatedClickers} / {row.eligiblePeople} estimated clickers · {row.responders} / {row.eligiblePeople} responders</p>
+          </div>}
+          <p>{row.remindersSent} {row.remindersSent === 1 ? "reminder" : "reminders"} sent</p>
+          {Object.entries(row.issues).map(([reason, total]) => <p key={reason}>{reason} · {total}</p>)}
         </article>
       ))}
     </section>

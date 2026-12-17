@@ -1,3 +1,4 @@
+import { AdTarget } from "./flow-ads";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -6,6 +7,7 @@ import { StoryTarget } from "./flow-story";
 import type { Flow } from "../lib/flow";
 
 export function scopeLabel(scope: Flow["scope"]) {
+  if (scope.type === "ad") return "Ad " + (scope.adId || "unselected") + " · " + scope.event;
   if (scope.type === "dm") return "Incoming DM";
   if (scope.type === "share") return "Shared post " + scope.mediaId;
   if (scope.type === "story") return scope.event === "mention" ? "Story mentions" :
@@ -19,13 +21,14 @@ export function scopeLabel(scope: Flow["scope"]) {
 
 export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) => void }) {
   const { scope, trigger } = flow;
-  const label = scope.type === "dm" ? "DM trigger" : scope.type === "share" ? "Share trigger" : scope.type === "story" ? "Story trigger" : "Comment trigger";
+  const label = scope.type === "ad" ? "Ad trigger" : scope.type === "dm" ? "DM trigger" : scope.type === "share" ? "Share trigger" : scope.type === "story" ? "Story trigger" : "Comment trigger";
   return (
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
       <div className="grid min-w-0 content-start gap-2">
         Target scope
         <Select value={scope.type === "unset" ? "media" : scope.type}
-          onValueChange={v => update({ ...flow, scope: v === "story" ? { type: v, event: "reply" } :
+          onValueChange={v => update({ ...flow, scope: v === "ad" ? { type: v, event: "comment", adId: "" } :
+            v === "story" ? { type: v, event: "reply" } :
             v === "dm" ? { type: v } : v === "share" ? { type: v, mediaId: "" } :
             v === "permalink" ? { type: v, permalink: "" } :
             v === "profile" || v === "attachment" || v === "next" ? { type: v } : { type: "unset" } })}>
@@ -39,11 +42,13 @@ export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) 
             <SelectItem value="permalink">Instagram permalink</SelectItem>
             <SelectItem value="dm">Incoming DM</SelectItem>
             <SelectItem value="share">Shared post or Reel</SelectItem>
+            <SelectItem value="ad">Instagram ad</SelectItem>
             <SelectItem value="story">Instagram Story</SelectItem>
             <SelectItem value="profile">All posts and Reels</SelectItem>
           </SelectContent>
         </Select>
-        {scope.type === "story" ? <StoryTarget accountId={flow.accountId} scope={scope}
+        {scope.type === "ad" ? <AdTarget key={flow.accountId} flow={flow} scope={scope} update={update} /> :
+          scope.type === "story" ? <StoryTarget accountId={flow.accountId} scope={scope}
           update={scope => update({ ...flow, scope })} /> :
           scope.type === "dm" ? <>
             <small>Simulation only. Waiting conversations and keywords take priority over a catch-all.</small>
@@ -87,7 +92,7 @@ export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) 
         })}>
           <SelectTrigger className="w-full" aria-label={label}><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="any_comment">{scope.type === "dm" ? "Any DM" : scope.type === "share" ? "Any share of this post" : scope.type === "story" ? "Any " + scope.event : "Any comment"}</SelectItem>
+            <SelectItem value="any_comment">{scope.type === "ad" ? "Any ad " + scope.event : scope.type === "dm" ? "Any DM" : scope.type === "share" ? "Any share of this post" : scope.type === "story" ? "Any " + scope.event : "Any comment"}</SelectItem>
             <SelectItem value="keywords">Keywords</SelectItem>
           </SelectContent>
         </Select>

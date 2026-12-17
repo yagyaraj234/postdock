@@ -281,6 +281,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
         </fieldset>
         <div className="grid gap-1">
           <strong>{!saved?.active ? "Private draft" : saved.enabled ?
+            saved.active.scope.type === "ad" ? "Active for simulated ad " + saved.active.scope.event + "s" :
             saved.active.scope.type === "dm" ? "Active for incoming DMs" :
             saved.active.scope.type === "share" ? "Active for shares of post " + saved.active.scope.mediaId :
             saved.active.scope.type === "story" ? "Active for new Story events" :

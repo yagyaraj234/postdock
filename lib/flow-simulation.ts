@@ -4,6 +4,7 @@ import { z } from "zod";
 import { type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
+import { matchStory, verifyStory } from "./flow-story";
 import { resolvePermalink } from "./flow-target";
 import { db } from "./db";
 import { InputError } from "./security";
@@ -12,6 +13,7 @@ const minute = z.number().int().nonnegative().optional();
 export const scenarioSchema = z.strictObject({
   mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID.").optional(),
   comment: z.string().max(2200),
+  storyEvent: z.enum(["reply", "reaction", "mention"]).optional(),
   events: z.array(z.discriminatedUnion("type", [
     z.strictObject({ type: z.enum(["reply", "click", "expire"]), minute }),
     z.strictObject({ type: z.literal("follow"), state: z.enum(["yes", "no", "unknown"]), minute }),
@@ -23,7 +25,7 @@ export type Scenario = z.infer<typeof scenarioSchema>;
 function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
   const steps: { nodeId: string; type: string; text: string; minute: number; note?: string }[] = [];
   let minute = 0;
-  let expiresAt = 7 * 24 * 60;
+  let expiresAt = (flow.scope.type === "story" ? 1 : 7) * 24 * 60;
   let linkSent = false;
   let checks = 0;
   const prompted = new Set<string>();
@@ -101,8 +103,12 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
     if (draft.scope.type === "permalink") draft = { ...draft, scope: await resolvePermalink(accountId, draft.scope.permalink) };
   }
   const { comment } = scenario;
-  const mediaId = scenario.mediaId ?? (draft?.scope.type === "media" ? draft.scope.mediaId : undefined);
+  const story = draft?.scope.type === "story" ? draft.scope : undefined;
+  const event = scenario.storyEvent ?? story?.event;
+  const mediaId = event === "mention" ? "mention" : scenario.mediaId ?? story?.storyId ??
+    (draft?.scope.type === "media" ? draft.scope.mediaId : undefined);
   if (!mediaId) throw new InputError("Enter a numeric sample media ID.");
+  if (event && event !== "mention") await verifyStory(accountId, mediaId);
   const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);
   if (flowId) {
     if (!draft) throw new InputError("Include an edited draft with flowId.");
@@ -112,10 +118,16 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
       throw new InputError("Flow unavailable for this account.");
   }
   if (draft) candidates.unshift({ id: "draft", flow: draft });
-  const winner = matchRule(candidates, mediaId, comment);
+  const winner = event ? matchStory(candidates, event, mediaId, comment) : matchRule(candidates, mediaId, comment);
   const skipped = candidates.filter((item) => item !== winner).map((item) => ({
     id: item.id,
-    reason: item.flow.scope.type === "next" ? "Waiting for the next eligible publication."
+    reason: item.flow.scope.type === "story" ? (
+      item.flow.scope.event !== event ? "Different event."
+      : item.flow.scope.storyId && item.flow.scope.storyId !== mediaId ? "Different Story."
+      : !triggerDecision(item.flow.trigger, comment).matched ? triggerDecision(item.flow.trigger, comment).reason
+      : winner?.flow.scope.type === "story" && winner.flow.scope.storyId && !item.flow.scope.storyId
+      ? "Selected Story takes priority." : "Newer match takes priority."
+    ) : event ? "Different event." : item.flow.scope.type === "next" ? "Waiting for the next eligible publication."
       : item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
       ? "Different media."
       : !matchRule([item], mediaId, comment) ? triggerDecision(item.flow.trigger, comment).reason
@@ -127,7 +139,8 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
     simulated: true,
     winner: winner ? {
       id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type,
-      reason: triggerDecision(winner.flow.trigger, comment).reason,
+      reason: event && winner.flow.trigger.type === "any_comment"
+        ? "Any Story " + event + "." : triggerDecision(winner.flow.trigger, comment).reason,
     } : null,
     skipped,
     steps: winner ? trace(winner.flow, account?.name ?? "", scenario.events) : [],

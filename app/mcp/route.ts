@@ -3,6 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { scenarioSchema, simulateFlow } from "../../lib/flow-simulation";
 import { flowSchema, legacyFlow, previewOpener, sampleFlow, validateFlow } from "../../lib/flow";
 import { listFlowAttachments } from "../../lib/flow-attachment";
+import { verifyStory } from "../../lib/flow-story";
 import { resolvePermalink } from "../../lib/flow-target";
 import { flowCommand, manageFlow } from "../../lib/flow-store";
 import { db } from "../../lib/db";
@@ -142,6 +143,7 @@ export async function POST(req: Request) {
       const [issue] = validateFlow(flow, accountId);
       if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
       if (flow.scope.type === "permalink") await resolvePermalink(accountId, flow.scope.permalink);
+      if (flow.scope.type === "story") await verifyStory(accountId, flow.scope.storyId);
       return previewOpener(flow);
     },
   );

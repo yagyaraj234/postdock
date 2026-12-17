@@ -184,6 +184,10 @@ globalThis.fetch = async (input, options = {}) => {
         ({ name, values: [{ value: [12, 8, 0, 1, 2][i] }] })) });
     if (path.endsWith("/me") && url.searchParams.get("fields") === "followers_count")
       return json({ followers_count: 56 });
+    if (path.endsWith("/stories")) {
+      const id = auth.endsWith("-202") ? "202" : "101";
+      return json({ data: [{ id: id + "01", owner: { id }, timestamp: new Date(Date.now() - 60000).toISOString() }] });
+    }
     if (path.endsWith("/media")) {
       const user = path.split("/").at(-2);
       return json({

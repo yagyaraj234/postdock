@@ -1,3 +1,4 @@
+import { faqFallback } from "./flow-faq";
 import { z } from "zod";
 import { and, eq, gt } from "drizzle-orm";
 import { triggerDecision, type Flow } from "./flow";
@@ -30,7 +31,11 @@ export async function startDM(tx: FlowTransaction, input: Inbound, text: string,
   const { accountId, participantId, timestamp } = input;
   if (await optedOut(tx, accountId, participantId)) return;
   const winner = matchDM(await publishedFlows(accountId, tx, new Date(timestamp)), text, mediaId);
-  if (!winner) return;
+  if (!winner) {
+    const faq = !mediaId && await faqFallback(tx, input, text);
+    if (faq) return startInbound(tx, input, faq, "faq");
+    return;
+  }
   if (winner.flow.scope.type === "dm" && winner.flow.trigger.type === "any_comment") {
     // The webhook holds the profile lock through this check and the new run insert.
     const cooldown = (winner.flow.scope.cooldownSeconds ?? 86400) * 1000;
@@ -45,7 +50,7 @@ export async function startDM(tx: FlowTransaction, input: Inbound, text: string,
 }
 
 export async function startInbound(tx: FlowTransaction, input: Inbound,
-  winner: { flow: Flow; versionId: string }, kind: string, mediaId?: string) {
+  winner: { flow: Flow; versionId: string; deadline?: number }, kind: string, mediaId?: string) {
   const { accountId, eventId, participantId, timestamp } = input;
   try {
     await requireFlowCapabilities(winner.flow, tx);
@@ -55,7 +60,7 @@ export async function startInbound(tx: FlowTransaction, input: Inbound,
   }
   const [run] = await tx.insert(flowRuns).values({
     accountId, versionId: winner.versionId, sourceEventId: eventId, participantId, mediaId,
-    nodeId: winner.flow.entry, status: "queued", expiresAt: new Date(timestamp + responseWindow),
+    nodeId: winner.flow.entry, status: "queued", expiresAt: new Date(Math.min(timestamp + responseWindow, winner.deadline ?? Infinity)),
   }).returning();
   await tx.update(flowEvents).set({ kind, runId: run.id })
     .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, eventId)));

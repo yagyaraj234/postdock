@@ -374,7 +374,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_audience", "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_audience", "manage_faq", "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -3398,6 +3398,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "list_posts",
     "list_rules",
     "manage_audience",
+    "manage_faq",
     "manage_flow",
     "preview_flow",
     "reconcile_instagram_publish",

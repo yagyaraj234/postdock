@@ -266,8 +266,9 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
           </div>
           <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
             <div className="grid min-w-0 content-start gap-3">
-              <PublicReplies flow={flow} update={update} />
-              <FlowPublic account={account} flow={flow} update={update} />
+              {(flow.scope.type !== "story" || !!flow.publicReplies?.length) && <PublicReplies flow={flow} update={update} />}
+              {(flow.scope.type !== "story" || flow.includeThreads || flow.oncePerPost || flow.publicCap || flow.recovery) &&
+                <FlowPublic account={account} flow={flow} update={update} />}
               {visual ? <FlowCanvas flow={flow} onChange={update} /> : <Guided flow={flow} update={update} showVisual={() => setVisual(true)} />}
               <Reminders flow={flow} update={update} />
             </div>
@@ -276,6 +277,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
         </fieldset>
         <div className="grid gap-1">
           <strong>{!saved?.active ? "Private draft" : saved.enabled ?
+            saved.active.scope.type === "story" ? "Active for new Story events" :
             saved.active.scope.type === "next" ? saved.nextMediaId ? "Active for new comments on post " + saved.nextMediaId :
               "Waiting for the next eligible publication." :
             saved.active.scope.type === "attachment" ? "Available for attachment" : "Active for new comments" :

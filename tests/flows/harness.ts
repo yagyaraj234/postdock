@@ -42,6 +42,11 @@ before(async () => {
       const result = follows.get(profile + ":" + lookup[1]);
       return Response.json({ id: lookup[1], is_user_follow_business: typeof result === "function" ? await result() : result });
     }
+    const stories = url.match(/\/(\d+)\/stories\?/);
+    if (stories) return Response.json({ data: ["01", "02", "03", "04"].map(i => ({
+      id: stories[1] + i, owner: { id: i === "04" ? "999" : stories[1] },
+      timestamp: new Date(Date.now() - (i === "03" ? 86400000 : 60000)).toISOString(),
+    })) });
     const media = url.match(/\/(\d+)77\?fields=id,owner,permalink$/);
     if (media) return Response.json({
       id: media[1] + "77", owner: { id: media[1] }, permalink: "https://www.instagram.com/reel/example" + media[1] + "/",

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
+import { listStories, requireStorySupport, storyIssues } from "./flow-story";
 import { outcomes } from "./flow-outcomes";
 import { nextMediaId, resolvePermalink } from "./flow-target";
 import { copiedDraft } from "./flow-library";
@@ -12,7 +13,7 @@ import { InputError } from "./security";
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories"]),
   id: z.uuid().optional(),
   destinationId: z.uuid().toLowerCase().optional(),
   revision: z.int().positive().optional(),
@@ -56,7 +57,9 @@ export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: 
 }
 
 export function requireFlowCapabilities(flow: Flow, tx: Reader) {
-  const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = ["comments", "textOpener"];
+  const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = flow.scope.type === "story"
+    ? ["messages", "typedReplies", "consent", "textOpener"] : ["comments", "textOpener"];
+  if (flow.scope.type === "story") requireStorySupport();
   if (flow.recovery) required.push("rejection", "typedReplies", "consent");
   if (flow.nodes.some((node) => node.type === "wait")) required.push("typedReplies", "consent");
   if (flow.nodes.some((node) => node.type === "follow")) required.push("followLookup");
@@ -66,6 +69,7 @@ export function requireFlowCapabilities(flow: Flow, tx: Reader) {
 
 export async function manageFlow(input: FlowCommand) {
   const { accountId, action, id, revision, requestId, name, draft, destinationId } = flowCommand.parse(input);
+  if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };
   if (draft?.scope.type === "permalink") draft.scope.permalink = draft.scope.permalink.split(/[?#]/, 1)[0];
@@ -86,6 +90,11 @@ export async function manageFlow(input: FlowCommand) {
     if (!flow) throw new InputError("Publish a version before resuming.");
     const [issue] = validateFlow(flow, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+    if (flow.scope.type === "story") {
+      const { storyId } = flow.scope;
+      if (storyId && !(await listStories(accountId)).some(item => item.id === storyId))
+        throw new InputError("Story expired or unavailable on this profile. Choose another Story.");
+    }
     if (flow.scope.type === "permalink") resolved = await resolvePermalink(accountId, flow.scope.permalink);
     if (flow.scope.type === "media") await verifyInstagramMedia(accountId, flow.scope.mediaId);
   }

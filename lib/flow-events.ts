@@ -2,7 +2,9 @@ import { and, eq, inArray, gt } from "drizzle-orm";
 import { z } from "zod";
 import { requireInstagramCapabilities } from "./accounts";
 import { nextNode } from "./flow";
-import { consumeResponse, responseWindow, stopParticipant, type FlowTransaction } from "./flow-inbound";
+import { matchStory, readStory } from "./flow-story";
+import { publishedFlows, requireFlowCapabilities } from "./flow-store";
+import { moveTo, optedOut, consumeResponse, responseWindow, stopParticipant, type FlowTransaction } from "./flow-inbound";
 import { flowEvents, flowRuns, flowVersions, posts } from "./schema";
 import { InputError } from "./security";
 
@@ -17,24 +19,50 @@ const incoming = z.object({
   postback: z.object({ mid, payload: z.string() }).optional(),
 });
 
-export async function receive(tx: FlowTransaction, accountId: string, profileId: string, event: unknown) {
-  const { data } = incoming.safeParse(event);
+export async function receive(tx: FlowTransaction, accountId: string, profileId: string, event: unknown, stories: { id: string; expiresAt: number }[]) {
+  const story = readStory(event);
+  const { data } = incoming.safeParse(story ? { ...event as object, message: story.message } : event);
   if (!data || data.recipient.id !== profileId || data.sender.id === profileId || data.message?.is_echo) return;
   const { postback, message, timestamp, sender } = data;
   if (message && /^(stop|unsubscribe|opt out)$/i.test(message.text))
     return stopParticipant(tx, accountId, sender.id);
   if (message?.quick_reply !== undefined) return;
-  if ((postback ? !!message : !message?.text) || timestamp > Date.now() || timestamp + responseWindow <= Date.now()) return;
+  if (postback ? !!message : !message?.text && !story) return;
+  const expired = timestamp > Date.now() || timestamp + responseWindow <= Date.now();
+  if (!story && expired) return;
+  const issue = story?.event === "unsupported" ? "story_unsupported" : expired ? "story_expired"
+    : story?.storyId && !stories.some(s => s.id === story.storyId && s.expiresAt > Date.now()
+      && s.expiresAt - responseWindow <= timestamp) ? "story_unavailable" : null;
   const eventId = "in:" + (postback ?? message)!.mid;
   const [claimed] = await tx.insert(flowEvents).values({
-    accountId, eventId, kind: "ignored", expiresAt: new Date(timestamp + responseWindow),
+    accountId, eventId, kind: issue ?? "ignored", expiresAt: new Date((issue ? Date.now() : timestamp) + responseWindow),
   }).onConflictDoNothing().returning();
-  if (!claimed) return;
+  if (!claimed || issue || story?.event === "unsupported") return;
   try {
     await requireInstagramCapabilities(accountId, [postback ? "buttonOpener" : "typedReplies", "consent"], tx);
   } catch (error) {
     if (error instanceof InputError) return;
     throw error;
+  }
+  if (story && message) {
+    const mediaId = story.storyId;
+    if (await optedOut(tx, accountId, sender.id)) return;
+    const winner = matchStory(await publishedFlows(accountId, tx, new Date(timestamp)), story.event, mediaId, message.text);
+    if (!winner) return;
+    try {
+      await requireFlowCapabilities(winner.flow, tx);
+    } catch (error) {
+      if (error instanceof InputError) return;
+      throw error;
+    }
+    const [run] = await tx.insert(flowRuns).values({
+      accountId, versionId: winner.versionId, sourceEventId: eventId, participantId: sender.id, mediaId,
+      nodeId: winner.flow.entry, status: "queued", expiresAt: new Date(timestamp + responseWindow),
+    }).returning();
+    await tx.update(flowEvents).set({ kind: "story_" + story.event, runId: run.id })
+      .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, eventId)));
+    await moveTo(tx, run, winner.flow.nodes.find(n => n.id === run.nodeId));
+    return true;
   }
   // Lock the run before reading post status. A concurrent receipt can move it from sending to waiting.
   const candidates = await tx.select({ run: flowRuns, flow: flowVersions.flow })

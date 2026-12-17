@@ -3,6 +3,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 const local = globalThis.fetch;
+let followChecks = 0;
 function record(event) {
   appendFileSync(process.env.RECEIPTS, JSON.stringify(event) + "\n");
 }
@@ -172,6 +173,10 @@ globalThis.fetch = async (input, options = {}) => {
     if (path.endsWith("_publish") && body.get("creation_id") === "700") return json({ id: "701" });
   }
   if (host === "graph.instagram.com") {
+    if (url.searchParams.get("fields") === "is_user_follow_business" && !auth.endsWith("-202")) {
+      if (path.endsWith("/14101")) return json({ id: "14101", is_user_follow_business: followChecks++ ? true : undefined });
+      if (path.endsWith("/14102")) return json({ id: "14102", is_user_follow_business: true });
+    }
     if (path.endsWith("/10178") && url.searchParams.get("fields") === "id,owner,permalink")
       return json({ id: "10178", owner: { id: "101" } });
     const media = /\/(101|202)77$/.exec(path);

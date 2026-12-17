@@ -20,18 +20,26 @@ export async function startComment(
 ) {
   if (c.from.id === profileId) return false;
   const winner = commentWinner(c, matches);
-  if (!winner || await optedOut(tx, accountId, c.from.id)) return false;
+  if (!winner) return false;
+  const recordSkip = async (reason: string) => {
+    if ("versionId" in winner) await tx.insert(flowEvents).values({
+      accountId, eventId: "skip:" + c.id, kind: "skip",
+      data: { versionId: winner.versionId, mediaId: c.media.id, reason },
+    }).onConflictDoNothing();
+    return false;
+  };
+  if (await optedOut(tx, accountId, c.from.id)) return recordSkip("Opted out");
   if ("versionId" in winner) {
     if (winner.flow.oncePerPost) {
       const [previous] = await tx.select({ id: flowRuns.id }).from(flowRuns).where(and(
         eq(flowRuns.accountId, accountId), eq(flowRuns.mediaId, c.media.id), eq(flowRuns.participantId, c.from.id),
       )).limit(1);
-      if (previous) return false;
+      if (previous) return recordSkip("Repeat on post");
     }
     try {
       await requireFlowCapabilities(winner.flow, tx);
     } catch (error) {
-      if (error instanceof InputError) return false;
+      if (error instanceof InputError) return recordSkip("Capability unavailable");
       throw error;
     }
   }
@@ -40,7 +48,7 @@ export async function startComment(
   if (reply && await publicCapReached(tx, accountId, c.media.id, winner.flow.publicCap)) reply = null;
   const kind = dm ? "private" : "reply";
   const body = dm ?? reply;
-  if (!body) return false;
+  if (!body) return recordSkip("Public reply limit");
   const [run] = "rule" in winner ? [] : await tx.insert(flowRuns).values({
     accountId, versionId: winner.versionId, sourceEventId: rerun ? "rerun:" + c.id : c.id,
     participantId: c.from.id, mediaId: c.media.id, nodeId: winner.flow.entry,

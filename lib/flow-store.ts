@@ -6,6 +6,7 @@ import { instagramSimulation, requireAccount, requireInstagramCapabilities, veri
 import { managePacing } from "./flow-pacing";
 import { listStories, requireStorySupport, storyIssues, verifyStory } from "./flow-story";
 import { recoverComments } from "./flow-recovery";
+import { flowReport, reportFilters } from "./flow-report";
 import { outcomes } from "./flow-outcomes";
 import { nextMediaId, resolvePermalink } from "./flow-target";
 import { checkDraftMedia, requireRichMedia } from "./flow-rich";
@@ -26,10 +27,11 @@ export type Pacing = z.infer<typeof pacingSchema>;
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories", "pacing", "setPacing", "preview_misses", "recover_misses"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories", "pacing", "setPacing", "preview_misses", "recover_misses", "report"]),
   pacing: pacingSchema.optional(),
   confirmation: z.string().min(1).max(32768).optional(),
   mediaId: z.string().regex(/^\d+$/).max(64).optional(),
+  ...reportFilters.omit({ mediaId: true }).shape,
   id: z.uuid().optional(),
   destinationId: z.uuid().toLowerCase().optional(),
   revision: z.int().positive().optional(),
@@ -88,7 +90,9 @@ export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
 }
 
 export async function manageFlow(input: FlowCommand) {
-  const { accountId, action, id, revision, requestId, name, draft, destinationId, pacing, mediaId, confirmation } = flowCommand.parse(input);
+  const { accountId, action, id, revision, requestId, name, draft, destinationId, pacing, mediaId, confirmation, ...filters } = flowCommand.parse(input);
+  if (action === "report") return { flows: [], report: await flowReport(accountId, { ...filters, mediaId }, id) };
+  if (Object.keys(filters).length) throw new InputError("Use report filters only with action report.");
   if (action === "pacing" || action === "setPacing") {
     if (mediaId || confirmation || id || requestId || name || draft || destinationId || (action === "pacing" ? pacing || revision : !pacing || !revision))
       throw new InputError("Set pacing with only the reviewed profile, revision and pacing settings.");

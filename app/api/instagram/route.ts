@@ -1,14 +1,12 @@
-import { createHmac, randomInt } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
-import { matchRule, previewOpener } from "../../../lib/flow";
+import { startComment } from "../../../lib/flow-public";
 import { activeCandidates } from "../../../lib/flow-candidates";
 import { receive } from "../../../lib/flow-events";
-import { optedOut } from "../../../lib/flow-inbound";
-import { requireFlowCapabilities } from "../../../lib/flow-store";
-import { equal, InputError } from "../../../lib/security";
-import { accounts, instagramComments, posts, flowRuns } from "../../../lib/schema";
+import { equal } from "../../../lib/security";
+import { accounts, instagramComments, posts } from "../../../lib/schema";
 import { db } from "../../../lib/db";
 import { wake } from "../../../lib/queue";
 
@@ -113,43 +111,7 @@ export async function POST(req: Request) {
       const matches = await activeCandidates(profile.id, tx, occurredAt);
       for (const { id } of claimed) {
         const c = comments.get(id)!;
-        if (c.from.id === entry.id || c.parent_id) continue;
-        const winner = matchRule(matches, c.media.id, c.text);
-        if (!winner || await optedOut(tx, profile.id, c.from.id)) continue;
-        if ("versionId" in winner) {
-          try {
-            await requireFlowCapabilities(winner.flow, tx);
-          } catch (error) {
-            if (error instanceof InputError) continue;
-            throw error;
-          }
-        }
-        const { dm, publicReplies } = previewOpener(winner.flow);
-        const reply = publicReplies.length ? publicReplies[randomInt(publicReplies.length)] : null;
-        const kind = dm ? "private" : "reply";
-        const body = dm ?? reply;
-        if (!body) continue;
-        const [run] = "rule" in winner ? [] : await tx.insert(flowRuns).values({
-          accountId: profile.id, versionId: winner.versionId, sourceEventId: c.id,
-          participantId: c.from.id, mediaId: c.media.id, nodeId: winner.flow.entry,
-          status: "queued", expiresAt,
-        }).returning({ id: flowRuns.id });
-        await tx.insert(posts).values({
-          body,
-          kind,
-          accountId: profile.id,
-          runId: run?.id,
-          nodeId: run ? winner.flow.entry : null,
-          channel: "instagram",
-          commentId: c.id,
-          ruleId: winner.id,
-          sourceMediaId: c.media.id,
-          status: "scheduled",
-          scheduledAt: new Date(),
-          requestId: [entry.id, c.id, kind].join(":"),
-          publicReplyAfterDm: dm ? reply : null,
-        }).onConflictDoNothing();
-        queued = true;
+        if (await startComment(tx, profile.id, entry.id, c, matches, expiresAt)) queued = true;
       }
     }).finally(() => {
       // A replay cannot wake a committed reply once the comment has been claimed.

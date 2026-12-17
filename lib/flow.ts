@@ -28,6 +28,7 @@ export const flowSchema = z.strictObject({
     incompleteFollow: reminder.optional(),
     unclickedLink: reminder.optional(),
   }).optional(),
+  oncePerPost: z.boolean().optional(),
   publicReplies: z.array(z.string().max(1000)).max(publicReplyLimit).optional(),
   trigger: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("keywords"), keywords: z.array(z.string().max(100)).max(20) }),

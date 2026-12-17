@@ -1,3 +1,4 @@
+import { commentAd } from "../../../lib/flow-ads";
 import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { pendingNextPost } from "../../../lib/flow-target";
@@ -27,7 +28,8 @@ const comment = z.object({
   id,
   text: z.string(),
   from: z.object({ id }),
-  media: z.object({ id }),
+  ad_id: z.unknown().optional(),
+  media: z.object({ id, ad_id: z.unknown().optional() }),
   parent_id: z.string().nullish(),
 });
 const event = z.object({
@@ -111,11 +113,15 @@ export async function POST(req: Request) {
       const time = entry.time ?? Date.now();
       const occurredAt = new Date(time < 1e12 ? time * 1000 : time);
       const expiresAt = new Date(+occurredAt + 7 * 86400000);
-      const fresh = claimed.map(({ id }) => comments.get(id)!);
-      if (await retainComments(tx, profile.id, entry.id, fresh, entry.time ? occurredAt : undefined)) queued = true;
+      const fresh = claimed.map(({ id }) => {
+        const c = comments.get(id)!;
+        return { ...c, adId: commentAd(entry.id, c) };
+      });
+      if (await retainComments(tx, profile.id, entry.id, fresh.filter(c => c.adId === undefined), entry.time ? occurredAt : undefined)) queued = true;
       if (!Number.isFinite(+expiresAt) || +occurredAt > Date.now() || +expiresAt <= Date.now()) return;
       const matches = await activeCandidates(profile.id, tx, occurredAt);
       for (const c of fresh) {
+        if (c.adId === null || (c.adId && !entry.time)) continue;
         if (await startComment(tx, profile.id, entry.id, c, matches, expiresAt)) queued = true;
       }
     }).finally(() => {

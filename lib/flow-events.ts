@@ -1,3 +1,4 @@
+import { matchAd, readReferral } from "./flow-ads";
 import { and, eq, inArray, gt } from "drizzle-orm";
 import { z } from "zod";
 import { requireInstagramCapabilities } from "./accounts";
@@ -47,6 +48,8 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     throw error;
   }
   const input = { accountId, eventId, participantId: sender.id, timestamp };
+  const adId = readReferral(event);
+  if (adId !== undefined && (!adId || story || !message?.text || message.attachments !== undefined || message.reply_to)) return;
   if (story && message) {
     const mediaId = story.storyId;
     if (await optedOut(tx, accountId, sender.id)) return;
@@ -64,6 +67,12 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     .for("update", { of: flowRuns });
   const expectsReply = candidates.some(({ run, flow }) => run.status === "waiting" ||
     run.state.promptFor || nextNode(flow, run.nodeId, "next")?.type === "wait");
+  if (adId && message) {
+    if (expectsReply || await optedOut(tx, accountId, sender.id)) return;
+    const winner = matchAd(await publishedFlows(accountId, tx, new Date(timestamp)), "referral", adId, message.text);
+    if (winner) return startInbound(tx, input, winner, "ad_referral", adId);
+    return;
+  }
   if (!expectsReply) {
     if (message && !message.reply_to) return startDM(tx, input, message.text, shared);
     return;

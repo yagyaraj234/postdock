@@ -12,6 +12,7 @@ import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
 import { FlowTarget } from "./flow-target";
+import { FlowPublic } from "./flow-public";
 import { manageFlow } from "./flow-actions";
 
 const FlowSimulator = dynamic(() => import("./flow-simulator"));
@@ -264,6 +265,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
           <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
             <div className="grid min-w-0 content-start gap-3">
               <PublicReplies flow={flow} update={update} />
+              <FlowPublic account={account} flow={flow} update={update} />
               {visual ? <FlowCanvas flow={flow} onChange={update} /> : <Guided flow={flow} update={update} showVisual={() => setVisual(true)} />}
               <Reminders flow={flow} update={update} />
             </div>

@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { and, count, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import { matchRule, nextNode, previewOpener } from "./flow";
 import type { activeCandidates } from "./flow-candidates";
 import { optedOut, suppressionId, type FlowTransaction } from "./flow-inbound";
@@ -73,8 +73,11 @@ export async function publicCapReached(tx: FlowTransaction, accountId: string, m
   // A pending DM reserves a place until its receipt atomically queues the public reply.
   const [{ used }] = await tx.select({ used: count() }).from(posts).where(and(
     eq(posts.accountId, accountId), eq(posts.sourceMediaId, mediaId),
-    or(eq(posts.kind, "reply"), and(isNotNull(posts.publicReplyAfterDm),
-      inArray(posts.status, ["scheduled", "preparing", "sending"]))),
+    or(
+      and(eq(posts.kind, "reply"), or(ne(posts.status, "cancelled"), isNotNull(posts.replyStartedAt),
+        isNotNull(posts.remoteId), gt(posts.retryCount, 0))),
+      and(isNotNull(posts.publicReplyAfterDm), inArray(posts.status, ["scheduled", "preparing", "sending"])),
+    ),
   ));
   return used + reserved >= cap;
 }

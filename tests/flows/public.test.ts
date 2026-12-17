@@ -245,3 +245,53 @@ test("typed rechecks after recovery release the offer only on a fresh positive f
   assert.equal((await outcome()).checks, 3);
   assert.equal((await published()).find((p: { body: string }) => p.body === "Verified offer").runId, fallback.runId);
 });
+
+test("a recovered comment cancelled before dispatch releases its public slot", async t => {
+  const replies = await scope(t, "132");
+  const { accountId, id, revision } = await publish("132", {
+    scope: { type: "profile" }, publicCap: 1, publicReplies: ["Thanks"], nodes: [{ id: "open", type: "end" }], edges: [],
+  });
+  const target = { accountId, id, revision, mediaId: "13277" };
+  const preview = async () => (await call("manage_flow", { ...target, action: "preview_misses" })).recovery;
+  const pacing = (revision: number, delaySeconds: number) => call("manage_flow", {
+    accountId, revision, action: "setPacing",
+    pacing: { hourlyLimit: 0, publicHourlyLimit: 0, delaySeconds, cooldownSeconds: 0, markRead: false },
+  });
+  await pacing(1, 600);
+  await comment("132", "421", "785", "link", "13288");
+  const published = () => call("list_posts", { accountId, status: "published" });
+  await eventually(async () => (await published()).length === 1);
+  await comment("132", "422", "786", "link", target.mediaId, Date.now() - 7 * 86400000 + 120000);
+  const { confirmation, eligible } = await preview();
+  assert.deepEqual(eligible, ["422"]);
+  await call("manage_flow", { ...target, action: "recover_misses", confirmation });
+  await eventually(async () => (await call("manage_flow", { accountId, action: "pacing" })).queue.expired === 1);
+  await comment("132", "423", "787", "link", target.mediaId, Date.now() - 60000);
+  assert.deepEqual((await preview()).eligible, ["423"]);
+  await pacing(2, 0);
+  await comment("132", "424", "788");
+  await eventually(async () => (await published()).length === 2);
+  assert.deepEqual(replies.map(r => r.id), ["421", "424"]);
+  assert.equal((await preview()).excluded.public_cap, 1);
+});
+
+test("a public slot remains spent after dispatch even if delivery is uncertain or the retry is cancelled", async t => {
+  await scope(t, "133");
+  const { accountId } = await publish("133", {
+    scope: { type: "profile" }, publicCap: 1, publicReplies: ["Thanks"], nodes: [{ id: "open", type: "end" }], edges: [],
+  });
+  const provider = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    if (url.endsWith("/425/replies")) throw new DOMException("Timed out", "TimeoutError");
+    if (url.endsWith("/426/replies")) return new Response(null, { status: 429, headers: { "Retry-After": "604801" } });
+    return provider(url, init);
+  });
+  await comment("133", "425", "789");
+  await comment("133", "426", "790", "link", "13388");
+  const read = () => call("list_posts", { accountId });
+  await eventually(async () => (await read()).every((p: { status: string }) => ["failed", "cancelled"].includes(p.status)));
+  assert.deepEqual((await read()).map((p: { status: string }) => p.status).sort(), ["cancelled", "failed"]);
+  await comment("133", "427", "791");
+  await comment("133", "428", "792", "link", "13388");
+  assert.equal((await read()).length, 2);
+});

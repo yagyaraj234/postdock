@@ -17,6 +17,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import registerA04 from "./A04.mjs";
 import registerA05 from "./A05.mjs";
 import registerA06 from "./A06.mjs";
+import registerA09 from "./A09.mjs";
 import { resetDatabase, testDatabaseUrl } from "../database.mjs";
 
 const target = testDatabaseUrl(process.env.TEST_DATABASE_URL);
@@ -4124,3 +4125,4 @@ const flowFixtures = {
 registerA04(flowFixtures);
 registerA05(flowFixtures);
 registerA06(flowFixtures);
+registerA09(flowFixtures);

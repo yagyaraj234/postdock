@@ -200,6 +200,7 @@ globalThis.fetch = async (input, options = {}) => {
     if (path.endsWith("/replies") || path.endsWith("/messages")) {
       const account = auth.endsWith("-202") ? "202" : "101";
       const { message, recipient } = JSON.parse(body);
+      if (recipient?.id && process.env.SIMULATE_FLOW_RATE_LIMIT === "1") return new Response(null, { status: 429 });
       record({ path, account, message, recipient });
       return json({ id: "301", message_id: "302" });
     }

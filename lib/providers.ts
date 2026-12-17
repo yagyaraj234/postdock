@@ -96,7 +96,7 @@ function result(id: unknown) {
   throw new InputError("Missing receipt. Check the platform before reposting.");
 }
 export type ProviderAccount = { externalId: string; token: string; graph: string };
-type PreparedPublication = (() => Promise<string>) & { instagramContainerId?: string };
+type PreparedPublication = ((participantId?: string) => Promise<string>) & { instagramContainerId?: string };
 
 export async function readInstagramContainerStatus(id: string, { graph, token }: ProviderAccount) {
   if (!/^\d{1,50}$/.test(id)) throw new InputError("Invalid Instagram container ID.");
@@ -110,7 +110,7 @@ export async function readInstagramContainerStatus(id: string, { graph, token }:
   throw new InputError("Could not verify the Instagram container status.");
 }
 
-async function sendDirect(post: Post, { externalId: user, token, graph }: ProviderAccount) {
+async function sendDirect(post: Post, { externalId: user, token, graph }: ProviderAccount, participantId?: string) {
   const { channel, kind, body, mediaUrl, commentId } = post;
   if (channel === "telegram") {
     const method = kind === "image" ? "sendPhoto" : kind === "video" ? "sendVideo" : "sendMessage";
@@ -149,7 +149,7 @@ async function sendDirect(post: Post, { externalId: user, token, graph }: Provid
   const data = await api(
     graph + "/" + user + "/messages",
     token,
-    json({ recipient: { comment_id: commentId }, message: { text: body } }),
+    json({ recipient: participantId ? { id: participantId } : { comment_id: commentId }, message: { text: body } }),
   );
   return result(data.message_id);
 }
@@ -168,7 +168,7 @@ export function cancelPreparations(id: string) {
 export async function preparePublication(post: Post, account: ProviderAccount): Promise<PreparedPublication | undefined> {
   const { channel, kind } = post;
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
-    return () => sendDirect(post, account);
+    return (participantId) => sendDirect(post, account, participantId);
 
   const controller = new AbortController();
   preparations.set(controller, post.accountId);

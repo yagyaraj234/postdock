@@ -159,12 +159,15 @@ export default function ({ open, login, navigate, connect, click, pick, eventual
     await click(page, "Visual");
     await click(page, "Fit diagram");
     const diagram = page.getByLabel("Flow diagram");
-    const view = await diagram.boundingBox();
-    for (const name of ["Message · open", "Wait for reply · response", "Message · offer"]) {
-      const rect = await diagram.getByRole("button", { name, exact: true }).boundingBox();
-      assert.ok(rect.x >= view.x && rect.y >= view.y &&
-        rect.x + rect.width <= view.x + view.width && rect.y + rect.height <= view.y + view.height, name);
-    }
+    await eventually(async () => {
+      const view = await diagram.boundingBox();
+      for (const name of ["Message · open", "Wait for reply · response", "Message · offer"]) {
+        const rect = await diagram.getByRole("button", { name, exact: true }).boundingBox();
+        if (rect.x < view.x || rect.y < view.y ||
+          rect.x + rect.width > view.x + view.width || rect.y + rect.height > view.y + view.height) return false;
+      }
+      return true;
+    });
     await page.getByLabel("Message text").fill("Reply for a new link");
     await click(page, "Save draft");
     await page.getByText("Saved · revision 2", { exact: true }).waitFor();

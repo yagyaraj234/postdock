@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { call, profile } from "./harness";
 import { comment, deliveries, eventually, message, publish } from "./webhook";
 
@@ -25,7 +26,10 @@ test("preview uses the approved excerpt without sending or including unpublished
 
 async function approve(accountId: string, document = draft) {
   const saved = await faq(accountId, "save", { draft: document, requestId: crypto.randomUUID() });
-  return faq(accountId, "approve", reviewed(saved));
+  const approved = await faq(accountId, "approve", reviewed(saved));
+  // Signed events use whole milliseconds. PostgreSQL records approval with microsecond precision.
+  await delay(2);
+  return approved;
 }
 
 test("conflicting, expired or altered questions require human review", async t => {
@@ -127,7 +131,9 @@ test("delayed signed DMs must pass current conflict checks and event-time eligib
   await approve(id, { ...draft, source: "Closed." });
   await message("409", "909", "before", question, before);
   await message("409", "910", "during", question, during);
-  assert.deepEqual((await faq(id, "list")).unanswered.map((u: { reason: string }) => u.reason), ["conflict"]);
+  const { unanswered } = await faq(id, "list");
+  assert.deepEqual(unanswered.map((u: { reason: string }) => u.reason), ["conflict"]);
+  assert.equal(Date.parse(unanswered[0].at), during);
   assert.deepEqual(await call("list_posts", { accountId: id }), []);
 });
 

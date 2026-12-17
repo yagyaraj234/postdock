@@ -22,6 +22,7 @@ test("beta attempts are isolated by normalized email and action until expiry", a
   assert.ok(await limit("login", b, allow));
   assert.ok(await limit("signup", b, allow));
   assert.ok(await limit("signup", a, allow));
+  assert.ok(await limit("reset", a, allow));
   now += 59_999;
   assert.equal(await limit("login", a, unexpected), false);
   now++;

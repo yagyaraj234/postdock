@@ -1,0 +1,1 @@
+CREATE INDEX "beta_sessions_user_id_index" ON "beta_sessions" USING btree ("user_id");

@@ -6,7 +6,7 @@ export function createBetaAuthLimiter(browser: () => Promise<string>) {
   const clients = new Set<string>();
   const queue: { action: string; start: () => void }[] = [];
 
-  return async function limited(action: "login" | "signup", email: string, work: () => Promise<boolean>) {
+  return async function limited(action: "login" | "signup" | "reset", email: string, work: () => Promise<boolean>) {
     const client = await browser();
     if (emails.has(email) || clients.has(client)) return false;
     // Leave room for other actions when both password slots are busy.

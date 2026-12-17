@@ -2,8 +2,11 @@ import type { Server } from "node:http";
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { validateConfig } = await import("./lib/security");
     try {
+      const { validatePilot } = await import("./lib/pilot");
+      // The caption-only pilot never starts provider refresh or delivery workers.
+      if (validatePilot()) return;
+      const { validateConfig } = await import("./lib/security");
       validateConfig();
     } catch (error) {
       // Next can keep listening after a failed instrumentation hook.

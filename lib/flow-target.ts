@@ -1,12 +1,9 @@
 import { and, eq, isNull, lt, sql } from "drizzle-orm";
 import type { db } from "./db";
+import { postPath } from "./flow";
 import { flowEvents, flows, flowVersions, posts } from "./schema";
 import { recentMedia, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
-
-export function postPath(link: string) {
-  return /^https:\/\/(?:www\.)?instagram\.com\/(p\/[\w-]+|reel\/[\w-]+)\/?(?:[?#].*)?$/.exec(link)?.[1];
-}
 
 export async function resolvePermalink(accountId: string, permalink: string) {
   const path = postPath(permalink);

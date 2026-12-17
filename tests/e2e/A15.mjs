@@ -12,6 +12,10 @@ export default function ({ open, login, navigate, connect, click, pick, call, ev
     await page.getByLabel("Flow name").fill("Jobs");
     await pick(page, "Target scope", "Instagram permalink");
     const permalink = "https://www.instagram.com/reel/example101/";
+    await page.getByLabel("Post or Reel link").fill("https://example.test/reel/example101/");
+    await click(page, "Check flow");
+    await page.getByText(/Enter an Instagram permalink/).waitFor();
+    assert.ok(await page.getByLabel("Post or Reel link").evaluate(el => el === document.activeElement));
     await page.getByLabel("Post or Reel link").fill(permalink);
     await pick(page, "Comment trigger", "Keywords");
     await page.getByRole("textbox", { name: "Keywords", exact: true }).fill("JOB");

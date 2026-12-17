@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { flowSchema, nextNode, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
+import { flowSchema, nextNode, postPath, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
 import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
@@ -218,6 +218,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
     const field = node?.type === "message" && typeof link === "number" && node.links?.[link]?.label.trim() ? "url-" : "label-";
     const target = typeof link === "number" && link >= 0 ? field + node?.id + "-" + link :
       node ? "message-" + node.id :
+      (flow.scope.type === "permalink" && !postPath(flow.scope.permalink)) ||
       flow.scope.type === "unset" || (flow.scope.type === "media" && !/^\d+$/.test(flow.scope.mediaId)) ? "flow-media" :
       flow.trigger.type === "keywords" && (!flow.trigger.keywords.length || flow.trigger.keywords.some(k => !k.trim() || k.trim() === "*"))
         ? "flow-keywords" : "reply-" + flow.publicReplies?.findIndex(r => !r.trim());

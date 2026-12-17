@@ -74,12 +74,18 @@ export function validFlowLink(link: string) {
   return url.protocol === "https:" && !url.username && !url.password;
 }
 
+export function postPath(link: string) {
+  return /^https:\/\/(?:www\.)?instagram\.com\/(p\/[\w-]+|reel\/[\w-]+)\/?(?:[?#].*)?$/.exec(link.trim())?.[1];
+}
+
 const containsLink = /:\/\/|[\w-]+\.[a-z]{2,}/i;
 
 export function validateFlow(flow: Flow, accountId: string) {
   const issues: { nodeId?: string; message: string }[] = [];
   if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
   if (flow.scope.type === "unset") issues.push({ message: "Select an explicit target." });
+  if (flow.scope.type === "permalink" && !postPath(flow.scope.permalink))
+    issues.push({ message: "Enter an Instagram permalink for a post or Reel." });
   if (flow.scope.type === "media" && !/^\d+$/.test(flow.scope.mediaId))
     issues.push({ message: "Select a numeric media ID." });
   if (flow.trigger.type === "keywords" &&
@@ -191,8 +197,8 @@ function oneTypo(word: string, keyword: string) {
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0;
   while (i < a.length && a[i] === b[i]) i++;
-  if (a.length !== b.length)
-    return a.slice(i + Number(a.length > b.length)).join("") === b.slice(i + Number(b.length > a.length)).join("");
+  if (a.length > b.length) return a.slice(i + 1).join("") === b.slice(i).join("");
+  if (a.length < b.length) return b.slice(i + 1).join("") === a.slice(i).join("");
   return a.slice(i + 1).join("") === b.slice(i + 1).join("") ||
     (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2).join("") === b.slice(i + 2).join(""));
 }

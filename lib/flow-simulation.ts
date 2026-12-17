@@ -2,6 +2,7 @@ import { z } from "zod";
 import { type Flow, type FlowNode, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
+import { resolvePermalink } from "./flow-target";
 import { db } from "./db";
 import { InputError } from "./security";
 
@@ -89,6 +90,7 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   if (draft) {
     const [issue] = validateFlow(draft, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+    if (draft.scope.type === "permalink") draft = { ...draft, scope: await resolvePermalink(accountId, draft.scope.permalink) };
   }
   const { mediaId, comment } = scenario;
   const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);

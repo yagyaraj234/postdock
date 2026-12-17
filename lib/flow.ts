@@ -21,6 +21,7 @@ export const flowSchema = z.strictObject({
   accountId: z.uuid().toLowerCase(),
   scope: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("media"), mediaId: z.string().max(100) }),
+    z.strictObject({ type: z.literal("permalink"), permalink: z.string().trim().max(2048) }),
     z.strictObject({ type: z.literal("profile") }),
     z.strictObject({ type: z.literal("unset") }),
   ]),

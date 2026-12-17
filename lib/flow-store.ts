@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
+import { resolvePermalink } from "./flow-target";
 import { db } from "./db";
 import { flowSchema, validateFlow, type Flow } from "./flow";
 import { flows, flowVersions } from "./schema";
@@ -52,9 +53,11 @@ export function requireFlowCapabilities(flow: Flow, tx: Reader) {
 export async function manageFlow(input: FlowCommand) {
   const { accountId, action, id, revision, requestId, name, draft } = flowCommand.parse(input);
   if (action === "list") return { flows: await listFlows(accountId) };
+  if (draft?.scope.type === "permalink") draft.scope.permalink = draft.scope.permalink.split(/[?#]/, 1)[0];
   const stale = "Stale flow revision. Reload and review.";
   if (action !== "save" && (!id || !revision || requestId || draft || name))
     throw new InputError("Supply only the reviewed id and revision.");
+  let resolved: Flow["scope"] | undefined;
   if (action === "publish" || action === "resume") {
     // Keep provider I/O outside database locks. The transaction checks this revision again.
     const [current] = await listFlows(accountId, db, id);
@@ -63,6 +66,7 @@ export async function manageFlow(input: FlowCommand) {
     if (!flow) throw new InputError("Publish a version before resuming.");
     const [issue] = validateFlow(flow, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+    if (flow.scope.type === "permalink") resolved = await resolvePermalink(accountId, flow.scope.permalink);
     if (flow.scope.type === "media") await verifyInstagramMedia(accountId, flow.scope.mediaId);
   }
   return db.transaction(async (tx) => {
@@ -101,7 +105,7 @@ export async function manageFlow(input: FlowCommand) {
         await requireFlowCapabilities(flow, tx);
         const enabled = action === "resume" || !current.active || current.enabled;
         const [version] = action === "publish" ? await tx.insert(flowVersions)
-          .values({ flowId: id, accountId, revision, flow }).returning({ id: flowVersions.id }) : [];
+          .values({ flowId: id, accountId, revision, flow: resolved ? { ...flow, scope: resolved } : flow }).returning({ id: flowVersions.id }) : [];
         await tx.update(flows).set({
           ...changed, activeVersionId: version?.id, enabled, enabledAt: enabled ? sql`clock_timestamp()` : null,
         }).where(target);

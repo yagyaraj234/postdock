@@ -193,7 +193,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
               <Textarea maxLength={1000} value={node.text} onChange={(e) => update({ ...node, text: e.target.value })} />
             </label>
           )}
-          {node.type === "message" && <VariationEditor key={node.id} node={node} patch={patch => update({ ...node, ...patch })} />}
+          {node.type === "message" && <VariationEditor key={"variants-" + node.id} node={node} patch={patch => update({ ...node, ...patch })} />}
           {node.type === "question" && <>
             <AudienceField field={node.field} change={field => update({ ...node, field, choices: undefined })} />
             <label>Purpose

@@ -1,3 +1,4 @@
+import { alias } from "drizzle-orm/pg-core";
 import { and, count, countDistinct, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { reminderNode } from "./flow-reminders";
@@ -53,18 +54,22 @@ export async function flowReport(accountId: string, filters: z.infer<typeof repo
     .where(and(eq(posts.accountId, accountId), eq(posts.kind, "private"), eq(posts.status, "published")))
     .groupBy(posts.runId).as("receipts");
   // A participant can have several runs. Count once per exposed message and arm.
+  const source = alias(posts, "click_source");
   const arm = sql`${runs.state}->>'variant'`;
   const variations = db.$with("variations").as(db.select({
     versionId: runs.versionId, mediaId: runs.mediaId, nodeId: posts.nodeId, variant: arm.as("variant"),
     exposed: countDistinct(runs.participantId).as("exposed"),
     responders: sql`count(distinct ${runs.participantId}) filter (where ${flowEvents.kind} = 'response')`.as("responders"),
-    clickers: sql`count(distinct ${runs.participantId}) filter (where ${flowEvents.kind} = 'click')`.as("clickers"),
+    clickers: sql`count(distinct ${runs.participantId}) filter (where ${source.id} is not null)`.as("clickers"),
   }).from(runs).innerJoin(posts, eq(posts.runId, runs.id))
     .innerJoin(flowVersions, eq(flowVersions.id, runs.versionId))
     .innerJoin(sql`jsonb_array_elements(${flowVersions.flow}->'nodes') node`,
       sql`node->>'id' = ${posts.nodeId} and node->>'alternate' is not null`)
     .leftJoin(flowEvents, and(eq(flowEvents.accountId, accountId), eq(flowEvents.runId, runs.id),
       inArray(flowEvents.kind, ["response", "click"]), sql`${flowEvents.createdAt} >= ${posts.replyStartedAt}`))
+    // Credit only links sent in this message or later, even if an earlier URL is opened late.
+    .leftJoin(source, and(eq(flowEvents.kind, "click"), eq(source.runId, runs.id), eq(source.nodeId, flowEvents.nodeId),
+      eq(source.kind, "private"), eq(source.status, "published"), sql`${source.replyStartedAt} >= ${posts.replyStartedAt}`))
     .where(and(eq(posts.accountId, accountId), eq(posts.kind, "private"), eq(posts.status, "published"),
       sql`${arm} in ('A', 'B')`))
     .groupBy(runs.versionId, runs.mediaId, posts.nodeId, arm));

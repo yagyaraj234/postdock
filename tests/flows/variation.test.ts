@@ -143,3 +143,22 @@ test("simulation shows both DM versions with profile-bound fallback copy", async
   assert.equal(steps[0].text, "Welcome friend");
   assert.match(steps[0].note, /B · From @user178/);
 });
+
+test("a late click on the opener never credits the later offer", async () => {
+  const links = [{ label: "Go", url: "https://jobs.test" }];
+  const { accountId } = await publish("179", { nodes: [
+    { id: "open", type: "message", text: "Start", alternate: "Hello", links }, { id: "wait", type: "wait" },
+    { id: "offer", type: "message", text: "Apply", alternate: "Visit", links },
+  ] });
+  await comment("179", "17977", "893");
+  const sent = (n: number) => eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === n);
+  await sent(1);
+  await message("179", "893", "later");
+  await sent(2);
+  const url = deliveries.find(d => d.recipient.comment_id === "17977")!.message.text.split("Go: ")[1];
+  const { GET } = await import("../../app/c/[token]/route");
+  assert.equal((await GET(new Request(url), { params: Promise.resolve({ token: new URL(url).pathname.split("/").at(-1)! }) })).status, 302);
+  const { report: [row] } = await call("manage_flow", { accountId, action: "report" });
+  assert.deepEqual(row.variations.map((v: { nodeId: string; estimatedClickers: number }) =>
+    [v.nodeId, v.estimatedClickers]), [["offer", 0], ["open", 1]]);
+});

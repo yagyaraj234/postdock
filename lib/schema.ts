@@ -297,3 +297,26 @@ export const betaCodes = pgTable("beta_codes", {
   check("beta_codes_recipient", sql`(${t.purpose} = 'invite' AND ${t.userId} IS NULL)
     OR (${t.purpose} = 'reset' AND ${t.userId} IS NOT NULL)`),
 ]);
+
+export const audienceAnswers = pgTable("audience_answers", {
+  accountId: uuid("account_id").notNull().references(() => accounts.id),
+  participantId: text("participant_id").notNull(),
+  field: text().notNull(),
+  purpose: text().notNull(),
+  // Responses awaiting a provider receipt remain isolated from accepted answers.
+  pending: text().default("").notNull(),
+  value: text().notNull(),
+  createdAt: time("created_at").defaultNow().notNull(),
+  expiresAt: time("expires_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.participantId, t.field, t.pending] }),
+  index("answers_expiry").on(t.expiresAt),
+]);
+
+export const audienceSegments = pgTable("audience_segments", {
+  id: uuid().defaultRandom().primaryKey(),
+  accountId: uuid("account_id").notNull().references(() => accounts.id),
+  name: text().notNull(),
+  field: text().notNull(),
+  value: text(),
+}, (t) => [unique().on(t.accountId, t.name)]);

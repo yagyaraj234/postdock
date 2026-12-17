@@ -24,6 +24,7 @@ import registerA12 from "./A12.mjs";
 import registerA15 from "./A15.mjs";
 import registerA21 from "./A21.mjs";
 import registerA11 from "./A11.mjs";
+import registerA22 from "./A22.mjs";
 import { resetDatabase, testDatabaseUrl } from "../database.mjs";
 
 const target = testDatabaseUrl(process.env.TEST_DATABASE_URL);
@@ -368,7 +369,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_audience", "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -3391,6 +3392,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "list_instagram_media",
     "list_posts",
     "list_rules",
+    "manage_audience",
     "manage_flow",
     "preview_flow",
     "reconcile_instagram_publish",
@@ -4171,3 +4173,4 @@ registerA12(flowFixtures);
 registerA15(flowFixtures);
 registerA21(flowFixtures);
 registerA11(flowFixtures);
+registerA22(flowFixtures);

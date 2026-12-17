@@ -1,3 +1,4 @@
+import { audienceCommand, manageAudience } from "../../lib/flow-audience";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { scenarioSchema, simulateFlow } from "../../lib/flow-simulation";
@@ -152,6 +153,12 @@ export async function POST(req: Request) {
     "Manage Instagram flows for one account. Copy with source accountId, id, revision, destinationId, name and fresh requestId. Save the new target and links, then explicitly review them with action review, destination accountId, id and revision. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause, archive or restore disabled. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused.",
     flowCommand.extend({ accountId, destinationId: accountId.optional() }),
     manageFlow,
+  );
+  if (manageReplies) tool(
+    "manage_audience",
+    "List Instagram segments. Save one with name and field, or count by segmentId or field. Filter city, role or tag by optional exact value. No private answers or identities. Export and erasure require the signed-in dashboard.",
+    audienceCommand.extend({ accountId }),
+    manageAudience,
   );
   const canSchedule = scope === "schedule" || scope === "full";
   if (canSchedule) tool(

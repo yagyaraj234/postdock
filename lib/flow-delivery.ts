@@ -61,7 +61,7 @@ export async function advanceAfterReceipt(tx: FlowTransaction, post: Post) {
   if (!current) return false;
   const { run, flow } = current;
   if (post.kind === "reply" && (run.status !== "queued" || run.nodeId !== post.nodeId)) return false;
-  const check = flow.nodes.find(n => n.id === run.state.promptFor && n.type === "follow");
+  const check = flow.nodes.find(n => n.id === run.state.promptFor && (n.type === "follow" || n.type === "question"));
   const next = check ?? nextNode(flow, run.nodeId, "next");
   delete run.state.promptFor;
   if (post.kind === "private" && post.nodeId !== flow.entry &&

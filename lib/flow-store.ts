@@ -2,7 +2,7 @@ import { checkTrackedLength } from "./flow-clicks";
 import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
-import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
+import { instagramSimulation, requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
 import { listStories, requireStorySupport, storyIssues, verifyStory } from "./flow-story";
 import { outcomes } from "./flow-outcomes";
 import { nextMediaId, resolvePermalink } from "./flow-target";
@@ -59,6 +59,8 @@ export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: 
 
 export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
   checkTrackedLength(flow);
+  if (flow.nodes.some(node => node.type === "question") && !instagramSimulation())
+    throw new InputError("Audience questions are available in simulation only.");
   const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = flow.scope.type === "story"
     ? ["messages", "typedReplies", "consent", "textOpener"] : ["comments", "textOpener"];
   if (flow.scope.type === "story") requireStorySupport();

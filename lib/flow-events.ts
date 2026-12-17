@@ -1,6 +1,7 @@
 import { and, eq, inArray, gt } from "drizzle-orm";
 import { z } from "zod";
 import { requireInstagramCapabilities } from "./accounts";
+import { stageAnswer } from "./flow-audience";
 import { nextNode } from "./flow";
 import { matchStory, readStory } from "./flow-story";
 import { publishedFlows, requireFlowCapabilities } from "./flow-store";
@@ -79,7 +80,7 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
   const targets = candidates.flatMap(({ run, flow }) => {
     const early = run.status === "queued";
     const next = early ? nextNode(flow, run.nodeId, "next") : flow.nodes.find(n => n.id === run.nodeId);
-    const check = early ? run.state.promptFor : next?.type === "follow" ? next.id : null;
+    const check = early ? run.state.promptFor : next?.type === "follow" || next?.type === "question" ? next.id : null;
     const waitId = typeof check === "string" ? check : next?.type === "wait" ? next.id : null;
     if (!waitId || typeof run.state.sentAt !== "number" || run.state.sentAt > timestamp) return [];
     // The keyword opens recovery. Typed rechecks use that receipt until a private prompt replaces it.
@@ -94,7 +95,14 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
   });
   if (targets.length !== 1) return;
   const { run, flow, waitId, early, postId } = targets[0];
+  const question = flow.nodes.find(n => n.id === waitId);
+  if (question?.type === "question") {
+    if (!message) return;
+    await stageAnswer(tx, run, question, eventId, message.text);
+  }
   await tx.update(flowEvents).set({ kind: "pending", runId: run.id, nodeId: waitId, data: { postId, quoted } })
     .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, eventId)));
-  if (!early) return consumeResponse(tx, run, flow);
+  if (!early && await consumeResponse(tx, run, flow)) return true;
+  // A terminal answer still needs its expiry scheduled.
+  return question?.type === "question";
 }

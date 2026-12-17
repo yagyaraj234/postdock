@@ -1,3 +1,4 @@
+import { purgeExpiredAnswers } from "./flow-audience";
 import { checkFollow, nextFollow } from "./flow-follow";
 import { asc } from "drizzle-orm";
 import { db } from "./db";
@@ -129,6 +130,8 @@ async function scan() {
         });
       queue.cleanup = { task, startedAt: Date.now() };
     }
+    const answerExpiry = await purgeExpiredAnswers();
+    if (answerExpiry) delay = Math.min(delay ?? Infinity, 2_000_000_000, Math.max(0, +answerExpiry - Date.now()));
     const batch = await db
       .select({ id: posts.id, time: due })
       .from(posts)

@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import { AudienceField } from "./flow-audience";
+import { Input } from "@/components/ui/input";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -6,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { exits, validateFlow, type Flow, type FlowNode } from "@/lib/flow";
 
-const titles = { message: "Message", wait: "Wait for reply", follow: "Follow check", end: "End" };
+const titles = { question: "Question", message: "Message", wait: "Wait for reply", follow: "Follow check", end: "End" };
 function label(node: FlowNode) {
   return titles[node.type] + " · " + node.id;
 }
@@ -71,6 +73,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
     let id: string = type;
     for (let i = 2; flow.nodes.some((n) => n.id === id); i++) id = type + i;
     const step: FlowNode = type === "message" ? { id, type, text: "" } :
+      type === "question" ? { id, type, field: "email", purpose: "" } :
       type === "follow" ? { id, type, strict: false } : { id, type };
     onChange({ ...flow, nodes: [...flow.nodes, step] });
     select(id);
@@ -79,7 +82,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
   return (
     <section aria-label="Visual editor" className="grid min-w-0 grid-cols-1 gap-3 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
       <div className="col-span-full flex flex-wrap gap-1">
-        {(["message", "wait", "follow", "end"] as const).map((type) => (
+        {(["message", "wait", "question", "follow", "end"] as const).map((type) => (
           <Button key={type} type="button" size="sm" variant="outline" disabled={flow.nodes.length >= 100}
             onClick={() => add(type)}>
             <Plus />Add {titles[type].toLowerCase()}
@@ -163,7 +166,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
                   }}>
                   <span className="w-48 truncate px-2 font-semibold">{label(n)}</span>
                   <span className="w-48 truncate px-2 text-muted-foreground">
-                    {n.type === "message" ? n.text : n.type === "follow" ? n.strict ? "Verified only" : "Optional" : n.type === "end" ? "Finish" : "Await a response"}
+                    {n.type === "message" ? n.text : n.type === "question" ? "Optional " + n.field : n.type === "follow" ? n.strict ? "Verified only" : "Optional" : n.type === "end" ? "Finish" : "Await a response"}
                   </span>
                   <span className="flex w-full text-primary">
                     {exits[n.type].map((exit) => <span key={exit} className="flex-1 capitalize">{exit}</span>)}
@@ -186,6 +189,17 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
               <Textarea maxLength={1000} value={node.text} onChange={(e) => update({ ...node, text: e.target.value })} />
             </label>
           )}
+          {node.type === "question" && <>
+            <AudienceField field={node.field} change={field => update({ ...node, field, choices: undefined })} />
+            <label>Purpose
+              <Input maxLength={180} value={node.purpose} onChange={e => update({ ...node, purpose: e.target.value })} />
+            </label>
+            {node.field !== "email" && node.field !== "phone" && <label>Choices · one per line, 2–10
+              <Textarea value={node.choices?.join("\n") ?? ""}
+                onChange={e => update({ ...node, choices: e.target.value.split("\n") })} />
+            </label>}
+            <small>Simulation only. Ask after a reply. People can skip or consent to 30 days of storage and reuse for this purpose.</small>
+          </>}
           {node.type === "follow" && (
             <label className="flex items-center gap-2">
               <Switch checked={node.strict} onCheckedChange={(strict) => update({ ...node, strict })} />

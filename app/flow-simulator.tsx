@@ -77,6 +77,10 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
             <Button key={type} type="button" size="sm" variant="outline" onClick={() => run({ type })}>
               {type[0].toUpperCase() + type.slice(1)}
             </Button>)}
+          {flow.nodes.some(n => n.type === "question") && <>
+            <Button type="button" size="sm" variant="outline" onClick={() => run({ type: "answered" })}>Answer question</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => run({ type: "skip" })}>Skip question</Button>
+          </>}
           {(["yes", "no", "unknown"] as const).map(state =>
             <Button key={state} type="button" size="sm" variant="outline" onClick={() => run({ type: "follow", state })}>
               Follow · {state}

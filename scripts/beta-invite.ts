@@ -1,11 +1,47 @@
 import "dotenv/config";
-import { betaInviteEmail, betaSecret, inviteCode } from "../lib/beta-credentials";
+import { eq } from "drizzle-orm";
+import { betaCodeHash, betaEmail, betaInviteEmail, betaSecret, sessionToken } from "../lib/beta-credentials";
+import { betaCodes, betaUsers } from "../lib/schema";
 
-const email = betaInviteEmail(process.argv[2] ?? "");
-const secret = betaSecret();
-if (!email || !secret) {
-  console.error("Set POSTDOCK_BETA_INVITE_SECRET to 64 lowercase hex characters and supply a valid email different from OWNER_EMAIL.");
-  process.exitCode = 1;
-} else {
-  console.log(inviteCode(secret, email, Date.now() + 48 * 3600_000));
+async function run() {
+  const [address, option, ...extra] = process.argv.slice(2);
+  const email = betaInviteEmail(address ?? "");
+  const secret = betaSecret();
+  if (!email || !secret || !betaEmail(process.env.OWNER_EMAIL ?? "") || !process.env.DATABASE_URL ||
+      extra.length || (option !== undefined && option !== "--reset" && option !== "--revoke")) {
+    console.error("Set DATABASE_URL, OWNER_EMAIL and POSTDOCK_BETA_INVITE_SECRET. Supply a non-owner email and optionally --reset or --revoke.");
+    process.exitCode = 1;
+    return;
+  }
+  const { db } = await import("../lib/db");
+  try {
+    if (option === "--revoke") {
+      await db.delete(betaCodes).where(eq(betaCodes.email, email));
+      return;
+    }
+
+    const purpose = option === "--reset" ? "reset" : "invite";
+    const [user] = await db.select({ id: betaUsers.id }).from(betaUsers).where(eq(betaUsers.email, email));
+    if (Boolean(user) !== (purpose === "reset")) {
+      console.error(user ? "Already enrolled. Verify the creator before issuing a reset." : "No beta account to recover.");
+      process.exitCode = 1;
+      return;
+    }
+
+    const code = sessionToken();
+    const record = {
+      email, purpose, userId: user?.id ?? null,
+      codeHash: betaCodeHash(secret, purpose, email, code),
+      expiresAt: new Date(Date.now() + (purpose === "reset" ? 15 : 48 * 60) * 60_000),
+    } as const;
+    await db.insert(betaCodes).values(record).onConflictDoUpdate({ target: betaCodes.email, set: record });
+    console.log(code);
+  } finally {
+    await db.$client.end();
+  }
 }
+
+run().catch(() => {
+  console.error("Could not manage the beta code. Check the beta database and migrations.");
+  process.exitCode = 1;
+});

@@ -216,7 +216,7 @@ Apply migrations `0015` through `0020` before starting this build. Older workers
 
 Run `npm run typecheck`, `npm test` and `npm run build`. After schema edits run `npm run db:generate` and review the SQL before migrating.
 
-**Both the delivery and end-to-end tests erase data in the disposable local `postdock_test` database.** They clear all beta users, workspaces, sessions and drafts, along with accounts, posts, comments, rules, rule requests, MCP grants, refresh tokens and media discard records. Keep the beta instance on a separate database.
+**Both the delivery and end-to-end tests erase data in the disposable local `postdock_test` database.** They clear all beta codes, users, workspaces, sessions and drafts, along with accounts, posts, comments, rules, rule requests, MCP grants, refresh tokens and media discard records. Keep the beta instance on a separate database.
 
 The delivery test uses fake provider responses. Set `TEST_DATABASE_URL` to the local Postgres URL for `postdock_test`, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
 
@@ -243,22 +243,43 @@ can sign up, sign in and save or remove their own caption drafts. These drafts
 are separate from the owner queue and cannot publish. The beta session cannot
 open the owner dashboard, connect social accounts, use MCP or manage replies.
 
-1. Use a **separate test instance and database**. Apply migration 0021 and set
-   `POSTDOCK_BETA_INVITE_SECRET` to an independent lowercase 32-byte hex
-   secret (for example, generate it with `openssl rand -hex 32`). Leave it
-   unset on the existing owner instance. Without it, `/beta` is unavailable.
-2. On that instance, run `node --import tsx scripts/beta-invite.ts creator@example.com`.
-   The configured `OWNER_EMAIL` is reserved and cannot receive an invite.
-   Share the output privately with the invited creator. Each code is bound to
-   the normalized address, expires after 48 hours, and cannot provision a
-   second workspace for an existing account. Rotating the secret invalidates
-   unredeemed invites; it does not revoke existing sessions.
-3. Check two fresh browser contexts: join with distinct invitations, save a
-   draft in each, refresh, and verify each only shows its own draft. Sign out
-   and back in, and verify the existing owner sign-in and MCP still require
-   their own credentials.
+Use a **separate instance and database** with migrations through 0022. Set
+`OWNER_EMAIL` to the reserved owner address and `POSTDOCK_BETA_INVITE_SECRET`
+to an independent lowercase 32-byte hex secret generated with
+`openssl rand -hex 32`. Leave the secret unset on the owner instance.
+Without it, `/beta` is unavailable.
 
-Do not use this mode for public signup. Before an external beta, add shared
-abuse controls and account recovery. Social connections, publishing, uploads,
-rules and API access need their own workspace authorization and provider
-verification before beta users can access them. No existing data is moved.
+### Private invitations and recovery
+
+Use the operator CLI with the same beta database and secret as the app.
+Confirm the intended creator and deliver each code privately **only to the
+registered address**. The creator proves access by entering that code. For
+recovery verify the request through the existing registered channel first.
+Never send a code to an alternate address supplied in a request. The CLI
+does not send email. Keep terminal output out of tickets, logs and chat.
+
+```sh
+# Invite a new creator for 48 hours.
+node --import tsx scripts/beta-invite.ts creator@example.com
+# Cancel the pending invite or recovery code for this address.
+node --import tsx scripts/beta-invite.ts creator@example.com --revoke
+# After verifying an existing creator, issue a 15-minute recovery code.
+node --import tsx scripts/beta-invite.ts creator@example.com --reset
+```
+
+Each code works once and only for its address and purpose. Reissuing
+replaces the pending code. Rotation of the beta secret invalidates all
+pending codes. Reissue any outstanding codes from before migration 0022.
+None of these operations signs out existing users. A completed password
+reset signs out all of that creator's devices and keeps their private drafts.
+Use **Reset your password** on the signed-out beta page and then sign in
+with the new password.
+
+Verify two creators in separate browsers. Each should see only their own
+drafts after a reload. Sign out and back in, then check that the owner
+dashboard and MCP still require independent credentials. See the
+[ownership map](docs/beta-ownership.md) for resource boundaries.
+
+Keep public registration closed. Attempt limits are local to one server
+process. Multiple replicas would need coordinated abuse controls. Social
+connections, uploads, publishing and automation remain out of scope.

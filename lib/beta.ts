@@ -1,10 +1,10 @@
 import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
-import { betaEmail, betaInviteEmail, betaSecret, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "./beta-credentials";
+import { betaEmail, betaInviteEmail, betaSecret, passwordHash, sessionToken, tokenHash, betaCodeHash, type BetaCodePurpose, validPassword, validToken, verifyPassword } from "./beta-credentials";
 import { createBetaAuthLimiter } from "./beta-auth-limit";
 import { db } from "./db";
 import { appOrigin } from "./origin";
-import { betaDrafts, betaSessions, betaUsers, betaWorkspaces } from "./schema";
+import { betaCodes, betaDrafts, betaSessions, betaUsers, betaWorkspaces } from "./schema";
 
 const cookie = "postdock_beta";
 const life = 7 * 86400;
@@ -14,39 +14,75 @@ const runtime = globalThis as typeof globalThis & {
 };
 const limited = (runtime.postdockBetaAuthLimit ??= createBetaAuthLimiter());
 
-async function startSession(userId: string) {
+// Recheck the exact credential under a shared user lock before issuing a
+// session. A concurrent reset either removes this session or changes the hash
+// before this transaction can create one.
+async function startSession(userId: string, expectedHash: string) {
   const token = sessionToken();
   const expiresAt = new Date(Date.now() + life * 1000);
-  await db.transaction(async (tx) => {
+  const started = await db.transaction(async (tx) => {
+    const [current] = await tx.select({ id: betaUsers.id }).from(betaUsers)
+      .where(and(eq(betaUsers.id, userId), eq(betaUsers.passwordHash, expectedHash))).for("share");
+    if (!current) return false;
     await tx.delete(betaSessions).where(and(eq(betaSessions.userId, userId), lt(betaSessions.expiresAt, new Date())));
     await tx.insert(betaSessions).values({ tokenHash: tokenHash(token), userId, expiresAt });
+    return true;
   });
+  if (!started) return false;
   (await cookies()).set(cookie, token, {
     httpOnly: true, sameSite: "lax",
     secure: appOrigin(process.env.APP_URL ?? "")?.protocol !== "http:",
     path: "/beta", maxAge: life,
   });
+  return true;
+}
+
+type BetaTx = Pick<typeof db, "delete">;
+
+// The DELETE and the corresponding account change commit or roll back together.
+// A revoked, expired, replaced or already consumed code cannot match.
+async function consumeCode(tx: BetaTx, email: string, purpose: BetaCodePurpose, hash: string) {
+  const [code] = await tx.delete(betaCodes).where(and(
+    eq(betaCodes.email, email), eq(betaCodes.purpose, purpose),
+    eq(betaCodes.codeHash, hash), gt(betaCodes.expiresAt, sql`clock_timestamp()`),
+  )).returning({ userId: betaCodes.userId });
+  return code;
 }
 
 export async function betaSignup(rawEmail: string, password: string, name: string, code: string) {
   const secret = betaSecret();
   const email = betaInviteEmail(rawEmail);
-  if (!secret || !email ||
-      !validPassword(password) || !name || name.length > 80 ||
-      !validInvite(secret, email, code)) return false;
+  if (!secret || !email || !validPassword(password) || !name || name.length > 80 || !validToken(code)) return false;
   return limited("signup", email, async () => {
-    const hash = await passwordHash(password);
     const user = await db.transaction(async (tx) => {
+      if (!await consumeCode(tx, email, "invite", betaCodeHash(secret, "invite", email, code))) return;
+      const hash = await passwordHash(password);
       const [workspace] = await tx.insert(betaWorkspaces).values({ name }).returning({ id: betaWorkspaces.id });
       const [user] = await tx.insert(betaUsers).values({ email, passwordHash: hash, workspaceId: workspace.id })
         .onConflictDoNothing({ target: betaUsers.email }).returning({ id: betaUsers.id });
-      if (!user) await tx.delete(betaWorkspaces).where(eq(betaWorkspaces.id, workspace.id));
-      return user;
+      if (!user) {
+        await tx.delete(betaWorkspaces).where(eq(betaWorkspaces.id, workspace.id));
+        return;
+      }
+      return { id: user.id, hash };
     });
-    if (!user) return false;
-    await startSession(user.id);
-    return true;
+    return user ? startSession(user.id, user.hash) : false;
   });
+}
+
+export async function betaReset(rawEmail: string, password: string, code: string) {
+  const secret = betaSecret();
+  const email = betaInviteEmail(rawEmail);
+  if (!secret || !email || !validPassword(password) || !validToken(code)) return false;
+  return limited("reset", email, () => db.transaction(async (tx) => {
+    const grant = await consumeCode(tx, email, "reset", betaCodeHash(secret, "reset", email, code));
+    if (!grant?.userId) return false;
+    const [user] = await tx.update(betaUsers).set({ passwordHash: await passwordHash(password) })
+      .where(and(eq(betaUsers.id, grant.userId), eq(betaUsers.email, email))).returning({ id: betaUsers.id });
+    if (!user) return false;
+    await tx.delete(betaSessions).where(eq(betaSessions.userId, user.id));
+    return true;
+  }));
 }
 
 export async function betaLogin(rawEmail: string, password: string) {
@@ -56,9 +92,12 @@ export async function betaLogin(rawEmail: string, password: string) {
     const [user] = await db.select({ id: betaUsers.id, hash: betaUsers.passwordHash })
       .from(betaUsers).where(eq(betaUsers.email, email));
     if (!(await verifyPassword(password, user?.hash)) || !user) return false;
-    await startSession(user.id);
-    return true;
+    return startSession(user.id, user.hash);
   });
+}
+
+export async function hasBetaCookie() {
+  return (await cookies()).has(cookie);
 }
 
 // Resolve membership and use it in one short transaction. Take locks in the

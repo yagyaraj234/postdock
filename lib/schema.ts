@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import {
   pgTable,
+  check,
   primaryKey,
   text,
   uuid,
@@ -192,3 +193,16 @@ export const betaDrafts = pgTable(
   },
   (t) => [index().on(t.workspaceId, t.createdAt)],
 );
+
+// One pending invitation or recovery code per normalized email. Recovery also
+// binds the original account so deleting it invalidates the pending code.
+export const betaCodes = pgTable("beta_codes", {
+  email: text().primaryKey(),
+  purpose: text({ enum: ["invite", "reset"] }).notNull(),
+  userId: uuid("user_id").references(() => betaUsers.id, { onDelete: "cascade" }),
+  codeHash: text("code_hash").notNull(),
+  expiresAt: time("expires_at").notNull(),
+}, (t) => [
+  check("beta_codes_recipient", sql`(${t.purpose} = 'invite' AND ${t.userId} IS NULL)
+    OR (${t.purpose} = 'reset' AND ${t.userId} IS NOT NULL)`),
+]);

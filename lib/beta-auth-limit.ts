@@ -4,7 +4,7 @@ export function createBetaAuthLimiter() {
   const active = new Set<string>();
   const windows = new Map<string, { reset: number; attempts: number }>();
 
-  return async function limited(action: "login" | "signup", email: string, work: () => Promise<boolean>) {
+  return async function limited(action: "login" | "signup" | "reset", email: string, work: () => Promise<boolean>) {
     if (active.size >= 2 || active.has(email)) return false;
 
     // Fixed windows are inserted in expiry order. Drop expired entries first,

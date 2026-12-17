@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
-export default function({ open, login, click, field, pick, connect, call, deliveries }) {
+export default function({ open, login, navigate, click, field, pick, connect, call, deliveries, secret }) {
   async function offer() {
     const { id: accountId } = await connect("instagram");
     const { flows: [draft] } = await call("manage_flow", {
@@ -73,5 +73,67 @@ export default function({ open, login, click, field, pick, connect, call, delive
     assert.equal(posts.length, 2);
     assert.deepEqual(posts.find(post => post.body === "Second"), success);
     assert.deepEqual(deliveries(), []);
+  });
+
+  test("A13 upcoming post target round-trips through Guided and Visual without profile-wide activation", async t => {
+    const { id: accountId } = await connect("instagram");
+    const page = await open(t);
+    await login(page);
+    await navigate(page, "Automations");
+    await click(page, "New flow");
+    await page.getByLabel("Flow name").fill("Upcoming offer");
+    await pick(page, "Target scope", "Upcoming post");
+    await click(page, "Visual");
+    await page.getByRole("region", { name: "Phone preview" }).getByText("Upcoming post").waitFor();
+    await click(page, "Guided");
+    await click(page, "Save draft");
+    await page.getByText("Saved · revision 1", { exact: true }).waitFor();
+    const { flows: [saved] } = await call("manage_flow", { action: "list", accountId });
+    assert.deepEqual(saved.draft.scope, { type: "attachment" });
+    assert.equal(saved.enabled, false);
+  });
+
+  async function editAttached(t, { accountId, activeVersionId }) {
+    await call("save_post", {
+      accountId, action: "draft", channel: "instagram", kind: "image", body: "Jobs",
+      requestId: randomUUID(), mediaUrl: "https://example.test/jobs.jpg",
+      automation: { enabled: true, flowVersionId: activeVersionId },
+    });
+    const page = await open(t);
+    await login(page);
+    await page.getByRole("tablist", { name: "Post status" }).getByText("Drafts").click();
+    await click(page, "Post actions");
+    await page.getByRole("menuitem", { name: "Edit post" }).click();
+    return page;
+  }
+
+  test("A13 moving a draft to another profile requires explicit removal of the previous flow", async t => {
+    const active = await offer();
+    const other = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+    const page = await editAttached(t, active);
+    await pick(page, "Account", /202$/);
+    assert.ok(await page.getByRole("button", { name: "Save draft" }).isDisabled());
+    await click(page, "Remove previous flow");
+    await click(page, "Save draft");
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    const [post] = await call("list_posts");
+    assert.equal(post.accountId, other.id);
+    assert.equal(post.automation, null);
+  });
+
+  test("A13 reselecting a resumed version authorizes it again after a stale draft warning", async t => {
+    const active = await offer();
+    const page = await editAttached(t, active);
+    const { accountId, id, revision } = active;
+    const { flows: [paused] } = await call("manage_flow", { accountId, id, revision, action: "pause" });
+    await call("manage_flow", { accountId, id, revision: paused.revision, action: "resume" });
+    await click(page, "Schedule post");
+    await page.getByText(/Review and attach this flow again/).waitFor();
+    await pick(page, "Reply source", "Write a direct reply");
+    await pick(page, "Reply source", /Job links/);
+    await click(page, "Schedule post");
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    const [post] = await call("list_posts", { status: "scheduled" });
+    assert.equal(post.automation.flowVersionId, active.activeVersionId);
   });
 }

@@ -32,6 +32,7 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
       className="mx-auto grid w-full max-w-72 min-w-0 gap-3 self-start rounded-[2rem] border-4 border-foreground/80 p-4 wrap-anywhere lg:sticky lg:top-0">
       <h3 className="border-b pb-2 text-center font-medium">{account.name}
         <small className="block">{flow.scope.type === "profile" ? "All posts and Reels" :
+          flow.scope.type === "attachment" ? "Upcoming post" :
           flow.scope.type === "media" ? "Post " + flow.scope.mediaId : "Choose a post"}</small>
       </h3>
       {opening}
@@ -270,7 +271,8 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
           </div>
         </fieldset>
         <div className="grid gap-1">
-          <strong>{!saved?.active ? "Private draft" : saved.enabled ? "Active for new comments" :
+          <strong>{!saved?.active ? "Private draft" : saved.enabled ?
+            saved.active.scope.type === "attachment" ? "Available for attachment" : "Active for new comments" :
             "Paused · existing conversations continue"}</strong>
           <small>Publishing updates the offer for new conversations. Resume uses the published version.</small>
           {account.instagramCapabilities && <small>

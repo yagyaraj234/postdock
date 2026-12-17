@@ -2,6 +2,8 @@ import { sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import {
   pgTable,
+  type PgTableExtraConfigValue,
+  foreignKey,
   check,
   primaryKey,
   text,
@@ -14,6 +16,7 @@ import {
   jsonb,
 } from "drizzle-orm/pg-core";
 
+import type { Flow } from "./flow";
 import { channels, kinds, statuses } from "./channels";
 export const accounts = pgTable(
   "accounts",
@@ -52,6 +55,76 @@ export type Account = SelectResultFields<typeof accountFields> & {
   instagramCapabilities?: import("./accounts").InstagramCapabilities;
 };
 const time = (name: string) => timestamp(name, { withTimezone: true });
+
+export const flows = pgTable("flows", {
+  id: uuid().defaultRandom().primaryKey(),
+  accountId: uuid("account_id").notNull().references(() => accounts.id),
+  requestId: uuid("request_id").notNull().unique(),
+  requestHash: text("request_hash").notNull(),
+  name: text().notNull(),
+  revision: integer().default(1).notNull(),
+  draft: jsonb().$type<Flow>().notNull(),
+  activeVersionId: uuid("active_version_id"),
+  enabled: boolean().default(false).notNull(),
+  enabledAt: time("enabled_at"),
+  archivedAt: time("archived_at"),
+  createdAt: time("created_at").defaultNow().notNull(),
+  updatedAt: time("updated_at").defaultNow().notNull(),
+}, (t): PgTableExtraConfigValue[] => [
+  unique().on(t.accountId, t.id),
+  foreignKey({ name: "flows_active_version", columns: [t.id, t.activeVersionId],
+    foreignColumns: [flowVersions.flowId, flowVersions.id] }),
+]);
+
+export const flowVersions = pgTable("flow_versions", {
+  id: uuid().defaultRandom().primaryKey(),
+  accountId: uuid("account_id").notNull(),
+  flowId: uuid("flow_id").notNull(),
+  revision: integer().notNull(),
+  flow: jsonb().$type<Flow>().notNull(),
+  createdAt: time("created_at").defaultNow().notNull(),
+}, (t) => [
+  unique().on(t.flowId, t.id),
+  unique().on(t.accountId, t.id),
+  unique().on(t.flowId, t.revision),
+  foreignKey({ name: "versions_flow", columns: [t.accountId, t.flowId], foreignColumns: [flows.accountId, flows.id] }),
+]);
+
+export const flowRuns = pgTable("flow_runs", {
+  id: uuid().defaultRandom().primaryKey(),
+  accountId: uuid("account_id").notNull(),
+  versionId: uuid("version_id").notNull(),
+  participantId: text("participant_id").notNull(),
+  sourceEventId: text("source_event_id").notNull(),
+  mediaId: text("media_id"),
+  nodeId: text("node_id").notNull(),
+  status: text().notNull(),
+  state: jsonb().$type<Record<string, unknown>>().default({}).notNull(),
+  expiresAt: time("expires_at").notNull(),
+  createdAt: time("created_at").defaultNow().notNull(),
+  updatedAt: time("updated_at").defaultNow().notNull(),
+}, (t) => [
+  unique().on(t.accountId, t.id),
+  unique().on(t.accountId, t.sourceEventId),
+  index("participant_runs").on(t.accountId, t.participantId, t.status),
+  foreignKey({ name: "runs_version", columns: [t.accountId, t.versionId],
+    foreignColumns: [flowVersions.accountId, flowVersions.id] }),
+]);
+
+export const flowEvents = pgTable("flow_events", {
+  accountId: uuid("account_id").notNull().references(() => accounts.id),
+  eventId: text("event_id").notNull(),
+  kind: text().notNull(),
+  runId: uuid("run_id"),
+  nodeId: text("node_id"),
+  data: jsonb().$type<Record<string, unknown>>(),
+  expiresAt: time("expires_at"),
+  createdAt: time("created_at").defaultNow().notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.eventId] }),
+  foreignKey({ name: "events_run", columns: [t.accountId, t.runId], foreignColumns: [flowRuns.accountId, flowRuns.id] }),
+]);
+
 export const instagramContainerStates = ["PUBLISHED", "FINISHED", "IN_PROGRESS", "EXPIRED", "ERROR"] as const;
 export const posts = pgTable(
   "posts",
@@ -88,6 +161,8 @@ export const posts = pgTable(
     // Preserve attribution when a rule is edited or deleted.
     sourceMediaId: text("source_media_id"),
     ruleId: uuid("rule_id"),
+    runId: uuid("run_id"),
+    nodeId: text("node_id"),
     automation: jsonb().$type<{
       keyword?: string;
       trigger?: CommentTrigger;
@@ -101,6 +176,8 @@ export const posts = pgTable(
     error: text(),
   },
   (t) => [
+    unique().on(t.runId, t.nodeId, t.kind),
+    foreignKey({ name: "posts_run", columns: [t.accountId, t.runId], foreignColumns: [flowRuns.accountId, flowRuns.id] }),
     index("due_posts").on(t.status, t.scheduledAt),
     index("due_r2_cleanup").on(t.r2CleanupAt).where(sql`${t.r2CleanupAt} is not null`),
     index("due_instagram_reconciliation").on(t.instagramReconcileAt).where(sql`${t.instagramReconcileAt} is not null`),

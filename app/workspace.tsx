@@ -588,6 +588,7 @@ export function Dashboard(props: Props) {
   const max = postLimit(channel, kind);
   const preferredAccount = editing?.accountId ?? filter;
   const postAccount = destinations[channel] ?? (preferredAccount || (connected.length === 1 ? connected[0].id : ""));
+  const postProfile = connected.find(a => a.id === postAccount);
   const confirmLabel =
     removal?.action === "cancel"
       ? "Cancel post"
@@ -977,8 +978,8 @@ export function Dashboard(props: Props) {
                         </Field>
                         {attach && (
                           <div className="grid gap-3 rounded-lg border p-3">
-                            {connected.some(a => a.id === postAccount) &&
-                              <AttachmentPicker key={postAccount} accountId={postAccount} value={flowVersionId}
+                            {postProfile &&
+                              <AttachmentPicker key={postAccount} account={postProfile} value={flowVersionId}
                                 fallback="Write a direct reply" onChange={version => {
                                   setFlowVersionId(version);
                                   setAttachmentChanged(true);

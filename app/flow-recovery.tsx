@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { previewOpener } from "../lib/flow";
+import { FlowMessagePreview } from "./flow-message-preview";
 import type { StoredFlow } from "../lib/flow-store";
 import type { recoverComments } from "../lib/flow-recovery";
 import { manageFlow } from "./flow-actions";
@@ -18,7 +18,7 @@ export function FlowRecovery({ item, profile }: { item: StoredFlow; profile: str
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof recoverComments>>>();
   const [notice, setNotice] = useState("");
   if (!active || !item.enabled || !["media", "profile", "attachment", "next"].includes(active.scope.type)) return null;
-  const { dm, publicReplies } = previewOpener(active);
+  const opener = active.nodes.find(node => node.id === active.entry);
 
   async function review(confirmation?: string) {
     setBusy(true);
@@ -53,8 +53,8 @@ export function FlowRecovery({ item, profile }: { item: StoredFlow; profile: str
       <p>Review one post from the latest 250 signed comments on this profile. Comments expire after seven days.</p>
       <label>Post media ID<Input disabled={busy} inputMode="numeric" readOnly={!!fixed} value={mediaId}
         onChange={e => { setMediaId(e.target.value); setPreview(undefined); setNotice(""); }} /></label>
-      {dm && <p className="whitespace-pre-wrap">DM · {dm}</p>}
-      {publicReplies.map(text => <p key={text}>Public · {text}</p>)}
+      {opener?.type === "message" && <FlowMessagePreview node={opener} profile={profile} />}
+      {active.publicReplies?.map((text, i) => <p key={i}>Public · {text}</p>)}
       <Button variant="outline" disabled={busy || !/^\d+$/.test(mediaId)} onClick={() => review()}>Preview misses</Button>
       {preview && <>
         <p role="status">Eligible comments · {preview.eligible.join(", ") || "None"}</p>

@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
+import { copiedDraft } from "./flow-library";
 import { db } from "./db";
 import { flowSchema, validateFlow, type Flow } from "./flow";
-import { flows, flowVersions } from "./schema";
+import { flowRuns, flows, flowVersions, posts } from "./schema";
 import { InputError } from "./security";
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore"]),
   id: z.uuid().optional(),
+  destinationId: z.uuid().toLowerCase().optional(),
   revision: z.int().positive().optional(),
   requestId: z.uuid().optional(),
   name: z.string().trim().min(1).max(100).optional(),
@@ -22,6 +24,16 @@ type Reader = Pick<typeof db, "select">;
 export function listFlows(accountId: string, tx: Reader = db, id?: string) {
   return tx.select({
     id: flows.id, accountId: flows.accountId, name: flows.name, revision: flows.revision,
+    pending: sql<{ id: string; title: string }[]>`coalesce((
+      select jsonb_agg(jsonb_build_object('id', ${posts.id}, 'title', left(${posts.body}, 80)) order by ${posts.scheduledAt})
+      from ${posts} join ${flowVersions} on ${posts.automation}->>'flowVersionId' = ${flowVersions.id}::text
+      where ${flowVersions.flowId} = ${flows.id} and ${posts.accountId} = ${flows.accountId}
+      and ${posts.status} in ('scheduled', 'preparing', 'sending') and ${posts.automation}->>'state' = 'pending'
+    ), '[]'::jsonb)`,
+    lastActivity: sql`greatest(${flows.updatedAt}, (select max(${flowRuns.updatedAt}) from ${flowRuns}
+      join ${flowVersions} on ${flowVersions.id} = ${flowRuns.versionId}
+      where ${flowVersions.flowId} = ${flows.id}))`.mapWith(flows.updatedAt),
+    copyReviewedRevision: flows.copyReviewedRevision,
     draft: flows.draft, activeVersionId: flows.activeVersionId, active: flowVersions.flow,
     enabled: flows.enabled, archivedAt: flows.archivedAt, updatedAt: flows.updatedAt,
   }).from(flows).leftJoin(flowVersions, eq(flows.activeVersionId, flowVersions.id))
@@ -50,16 +62,21 @@ export function requireFlowCapabilities(flow: Flow, tx: Reader) {
 }
 
 export async function manageFlow(input: FlowCommand) {
-  const { accountId, action, id, revision, requestId, name, draft } = flowCommand.parse(input);
+  const { accountId, action, id, revision, requestId, name, draft, destinationId } = flowCommand.parse(input);
   if (action === "list") return { flows: await listFlows(accountId) };
   const stale = "Stale flow revision. Reload and review.";
-  if (action !== "save" && (!id || !revision || requestId || draft || name))
+  if (destinationId && action !== "copy") throw new InputError("Use destinationId only for a copy.");
+  if (action !== "save" && action !== "copy" && (!id || !revision || requestId || draft || name))
     throw new InputError("Supply only the reviewed id and revision.");
-  if (action === "publish" || action === "resume") {
+  if (action === "publish" || action === "resume" || action === "review") {
     // Keep provider I/O outside database locks. The transaction checks this revision again.
     const [current] = await listFlows(accountId, db, id);
     if (!current || current.revision !== revision || current.archivedAt) throw new InputError(stale);
-    const flow = action === "publish" ? current.draft : current.active;
+    if (action === "publish" && current.copyReviewedRevision === 0)
+      throw new InputError("Review the copied target and links before publishing.");
+    if (action === "review" && (current.copyReviewedRevision !== 0 || ["profile", "unset"].includes(current.draft.scope.type)))
+      throw new InputError("Choose a new post target for this copy.");
+    const flow = action === "resume" ? current.active : current.draft;
     if (!flow) throw new InputError("Publish a version before resuming.");
     const [issue] = validateFlow(flow, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
@@ -69,22 +86,45 @@ export async function manageFlow(input: FlowCommand) {
     await requireAccount(accountId, "instagram", tx, { allowInactive: true });
     const changed = { revision: sql`${flows.revision} + 1`, updatedAt: new Date() };
     const target = and(eq(flows.accountId, accountId), id ? eq(flows.id, id) : undefined,
-      revision ? eq(flows.revision, revision) : undefined, isNull(flows.archivedAt));
+      revision ? eq(flows.revision, revision) : undefined,
+      action === "restore" ? isNotNull(flows.archivedAt) : isNull(flows.archivedAt));
+    if (action === "copy" || (action === "save" && !id)) {
+      if (!name || !requestId) throw new InputError("Use a name and fresh requestId for a new flow.");
+      const destination = destinationId ?? accountId;
+      const identity = action === "copy" ? [accountId, id, revision, destination, name] : [accountId, name, draft];
+      const requestHash = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+      const retry = () => tx.select({ id: flows.id }).from(flows)
+        .where(and(eq(flows.accountId, destination), eq(flows.requestId, requestId), eq(flows.requestHash, requestHash)));
+      let template = draft;
+      if (action === "copy") {
+        if (!destinationId || !id || !revision || draft)
+          throw new InputError("Supply the source id, revision and destinationId.");
+        await requireAccount(destinationId, "instagram", tx);
+        const [source] = await tx.select({ draft: flows.draft }).from(flows).where(target).for("share");
+        if (!source) {
+          const [original] = await retry();
+          if (!original) throw new InputError(stale);
+          return { flows: await listFlows(destination, tx, original.id) };
+        }
+        template = copiedDraft(source.draft, destinationId);
+      } else if (revision) throw new InputError("Omit revision for a new flow.");
+      if (!template || template.accountId !== destination) throw new InputError("Provide a draft for this account.");
+      const [created] = await tx.insert(flows).values({
+        accountId: destination, name, draft: template, requestId, requestHash,
+        copyReviewedRevision: action === "copy" ? 0 : null,
+      }).onConflictDoNothing({ target: flows.requestId }).returning({ id: flows.id });
+      const original = created ?? (await retry())[0];
+      if (!original) throw new InputError("This request ID belongs to a different flow.");
+      return { flows: await listFlows(destination, tx, original.id) };
+    }
     if (action === "save") {
       if (!name || !draft || draft.accountId !== accountId)
         throw new InputError("Provide a name and a draft for this account.");
-      if (!id) {
-        if (!requestId || revision) throw new InputError("Use a fresh requestId for a new flow.");
-        const requestHash = createHash("sha256").update(JSON.stringify([accountId, name, draft])).digest("hex");
-        const [created] = await tx.insert(flows).values({ accountId, name, draft, requestId, requestHash })
-          .onConflictDoNothing({ target: flows.requestId }).returning({ id: flows.id });
-        const [original] = created ? [created] : await tx.select({ id: flows.id }).from(flows)
-          .where(and(eq(flows.accountId, accountId), eq(flows.requestId, requestId), eq(flows.requestHash, requestHash)));
-        if (!original) throw new InputError("This request ID belongs to a different flow.");
-        return { flows: await listFlows(accountId, tx, original.id) };
-      }
       if (!revision || requestId) throw new InputError("Edit with id and revision only.");
-      const [saved] = await tx.update(flows).set({ ...changed, name, draft }).where(target).returning({ id: flows.id });
+      const [saved] = await tx.update(flows).set({
+        ...changed, name, draft,
+        copyReviewedRevision: sql`case when ${flows.copyReviewedRevision} is not null then 0 end`,
+      }).where(target).returning({ id: flows.id });
       if (!saved) throw new InputError(stale);
     } else {
       if (!id || !revision) throw new InputError(stale);
@@ -92,7 +132,13 @@ export async function manageFlow(input: FlowCommand) {
         .from(flows).leftJoin(flowVersions, eq(flows.activeVersionId, flowVersions.id))
         .where(target).for("update", { of: flows });
       if (!current) throw new InputError(stale);
-      if (action === "pause") {
+      if (action === "archive" || action === "restore") {
+        await tx.update(flows).set({
+          ...changed, enabled: false, enabledAt: null, archivedAt: action === "archive" ? new Date() : null,
+        }).where(target);
+      } else if (action === "review") {
+        await tx.update(flows).set({ ...changed, copyReviewedRevision: revision }).where(target);
+      } else if (action === "pause") {
         if (!current.active) throw new InputError("Publish a version before pausing.");
         await tx.update(flows).set({ ...changed, enabled: false }).where(target);
       } else {

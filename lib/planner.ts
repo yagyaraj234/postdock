@@ -45,7 +45,7 @@ export async function readPlanner(value: z.input<typeof input>) {
     : sql`null`;
   const matches = and(
     channel ? eq(posts.channel, channel) : filter ? eq(posts.accountId, filter) : undefined,
-    query
+    z.uuid().safeParse(query).success ? eq(posts.id, query) : query
       ? sql`strpos(lower(concat_ws(' ', ${posts.body}, ${posts.channel},
       ${accountName}, ${posts.remoteId})), lower(${query})) > 0`
       : undefined,

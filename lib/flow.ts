@@ -242,8 +242,8 @@ export function validateFlow(flow: Flow, accountId: string) {
     if (no.type === "message" && variants(no).some(text => profilePrompt(longestText(text), "@" + "a".repeat(30)).length > 1000))
       issues.push({ nodeId: no.id, message: "Keep the prompt including the profile link within 1000 characters." });
     if (no.type !== "message" || no.rich || no.links?.length || variants(no).some(text => containsLink.test(text))
-      || (after && after.type !== "end") || nextNode(flow, node.id, "yes")?.id === no.id)
-      issues.push({ nodeId: node.id, message: "Use only one plain text prompt on the no exit." });
+      || (after && after.type !== "end") || flow.edges.filter(edge => edge.to === no.id).length !== 1)
+      issues.push({ nodeId: node.id, message: "Use a plain text prompt connected only to this no exit." });
   }
   const active = new Set<string>();
   const seen = new Set<string>();

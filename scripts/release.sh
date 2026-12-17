@@ -2,7 +2,6 @@
 # Runs on Lightsail in a single systemd unit, independent of the SSH connection.
 set -euo pipefail
 
-# Refuse legacy clients that send a second argument with local Meta settings.
 if (( $# != 1 )); then
   echo "Owner releases accept only the source directory." >&2
   exit 1

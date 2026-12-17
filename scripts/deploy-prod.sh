@@ -10,7 +10,7 @@ if ! node --input-type=module <<'JS'
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 function check(settings) {
-  if (settings.POSTDOCK_PILOT || settings.POSTDOCK_BETA_INVITE_SECRET) process.exit(1);
+  if (settings.POSTDOCK_PILOT !== undefined || settings.POSTDOCK_BETA_INVITE_SECRET) process.exit(1);
 }
 check(process.env);
 for (const path of [".env", ".env.local", ".env.production", ".env.production.local"]) {

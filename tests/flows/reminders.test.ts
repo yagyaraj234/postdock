@@ -279,3 +279,36 @@ test("lost delivery receipt preserves the pinned link without confirming or retr
   assert.equal(row.retryAt, null);
   assert.equal(deliveries.filter(d => d.profileId === "514").length, 1);
 });
+
+test("an optional question after a link preserves the reminder while waiting and after skip", async () => {
+  process.env.MCP_ACCOUNT_IDS = (await profile("515")).id;
+  const { accountId } = await publish("515", {
+    nodes: [
+      { id: "open", type: "message", text: "Reply" }, { id: "wait", type: "wait" },
+      { id: "offer", type: "message", text: "Jobs", links: [{ label: "Apply", url: "https://example.test/jobs" }] },
+      { id: "ask", type: "question", field: "email", purpose: "Send job alerts" },
+      { id: "end", type: "end" },
+    ],
+    edges: [
+      { from: "open", exit: "next", to: "wait" }, { from: "wait", exit: "reply", to: "offer" },
+      { from: "offer", exit: "next", to: "ask" },
+      { from: "ask", exit: "answered", to: "end" }, { from: "ask", exit: "skip", to: "end" },
+    ],
+    reminders: { unclickedLink: { text: "Check it", delayMinutes: 10 } },
+  });
+  const { steps } = await call("preview_flow", { accountId, scenario: {
+    mediaId: "51577", comment: "link", events: [{ type: "reply" }],
+  } });
+  assert.equal(steps.at(-1).type, "reminder");
+  assert.equal(steps.at(-1).text, "Check it");
+  await comment("515", "935", "835");
+  await published(accountId, 1);
+  await message("515", "835", "ask");
+  await published(accountId, 3);
+  const scheduled = () => call("list_posts", { accountId, status: "scheduled" });
+  const pending = await scheduled();
+  assert.deepEqual(pending.map((p: { body: string }) => p.body), ["Check it"]);
+  await message("515", "835", "skipped", "skip");
+  assert.equal((await call("manage_flow", { accountId, action: "outcomes" })).outcomes[0].status, "completed");
+  assert.deepEqual(await scheduled(), pending);
+});

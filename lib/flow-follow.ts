@@ -1,3 +1,4 @@
+import { scheduleReminder } from "./flow-reminders";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { activeAccount } from "./accounts";
 import { db } from "./db";
@@ -57,7 +58,10 @@ export async function checkFollow({ run, flow }: Awaited<ReturnType<typeof nextF
         const [account] = await tx.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, run.accountId));
         live.state = { ...live.state, prompted: true, promptFor: check.id };
         await moveTo(tx, live, { ...next, text: profilePrompt(next.text, account.name) });
-      } else await moveTo(tx, live, check, true);
+      } else {
+        const waiting = await moveTo(tx, live, check, true);
+        await scheduleReminder(tx, waiting, flow, "incompleteFollow");
+      }
     } else await moveTo(tx, live, next);
   });
 }

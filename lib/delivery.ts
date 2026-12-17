@@ -1,3 +1,4 @@
+import { reminderNode } from "./flow-reminders";
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { advanceAfterReceipt, eligibleRun, flowRecipient } from "./flow-delivery";
@@ -145,7 +146,7 @@ export async function deliver(id: string) {
     if (instagramContainerId && !/^\d{1,50}$/.test(remoteId))
       throw new InputError("Delivery uncertain. Check Instagram before reposting.");
   } catch (error) {
-    if (error instanceof RetryableError && post.retryCount < backoff.length) {
+    if (error instanceof RetryableError && post.nodeId !== reminderNode && post.retryCount < backoff.length) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
       const retryAt = new Date(Date.now() + delay);
       if (Number.isFinite(+retryAt)) {

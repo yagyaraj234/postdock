@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { nextNode, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
+import { flowSchema, nextNode, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
 import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
@@ -24,6 +24,9 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
     path.push(step);
     step = nextNode(flow, step.id, step.type === "wait" ? "reply" : step.type === "follow" ? "yes" : "next");
   }
+  const [opening, ...continuation] = path.map(n => n.type === "message" ?
+    <p key={n.id} className="mr-3 rounded-2xl rounded-bl-sm bg-muted px-3 py-2 whitespace-pre-wrap">{renderMessage(n)}</p> :
+    <small className="text-right" key={n.id}>{n.type === "wait" ? "Recipient replies" : "Verified follower"}</small>);
   return (
     <section aria-label="Phone preview"
       className="mx-auto grid w-full max-w-72 min-w-0 gap-3 self-start rounded-[2rem] border-4 border-foreground/80 p-4 wrap-anywhere lg:sticky lg:top-0">
@@ -31,10 +34,11 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
         <small className="block">{flow.scope.type === "profile" ? "All posts and Reels" :
           flow.scope.type === "media" ? "Post " + flow.scope.mediaId : "Choose a post"}</small>
       </h3>
-      {!!flow.publicReplies?.length && <small>Public reply · {flow.publicReplies[0]}</small>}
-      {path.map(n => n.type === "message" ?
-        <p key={n.id} className="mr-3 rounded-2xl rounded-bl-sm bg-muted px-3 py-2 whitespace-pre-wrap">{renderMessage(n)}</p> :
-        <small className="text-right" key={n.id}>{n.type === "wait" ? "Recipient replies" : "Verified follower"}</small>)}
+      {opening}
+      {!!flow.publicReplies?.length && <small>
+        {flow.publicReplies.length > 1 ? "One possible public reply" : "Public reply"} · {flow.publicReplies[0]}
+      </small>}
+      {continuation}
     </section>
   );
 }
@@ -62,7 +66,7 @@ function Reminders({ flow, update }: Fields) {
             </label>
             {item && <>
               <label>{label} delay in minutes
-                <Input type="number" min={1} max={1439} value={item.delayMinutes || ""}
+                <Input id={"delay-" + key} type="number" min={1} max={1439} value={item.delayMinutes || ""}
                   onChange={e => set({ ...item, delayMinutes: Number(e.target.value) })} />
               </label>
               <label>{label} reminder text
@@ -179,7 +183,12 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dirty = flow !== saved?.draft || name !== saved?.name;
-  const [issue] = validateFlow(flow, account.id);
+  const invalid = flowSchema.safeParse(flow).error?.issues[0];
+  const issue = invalid ? {
+    message: invalid.path[0] === "trigger" ? "Enter up to 20 keywords of at most 100 characters each." :
+      invalid.path[2] === "delayMinutes" ? "Choose a whole number from 1 to 1439 minutes." : invalid.message,
+    nodeId: undefined,
+  } : validateFlow(flow, account.id)[0];
   const needsReview = saved && "copyReviewedRevision" in saved && saved.copyReviewedRevision === 0;
 
   useEffect(() => {
@@ -193,6 +202,9 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   }, [dirty]);
 
   function check() {
+    if (invalid?.path[0] === "trigger") return document.getElementById("flow-keywords")?.focus();
+    if (invalid?.path[2] === "delayMinutes")
+      return document.getElementById("delay-" + String(invalid.path[1]))?.focus();
     const node = flow.nodes.find(n => n.id === issue?.nodeId);
     if (visual && node) {
       const step = document.getElementById("step-" + node.id);
@@ -272,7 +284,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
         <div className="flex flex-wrap items-center gap-2">
           <span role="status">{busy ? "Saving…" : dirty ? "Unsaved changes" : "Saved · revision " + saved?.revision}</span>
           {issue ? <Button variant="outline" onClick={check}>Check flow</Button> : <small>Flow validated</small>}
-          <Button onClick={() => save("save")} disabled={busy || !dirty || !name.trim()}>Save draft</Button>
+          <Button onClick={() => save("save")} disabled={busy || !dirty || !name.trim() || !!invalid}>Save draft</Button>
           {saved?.active && (
             <Button variant="outline" disabled={busy || dirty}
               onClick={() => save(saved.enabled ? "pause" : "resume")}>{saved.enabled ? "Pause" : "Resume"}</Button>

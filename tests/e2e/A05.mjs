@@ -199,4 +199,51 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     await dialog.dismiss();
     assert.equal(await scope.innerText(), "All posts and Reels");
   });
+
+  test("A05 oversized keyword lists focus the trigger before save", async t => {
+    await connect("instagram");
+    const page = await dashboard(t);
+    await click(page, "New flow");
+    await page.getByLabel("Flow name").fill("Jobs");
+    await page.getByLabel("Post ID", { exact: true }).fill("10177");
+    await pick(page, "Comment trigger", "Keywords");
+    const input = page.getByRole("textbox", { name: "Keywords" });
+    await input.fill(Array.from({ length: 21 }, (_, i) => "job" + i).join("\n"));
+    assert.equal(await page.getByRole("button", { name: "Save draft" }).isDisabled(), true);
+    await click(page, "Check flow");
+    assert.ok(await input.evaluate(el => el === document.activeElement));
+    await input.fill("jobs");
+    assert.equal(await page.getByRole("button", { name: "Save draft" }).isDisabled(), false);
+  });
+
+  test("A05 zero-minute reminders focus the delay and prevent saving", async t => {
+    await connect("instagram");
+    const page = await dashboard(t);
+    await click(page, "New flow");
+    await page.getByLabel("Flow name").fill("Jobs");
+    await page.getByLabel("Post ID", { exact: true }).fill("10177");
+    await page.getByRole("switch", { name: "Unclicked link reminder" }).click();
+    await page.getByLabel("Unclicked link reminder text").fill("Still looking?");
+    const delay = page.getByLabel("Unclicked link delay in minutes");
+    await delay.fill("0");
+    await click(page, "Check flow");
+    assert.ok(await delay.evaluate(el => el === document.activeElement));
+    assert.equal(await page.getByRole("button", { name: "Save draft" }).isDisabled(), true);
+    await delay.fill("1");
+    assert.equal(await page.getByRole("button", { name: "Save draft" }).isDisabled(), false);
+  });
+
+  test("A05 phone shows the opener before one possible public reply", async t => {
+    await connect("instagram");
+    const page = await dashboard(t);
+    await click(page, "New flow");
+    await page.getByLabel("Opening DM", { exact: true }).fill("Send me a reply");
+    await click(page, "Add public reply");
+    await page.getByLabel("Public reply 1").fill("See DMs");
+    await click(page, "Add public reply");
+    await page.getByLabel("Public reply 2").fill("Sent");
+    const text = await page.getByRole("region", { name: "Phone preview" }).innerText();
+    assert.match(text, /Send me a reply.*One possible public reply.*See DMs.*Recipient replies/s);
+    assert.doesNotMatch(text, /Sent/);
+  });
 }

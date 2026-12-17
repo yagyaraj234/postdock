@@ -204,9 +204,14 @@ globalThis.fetch = async (input, options = {}) => {
       return json({ id: "301", message_id: "302" });
     }
     if (path.endsWith("/me")) {
-      const user_id = auth.endsWith("-202") ? "202" : "101";
+      const user_id = auth.endsWith("-404") ? "404" : auth.endsWith("-202") ? "202" : "101";
       return json({ user_id, username: "studio" + user_id });
     }
+    if (path.endsWith("/subscribed_apps") && !body)
+      return json({ data: [{
+        id: process.env.INSTAGRAM_APP_ID,
+        subscribed_fields: auth.endsWith("-404") ? ["comments"] : ["comments", "messages", "messaging_postbacks"],
+      }] });
     if (path.endsWith("/subscribed_apps") && body.get("subscribed_fields") === "comments")
       return json({ success: true });
   }

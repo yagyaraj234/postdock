@@ -272,7 +272,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                       />
                     )}
                     {account?.channel === "instagram" &&
-                      <AttachmentPicker key={account.id} accountId={account.id} value={row.flowVersionId}
+                      <AttachmentPicker key={account.id} account={account} value={row.flowVersionId}
                         fallback="No replies" onChange={flowVersionId => edit(row, { flowVersionId })} />}
                     {row.error && <p role="alert">{row.error}</p>}
                   </fieldset>

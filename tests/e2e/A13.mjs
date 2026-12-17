@@ -4,23 +4,45 @@ import test from "node:test";
 
 export default function({ open, login, navigate, click, field, pick, connect, call, deliveries, secret }) {
   async function offer() {
-    const { id: accountId } = await connect("instagram");
+    const { id: accountId, name } = await connect("instagram");
     const { flows: [draft] } = await call("manage_flow", {
       accountId, action: "save", requestId: randomUUID(), name: "Job links",
       draft: {
         version: 1, accountId, scope: { type: "attachment" },
         trigger: { type: "keywords", keywords: ["link"] }, entry: "open",
-        nodes: [{ id: "open", type: "message", text: "Visit https://example.test/jobs" }], edges: [],
+        recovery: { keyword: "JOBS", text: "DM JOBS to get the links." },
+        reminders: {
+          incompleteFollow: { delayMinutes: 15, text: "Follow to unlock jobs." },
+          unclickedLink: { delayMinutes: 45, text: "Apply at https://example.test/last" },
+        },
+        nodes: [
+          { id: "open", type: "message", text: "Visit https://example.test/jobs", alternate: "Hi {{name|friend}} from {{profile|us}}" },
+          { id: "reply", type: "wait" },
+          { id: "ask", type: "question", field: "city", choices: ["Hyderabad", "Bangalore"], purpose: "Find local jobs" },
+          { id: "follow", type: "follow", strict: true },
+          { id: "end", type: "end" },
+          { id: "offer", type: "message", text: "More jobs", alternate: "Apply now",
+            links: [{ label: "Apply", url: "https://example.test/apply" }] },
+        ],
+        edges: [
+          { from: "open", exit: "next", to: "reply" },
+          { from: "reply", exit: "reply", to: "ask" },
+          { from: "ask", exit: "answered", to: "follow" },
+          { from: "ask", exit: "skip", to: "follow" },
+          { from: "follow", exit: "yes", to: "offer" },
+          { from: "follow", exit: "no", to: "end" },
+          { from: "follow", exit: "unknown", to: "end" },
+        ],
       },
     });
     const { flows: [active] } = await call("manage_flow", {
       accountId, action: "publish", id: draft.id, revision: draft.revision,
     });
-    return active;
+    return { ...active, profile: name };
   }
 
   test("A13 planner previews the reviewed flow and preserves it on a mobile draft edit", async t => {
-    const { activeVersionId } = await offer();
+    const { activeVersionId, profile } = await offer();
     const page = await open(t);
     await page.setViewportSize({ width: 360, height: 800 });
     await login(page);
@@ -30,6 +52,11 @@ export default function({ open, login, navigate, click, field, pick, connect, ca
     await page.getByRole("switch", { name: "Enable replies when this post publishes" }).click();
     await pick(page, "Reply source", /Job links/);
     await page.getByText(/Visit https:\/\/example.test\/jobs/).waitFor();
+    const copy = await page.getByRole("dialog").innerText();
+    assert.ok(copy.includes("B · Hi friend from " + profile));
+    assert.match(copy, /B · Apply now\s+Apply: https:\/\/example.test\/apply/);
+    assert.ok(copy.includes("Incomplete follow reminder · 15 min · Follow to unlock jobs."));
+    assert.ok(copy.includes("Unclicked link reminder · 45 min · Apply at https://example.test/last"));
     await click(page, "Save draft");
     await page.getByText(/Flow pending/).waitFor();
     await click(page, "Post actions");
@@ -54,6 +81,11 @@ export default function({ open, login, navigate, click, field, pick, connect, ca
     await dialog.getByLabel("Local time").fill("2035-01-10T09:00");
     await dialog.getByLabel("Public media URL").fill("https://example.test/first.jpg");
     await pick(page, "Reply source", /Job links/);
+    await dialog.getByText(/B · Apply now/).waitFor();
+    const copy = await dialog.innerText();
+    assert.ok(copy.includes("Private question · Optional city (Hyderabad / Bangalore). Purpose: Find local jobs."));
+    assert.ok(copy.includes("Reply SKIP to pass or STOP to opt out and erase."));
+    assert.ok(copy.includes("Public recovery reply · DM JOBS to get the links."));
     await click(dialog, "Duplicate");
     assert.match(await dialog.getByRole("combobox", { name: "Reply source" }).last().innerText(), /No replies/);
     await dialog.getByLabel("Post content").last().fill("Second");

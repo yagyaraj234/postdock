@@ -1,6 +1,6 @@
 import { createHmac, randomInt } from "node:crypto";
 import { z } from "zod";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
 import { matchRule, previewOpener } from "../../../lib/flow";
 import { activeCandidates } from "../../../lib/flow-candidates";
@@ -94,19 +94,18 @@ export async function POST(req: Request) {
         .returning({ id: instagramComments.commentId });
       if (!claimed.length && !entry.messaging.length) return;
       const [profile] = await tx
-        .select({ id: accounts.id })
+        .select({ id: accounts.id, active: sql<boolean>`${activeCredential()}` })
         .from(accounts)
         .where(
           and(
             eq(accounts.channel, "instagram"),
             eq(accounts.externalId, entry.id),
-            activeCredential(),
           ),
         )
         .for("no key update");
       if (!profile) return;
       for (const event of entry.messaging) if (await receive(tx, profile.id, entry.id, event)) queued = true;
-      if (!claimed.length) return;
+      if (!profile.active || !claimed.length) return;
       const time = entry.time ?? Date.now();
       const occurredAt = new Date(time < 1e12 ? time * 1000 : time);
       const expiresAt = new Date(+occurredAt + 7 * 86400000);

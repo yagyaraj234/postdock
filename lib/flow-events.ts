@@ -12,6 +12,7 @@ const incoming = z.object({
   sender: actor, recipient: actor, timestamp: z.int().positive(),
   message: z.object({
     mid, text: z.string().trim(), is_echo: z.boolean().optional(), reply_to: z.object({ mid }).optional(),
+    quick_reply: z.unknown().optional(),
   }).optional(),
   postback: z.object({ mid, payload: z.string() }).optional(),
 });
@@ -22,18 +23,19 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
   const { postback, message, timestamp, sender } = data;
   if (message && /^(stop|unsubscribe|opt out)$/i.test(message.text))
     return stopParticipant(tx, accountId, sender.id);
+  if (message?.quick_reply !== undefined) return;
   if ((postback ? !!message : !message?.text) || timestamp > Date.now() || timestamp + responseWindow <= Date.now()) return;
+  const eventId = "in:" + (postback ?? message)!.mid;
+  const [claimed] = await tx.insert(flowEvents).values({
+    accountId, eventId, kind: "ignored", expiresAt: new Date(timestamp + responseWindow),
+  }).onConflictDoNothing().returning();
+  if (!claimed) return;
   try {
     await requireInstagramCapabilities(accountId, [postback ? "buttonOpener" : "typedReplies", "consent"], tx);
   } catch (error) {
     if (error instanceof InputError) return;
     throw error;
   }
-  const eventId = "in:" + (postback ?? message)!.mid;
-  const [claimed] = await tx.insert(flowEvents).values({
-    accountId, eventId, kind: "ignored", expiresAt: new Date(timestamp + responseWindow),
-  }).onConflictDoNothing().returning();
-  if (!claimed) return;
   // Lock the run before reading post status. A concurrent receipt can move it from sending to waiting.
   const candidates = await tx.select({ run: flowRuns, flow: flowVersions.flow })
     .from(flowRuns).innerJoin(flowVersions, eq(flowRuns.versionId, flowVersions.id))
@@ -45,13 +47,14 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     .from(posts).where(and(inArray(posts.runId, candidates.map(c => c.run.id)), eq(posts.kind, "private"),
       inArray(posts.status, ["sending", "published"])));
   const quoted = message?.reply_to?.mid;
+  const knownQuote = quoted && sent.some(post => post.remoteId === quoted);
   const targets = candidates.flatMap(({ run, flow }) => {
     const early = run.status === "queued";
     const next = early ? nextNode(flow, run.nodeId, "next") : flow.nodes.find(n => n.id === run.nodeId);
     const waitId = next?.type === "wait" ? next.id : null;
     if (!waitId || typeof run.state.sentAt !== "number" || run.state.sentAt > timestamp) return [];
     const match = sent.find(post => post.runId === run.id && (!postback || postback.payload === "flow:" + post.id)
-      && (!quoted || early || quoted === post.remoteId)
+      && (!quoted || quoted === post.remoteId || (early && !knownQuote))
       && (early ? post.status === "sending" && post.nodeId === run.nodeId
         : post.status === "published" && nextNode(flow, post.nodeId!, "next")?.id === waitId));
     return match ? [{ run, flow, waitId, early, postId: match.id }] : [];

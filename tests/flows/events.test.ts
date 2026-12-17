@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { call, profile } from "./harness";
 import { comment, deliveries, eventually, message, publish, setReceipt, webhook } from "./webhook";
 const { POST } = await import("../../app/api/instagram/route");
@@ -174,4 +175,61 @@ test("eligible simulated accounts subscribe to messages and postbacks alongside 
   const { id } = await profile("114");
   const { instagramCapabilities: status } = (await call("list_accounts")).find((a: { id: string }) => a.id === id);
   assert.deepEqual([status.comments, status.messages, status.postbacks], ["Simulated", "Simulated", "Simulated"]);
+});
+
+test("an exact quoted receipt wins over another opener still sending", async () => {
+  const { accountId } = await publish("115");
+  const first = await opener("115", accountId, "427", "717");
+  const blocked = Promise.withResolvers<Response>();
+  setReceipt(d => d.recipient.comment_id === "428" ? blocked.promise : Response.json({ message_id: d.id }));
+  try {
+    await comment("115", "428", "717");
+    await eventually(() => deliveries.some(d => d.recipient.comment_id === "428"));
+    await webhook({ id: "115", messaging: [{
+      sender: { id: "717" }, recipient: { id: "115" }, timestamp: Date.now(),
+      message: { mid: "exact", text: "yes", reply_to: { mid: first.remoteId } },
+    }] });
+    assert.equal((await call("list_posts", { accountId })).length, 3);
+  } finally {
+    setReceipt();
+    blocked.resolve(Response.json({ message_id: "other" }));
+  }
+});
+
+test("unsupported quick reply payloads do not become free-text consent", async () => {
+  const { accountId } = await publish("116");
+  await opener("116", accountId, "429", "718");
+  await webhook({ id: "116", messaging: [{
+    sender: { id: "718" }, recipient: { id: "116" }, timestamp: Date.now(),
+    message: { mid: "quick", text: "yes", quick_reply: { payload: "flow:stale" } },
+  }] });
+  assert.equal((await call("list_posts", { accountId })).length, 1);
+});
+
+test("a replay after messaging access returns cannot resurrect skipped consent", async () => {
+  const { accountId } = await publish("117");
+  await opener("117", accountId, "430", "719");
+  const at = Date.now();
+  const replay = () => message("117", "719", "revoked", "yes", at);
+  delete process.env.POSTDOCK_SIMULATION;
+  try {
+    await replay();
+  } finally {
+    process.env.POSTDOCK_SIMULATION = "1";
+  }
+  await replay();
+  assert.equal((await call("list_posts", { accountId })).length, 1);
+});
+
+test("opt-out while disconnected still blocks starts after reconnect", async () => {
+  const { accountId, id } = await publish("118");
+  await call("disconnect_account", { id: accountId });
+  await message("118", "720", "disconnected-stop", "STOP");
+  await profile("118");
+  const { flows: [{ revision }] } = await call("manage_flow", { accountId, action: "list" });
+  await call("manage_flow", { accountId, action: "resume", id, revision });
+  await delay(2);
+  await comment("118", "431", "720");
+  await comment("118", "432", "721");
+  assert.deepEqual((await call("list_posts", { accountId })).map((p: { commentId: string }) => p.commentId), ["432"]);
 });

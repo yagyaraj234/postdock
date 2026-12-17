@@ -1,3 +1,4 @@
+import { purgePacing } from "./flow-pacing";
 import { checkFollow, nextFollow } from "./flow-follow";
 import { asc } from "drizzle-orm";
 import { db } from "./db";
@@ -172,6 +173,7 @@ export async function recover() {
   if (queue.stopping) return;
   try {
     await recoverStaleDeliveries();
+    await purgePacing();
   } finally {
     wake();
   }

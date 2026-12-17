@@ -2,9 +2,9 @@ import { randomInt } from "node:crypto";
 import { and, count, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { matchRule, nextNode, previewOpener } from "./flow";
 import type { activeCandidates } from "./flow-candidates";
-import { optedOut, type FlowTransaction } from "./flow-inbound";
+import { optedOut, suppressionId, type FlowTransaction } from "./flow-inbound";
 import { requireFlowCapabilities } from "./flow-store";
-import { accounts, flowRuns, flowVersions, posts, type Post } from "./schema";
+import { accounts, flowEvents, flowRuns, flowVersions, posts, type Post } from "./schema";
 import { InputError } from "./security";
 
 type Comment = { id: string; text: string; media: { id: string }; from: { id: string }; parent_id?: string | null };
@@ -56,6 +56,10 @@ export async function startComment(
     scheduledAt: new Date(),
     requestId: [profileId, c.id, kind].join(":"),
     publicReplyAfterDm: dm ? reply : null,
+  }).onConflictDoNothing();
+  if (!run) await tx.insert(flowEvents).values({
+    accountId, eventId: "legacy:" + c.id, kind: "legacy", expiresAt,
+    data: { subject: suppressionId(accountId, c.from.id), mediaId: c.media.id },
   }).onConflictDoNothing();
   return true;
 }

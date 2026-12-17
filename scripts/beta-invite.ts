@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { eq, sql } from "drizzle-orm";
 import { betaCodeHash, betaEmail, betaInviteEmail, betaSecret, sessionToken } from "../lib/beta-credentials";
+import { validatePilot } from "../lib/pilot";
 import { betaCodes, betaUsers } from "../lib/schema";
 
 async function run() {
@@ -13,6 +14,7 @@ async function run() {
     process.exitCode = 1;
     return;
   }
+  validatePilot();
   const { db } = await import("../lib/db");
   try {
     if (option === "--revoke") {

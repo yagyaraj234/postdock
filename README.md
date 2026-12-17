@@ -250,6 +250,29 @@ to an independent lowercase 32-byte hex secret generated with
 `openssl rand -hex 32`. Leave the secret unset on the owner instance.
 Without it, `/beta` is unavailable.
 
+### Isolated caption pilot
+
+Build without any environment files. For a separate pilot process, set
+`POSTDOCK_PILOT=1`, its own `APP_URL`, a dedicated `DATABASE_URL` for
+`postdock_pilot` and the two beta settings above. Use the same minimal
+environment for the operator CLI. Keep the migration URL out of the
+web process and CLI. Use a dedicated database role, secret store, host
+and log directory. Never share a media mount, storage bucket, job runner
+or provider credentials with the owner. Block outbound provider traffic.
+
+Only `/beta`, the app's static assets, `/api/live` and `/api/ready` are
+available. The pilot starts no owner jobs. Probe both health paths for
+204 and verify `/api/scheduler` returns 404. Stop the process to disable
+the pilot. Keep its data and credentials isolated during rollback.
+
+For local verification, migrate a fresh `postdock_pilot_test` database
+on loopback. Set `PILOT_TEST_DATABASE_URL` to that URL without query
+parameters, set `CHROME_PATH` and run `node tests/pilot.mjs` against
+a production build. This uses port 3491 and retains two synthetic
+workspaces and drafts for restore testing.
+
+See [private beta acceptance and rollback](docs/private-beta-acceptance.md) for the release checks and draft-preserving rollback procedure.
+
 ### Private invitations and recovery
 
 Use the operator CLI with the same beta database and secret as the app.

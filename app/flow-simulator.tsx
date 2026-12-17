@@ -21,7 +21,7 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
   const current = last?.flow === flow ? last : undefined;
   const result = current?.result;
   const conditions = flow.nodes.filter(n => n.type === "condition");
-  const question = flow.nodes.find(n => n.id === (result && "steps" in result && result.steps.at(-1)?.nodeId));
+  const question = result && "pendingQuestionId" in result ? flow.nodes.find(n => n.id === result.pendingQuestionId) : undefined;
   const choices = question?.type === "question" && conditions.some(c => c.field === question.field) ? question.choices : undefined;
   const story = flow.scope.type === "story" ? flow.scope : undefined;
   const dm = flow.scope.type === "dm" ? "DM" : flow.scope.type === "share" ? "share" : undefined;

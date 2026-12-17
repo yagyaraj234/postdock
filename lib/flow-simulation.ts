@@ -210,7 +210,7 @@ function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", 
   }
   if (steps.at(-1)?.type !== "expired") resume(Infinity);
   dispatch(Infinity);
-  return steps;
+  return { steps, pendingQuestionId: waiting?.type === "question" ? waiting.id : undefined };
 }
 
 export async function simulateFlow(accountId: string, scenario: Scenario, draft?: Flow, flowId?: string) {
@@ -270,6 +270,6 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
         ? "Any Story " + event + "." : triggerDecision(winner.flow.trigger, comment).reason,
     } : null,
     skipped,
-    steps: winner ? trace(winner.flow, account?.name ?? "", scenario, "rule" in winner) : [],
+    ...(winner ? trace(winner.flow, account?.name ?? "", scenario, "rule" in winner) : { steps: [], pendingQuestionId: undefined }),
   };
 }

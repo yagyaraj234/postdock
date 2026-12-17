@@ -1,11 +1,12 @@
 import { matchAd, verifyAd } from "./flow-ads";
+import { conditionExit, splitExit } from "./flow-branches";
 import { personalize } from "./flow-variation";
 import { eq } from "drizzle-orm";
 import { accounts } from "./schema";
 import { z } from "zod";
 import { matchDM, skippedDM } from "./flow-dm";
 import { instagramSimulation, verifyInstagramMedia } from "./accounts";
-import { inboxTarget, questionPrompt, type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
+import { branchFields, inboxTarget, questionPrompt, type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
 import { matchStory, verifyStory } from "./flow-story";
@@ -18,19 +19,29 @@ export const scenarioSchema = z.strictObject({
   mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID.").optional(),
   comment: z.string().max(2200),
   ad: z.strictObject({ event: z.enum(["referral", "comment"]), adId: z.string().regex(/^\d{1,100}$/) }).optional(),
+  answers: z.array(z.strictObject({
+    field: branchFields, purpose: z.string().trim().min(1).max(180), value: z.string().trim().min(1).max(40),
+  })).max(3).optional().describe("Synthetic choices only. Never reads private audience data."),
+  sampleKey: z.string().min(1).max(100).optional().describe("Synthetic participant key for split assignment only."),
   dmEvent: z.enum(["dm", "share"]).optional(),
   storyEvent: z.enum(["reply", "reaction", "mention"]).optional(),
   events: z.array(z.discriminatedUnion("type", [
-    z.strictObject({ type: z.enum(["reply", "click", "expire", "answered", "skip"]), minute }),
+    z.strictObject({ type: z.enum(["reply", "click", "expire", "skip"]), minute }),
+    z.strictObject({ type: z.literal("answered"), choice: z.string().trim().min(1).max(40).optional(), minute }),
     z.strictObject({ type: z.literal("follow"), state: z.enum(["yes", "no", "unknown"]), minute }),
   ])).max(100).optional(),
 });
 
 export type Scenario = z.infer<typeof scenarioSchema>;
 
-function trace(flow: Flow, handle: string, events: Scenario["events"] = [], legacy = false) {
+function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", answers = [] }: Scenario, legacy = false) {
   const steps: { nodeId: string; type: string; text: string; minute: number; note?: string }[] = [];
+  function known(node: Extract<FlowNode, { type: "condition" | "question" }>) {
+    const answer = answers.find(a => a.field === node.field);
+    return answer?.purpose === node.purpose ? answer.value : undefined;
+  }
   let minute = 0;
+  let wakeAt = 0;
   let expiresAt = (inboxTarget(flow.scope) ? 1 : 7) * 24 * 60;
   let linkSent = false;
   let checks = 0;
@@ -77,7 +88,32 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = [], lega
         step(id, "public", flow.publicReplies[0], count > 1 ? "One possible public reply (1 of " + count + ")." : undefined);
       }
       if (node.type === "end") break;
+      if (node.type === "delay") {
+        step(id, "delay", "Wait " + node.minutes + " minutes, then check eligibility.");
+        wakeAt = Math.min(minute + node.minutes, expiresAt);
+        // Queued runs cannot send a reminder until the delay has finished.
+        if (pending?.path === "unclickedLink") pending.minute = Math.max(wakeAt, pending.minute);
+        return node;
+      }
+      if (node.type === "split") {
+        const exit = splitExit(node, flow.accountId, sampleKey);
+        step(id, "split", "a " + node.a + "% / b " + node.b + "% → " + exit, "Stable for this profile, step and sample key.");
+        node = nextNode(flow, id, exit);
+        continue;
+      }
+      if (node.type === "condition") {
+        const exit = conditionExit(node, known(node));
+        step(id, "condition", node.field + " → " + exit);
+        node = nextNode(flow, id, exit);
+        continue;
+      }
       if (node.type === "question") {
+        const value = known(node);
+        if (value && node.choices?.includes(value)) {
+          step(id, "answered", "Known choice for this purpose.");
+          node = nextNode(flow, id, "answered");
+          continue;
+        }
         step(id, "dm", questionPrompt(node));
         return node;
       }
@@ -90,9 +126,25 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = [], lega
   }
 
   let waiting = advance(flow.nodes.find((n) => n.id === flow.entry));
+  function resume(before: number) {
+    while (waiting?.type === "delay" && wakeAt <= before) {
+      minute = wakeAt;
+      dispatch(minute);
+      if (minute >= expiresAt) {
+        step(waiting.id, "expired", "Messaging window expired.");
+        pending = undefined;
+        waiting = undefined;
+        return false;
+      }
+      waiting = advance(nextNode(flow, waiting.id, "next"));
+    }
+    return true;
+  }
+
   for (const event of events) {
     if (event.minute !== undefined && event.minute < minute)
       throw new InputError("Provide sample events in chronological order.");
+    if (!resume(event.minute ?? (event.type === "expire" ? minute : Infinity))) break;
     minute = event.minute ?? minute;
     dispatch(minute);
     const id = waiting?.id ?? steps.at(-1)?.nodeId ?? flow.entry;
@@ -120,6 +172,17 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = [], lega
         step(id, "wait", "Choose an answer or skip the question.");
         continue;
       }
+      if (event.type === "answered") {
+        const { field, purpose, choices } = waiting;
+        if (field === "email" || field === "phone") {
+          if (event.choice) throw new InputError("Simulate contact consent without a value.");
+        } else {
+          const required = flow.nodes.some(n => n.type === "condition" && n.field === field);
+          if (event.choice ? !choices?.includes(event.choice) : required)
+            throw new InputError("Select one of the question choices.");
+          if (event.choice) answers = [{ field, purpose, value: event.choice }, ...answers.filter(a => a.field !== field)];
+        }
+      }
       expiresAt = minute + 24 * 60;
       step(id, event.type, event.type === "skip" ? "Question skipped." : "Consented answer received.");
       waiting = advance(nextNode(flow, id, event.type));
@@ -144,11 +207,12 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = [], lega
         waiting = advance(target);
       }
     } else {
-      step(id, "skip", waiting.type === "wait" ? "A reply is required first." : "A reply cannot verify a follow.");
+      step(id, "skip", waiting.type === "delay" ? "Delay still pending." : waiting.type === "wait" ? "A reply is required first." : "A reply cannot verify a follow.");
     }
   }
+  if (steps.at(-1)?.type !== "expired") resume(Infinity);
   dispatch(Infinity);
-  return steps;
+  return { steps, pendingQuestionId: waiting?.type === "question" ? waiting.id : undefined };
 }
 
 export async function simulateFlow(accountId: string, scenario: Scenario, draft?: Flow, flowId?: string) {
@@ -216,6 +280,6 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
         ? "Any Story " + event + "." : triggerDecision(winner.flow.trigger, comment).reason,
     } : null,
     skipped,
-    steps: winner ? trace(winner.flow, account?.name ?? "", scenario.events, "rule" in winner) : [],
+    ...(winner ? trace(winner.flow, account?.name ?? "", scenario, "rule" in winner) : { steps: [], pendingQuestionId: undefined }),
   };
 }

@@ -1,3 +1,4 @@
+import { branchLabel, BranchEditor } from "./flow-branches";
 import { useRef, useState } from "react";
 import { AudienceField } from "./flow-audience";
 import { Input } from "@/components/ui/input";
@@ -10,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { exits, validateFlow, type Flow, type FlowNode } from "@/lib/flow";
 
-const titles = { question: "Question", message: "Message", wait: "Wait for reply", follow: "Follow check", end: "End" };
+const titles = { condition: "Condition", split: "Weighted split", delay: "Delay", question: "Question", message: "Message", wait: "Wait for reply", follow: "Follow check", end: "End" };
 function label(node: FlowNode) {
   return titles[node.type] + " · " + node.id;
 }
@@ -75,6 +76,9 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
     let id: string = type;
     for (let i = 2; flow.nodes.some((n) => n.id === id); i++) id = type + i;
     const step: FlowNode = type === "message" ? { id, type, text: "" } :
+      type === "condition" ? { id, type, field: "city", purpose: "", operator: "equals", value: "" } :
+      type === "split" ? { id, type, a: 50, b: 50 } :
+      type === "delay" ? { id, type, minutes: 10 } :
       type === "question" ? { id, type, field: "email", purpose: "" } :
       type === "follow" ? { id, type, strict: false } : { id, type };
     onChange({ ...flow, nodes: [...flow.nodes, step] });
@@ -84,7 +88,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
   return (
     <section aria-label="Visual editor" className="grid min-w-0 grid-cols-1 gap-3 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
       <div className="col-span-full flex flex-wrap gap-1">
-        {(["message", "wait", "question", "follow", "end"] as const).map((type) => (
+        {(["message", "wait", "question", "follow", "condition", "split", "delay", "end"] as const).map((type) => (
           <Button key={type} type="button" size="sm" variant="outline" disabled={flow.nodes.length >= 100}
             onClick={() => add(type)}>
             <Plus />Add {titles[type].toLowerCase()}
@@ -168,7 +172,8 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
                   }}>
                   <span className="w-48 truncate px-2 font-semibold">{label(n)}</span>
                   <span className="w-48 truncate px-2 text-muted-foreground">
-                    {n.type === "message" ? n.text : n.type === "question" ? "Optional " + n.field : n.type === "follow" ? n.strict ? "Verified only" : "Optional" : n.type === "end" ? "Finish" : "Await a response"}
+                    {n.type === "condition" || n.type === "split" || n.type === "delay" ? branchLabel(n) :
+                      n.type === "message" ? n.text : n.type === "question" ? "Optional " + n.field : n.type === "follow" ? n.strict ? "Verified only" : "Optional" : n.type === "end" ? "Finish" : "Await a response"}
                   </span>
                   <span className="flex w-full text-primary">
                     {exits[n.type].map((exit) => <span key={exit} className="flex-1 capitalize">{exit}</span>)}
@@ -205,6 +210,8 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
             </label>}
             <small>Simulation only. Ask after a reply. People can skip or consent to 30 days of storage and reuse for this purpose.</small>
           </>}
+          {(node.type === "condition" || node.type === "split" || node.type === "delay") &&
+            <BranchEditor node={node} update={update} />}
           {node.type === "follow" && (
             <label className="flex items-center gap-2">
               <Switch checked={node.strict} onCheckedChange={(strict) => update({ ...node, strict })} />

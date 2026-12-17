@@ -15,6 +15,7 @@ import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
 import { FlowTarget, scopeLabel } from "./flow-target";
+import { branchLabel } from "./flow-branches";
 import { FlowPublic } from "./flow-public";
 import { manageFlow } from "./flow-actions";
 
@@ -34,6 +35,8 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
         {n.alternate && (i ? "B · " : "A · ")}{renderMessage({ ...n, text: personalize(text, account.name) })}
       </span>)}
     </p> :
+    n.type === "condition" || n.type === "split" || n.type === "delay" ?
+      <small key={n.id}>{branchLabel(n)}{n.type !== "delay" && " · See simulator for path"}</small> :
     n.type === "question" ? <p key={n.id} className="rounded-xl bg-muted p-2">{questionPrompt(n)}</p> :
     <small className="text-right" key={n.id}>{n.type === "wait" ? "Recipient replies" : "Verified follower"}</small>);
   return (
@@ -113,7 +116,8 @@ function PublicReplies({ flow, update }: Fields) {
 function Guided({ flow, update, showVisual }: Fields & { showVisual: () => void }) {
   const simple = flow.entry === "open" && flow.nodes.length === 3 && flow.edges.length === 2 &&
     nextNode(flow, "open", "next")?.id === "response" && nextNode(flow, "response", "reply")?.id === "offer" &&
-    flow.nodes.some(n => n.id === "response" && n.type === "wait");
+    flow.nodes.some(n => n.id === "response" && n.type === "wait") &&
+    flow.nodes.some(n => n.id === "offer" && n.type === "message");
   function addCheck() {
     update({
       ...flow,

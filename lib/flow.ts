@@ -6,6 +6,7 @@ import { z } from "zod";
 export const assetId = z.string().regex(/^\d{13}-[0-9a-f]{64}\.(image|pdf|audio|video)$/);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 export const audienceFields = z.enum(["city", "role", "tag", "email", "phone"]);
+export const branchFields = z.enum(["city", "role", "tag"]);
 const node = z.discriminatedUnion("type", [
   z.strictObject({
     id, type: z.literal("message"), text: z.string().max(1000).describe("DM copy. Use {{name|there}} or {{profile|us}} with a plain fallback."),
@@ -21,6 +22,12 @@ const node = z.discriminatedUnion("type", [
     id, type: z.literal("question"), field: audienceFields, purpose: z.string().trim().max(180),
     choices: z.array(z.string().trim().max(40)).max(10).optional(),
   }),
+  z.strictObject({
+    id, type: z.literal("condition"), field: branchFields, purpose: z.string().trim().max(180),
+    operator: z.enum(["equals", "notEquals"]), value: z.string().trim().max(40),
+  }),
+  z.strictObject({ id, type: z.literal("delay"), minutes: z.int() }),
+  z.strictObject({ id, type: z.literal("split"), a: z.int(), b: z.int() }),
   z.strictObject({ id, type: z.literal("follow"), strict: z.boolean() }),
   z.strictObject({ id, type: z.literal("end") }),
 ]);
@@ -67,7 +74,7 @@ export const flowSchema = z.strictObject({
   entry: id,
   layout: z.record(id, z.strictObject({ x: z.number(), y: z.number() })).optional(),
   nodes: z.array(node).max(100),
-  edges: z.array(z.strictObject({ from: id, exit: z.enum(["next", "reply", "answered", "skip", "yes", "no", "unknown"]), to: id })).max(300),
+  edges: z.array(z.strictObject({ from: id, exit: z.enum(["next", "reply", "answered", "skip", "yes", "no", "unknown", "absent", "a", "b"]), to: id })).max(300),
 });
 export type Flow = z.infer<typeof flowSchema>;
 export type FlowNode = Flow["nodes"][number];
@@ -82,6 +89,7 @@ export function questionPrompt(node: Question, retry = false) {
 
 export type FlowExit = Flow["edges"][number]["exit"];
 export const exits: Record<FlowNode["type"], FlowExit[]> = {
+  delay: ["next"], split: ["a", "b"], condition: ["yes", "no", "absent"],
   message: ["next"], wait: ["reply"], question: ["answered", "skip"], follow: ["yes", "no", "unknown"], end: [],
 };
 
@@ -172,6 +180,17 @@ export function validateFlow(flow: Flow, accountId: string) {
   for (const node of flow.nodes) {
     if (nodes.has(node.id)) issues.push({ nodeId: node.id, message: "Duplicate step ID." });
     nodes.set(node.id, node);
+    if (node.type === "delay" && (node.minutes < 1 || node.minutes > 1440))
+      issues.push({ nodeId: node.id, message: "Delay must be 1–1440 minutes." });
+    if (node.type === "split" && (node.a < 1 || node.b < 1 || node.a + node.b !== 100))
+      issues.push({ nodeId: node.id, message: "Use two positive weights that total 100." });
+    if (node.type === "condition") {
+      if (!node.purpose || !node.value || containsLink.test(node.purpose) || containsLink.test(node.value) || /[\r\n]/.test(node.purpose + node.value))
+        issues.push({ nodeId: node.id, message: "Enter the question purpose and a plain choice." });
+    }
+    if ((node.type === "condition" || node.type === "split" || node.type === "delay") &&
+      (node.id === flow.entry || flow.edges.some(e => e.from === flow.entry && e.to === node.id)))
+      issues.push({ nodeId: node.id, message: "Wait for a qualifying reply before branching or delaying." });
     if (node.type === "question") {
       if (!node.purpose || containsLink.test(node.purpose) || /[\r\n]/.test(node.purpose))
         issues.push({ nodeId: node.id, message: "Explain the purpose in one line without links." });

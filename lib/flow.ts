@@ -129,6 +129,7 @@ export function inboxTarget(scope: Flow["scope"]) {
 
 export function validateFlow(flow: Flow, accountId: string) {
   const issues: { nodeId?: string; message: string }[] = [];
+  const conversion = flow.scope.type === "ad" && flow.scope.conversion;
   if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
   if (inboxTarget(flow.scope)) {
     if (flow.publicReplies?.length || flow.includeThreads || flow.recovery || flow.publicCap || flow.oncePerPost)
@@ -184,6 +185,8 @@ export function validateFlow(flow: Flow, accountId: string) {
     }
     if (node.type === "message") {
       const texts = variants(node);
+      if ((!conversion || node.id !== flow.entry) && texts.some(text => text.includes(adDisclosure)))
+        issues.push({ nodeId: node.id, message: "Remove the ad conversion disclosure from messages without conversion reporting." });
       if (texts.some(text => !text.trim())) issues.push({ nodeId: node.id, message: "Enter a message." });
       if (texts.some(invalidVariable) || node.links?.some(link => /\{\{|\}\}/.test(link.label + " " + link.url)))
         issues.push({ nodeId: node.id, message: "Use {{name|there}} or {{profile|us}} as separate words in message text only. Give each variable a plain fallback of 1–60 characters." });
@@ -209,7 +212,7 @@ export function validateFlow(flow: Flow, accountId: string) {
     if (!nodes.has(to)) issues.push({ nodeId: from, message: "Missing target " + to });
   }
   const entry = nodes.get(flow.entry);
-  if (flow.scope.type === "ad" && flow.scope.conversion && (entry?.type !== "message" ||
+  if (conversion && (entry?.type !== "message" ||
       variants(entry).some(text => !text.endsWith(adDisclosure)) || nextNode(flow, flow.entry, "next")?.type !== "wait" || flow.recovery))
     issues.push({ nodeId: flow.entry, message: "End the opener with the ad conversion disclosure and wait for a reply. Disable recovery." });
   if (entry?.type === "end" && !flow.publicReplies?.length)

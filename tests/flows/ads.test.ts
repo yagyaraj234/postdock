@@ -190,3 +190,17 @@ test("an opener preview cannot claim a foreign creative even with another ad in 
   await assert.rejects(call("preview_flow", { accountId, flow }), /ad ownership/);
   await assert.rejects(call("preview_flow", { accountId, flow, scenario }), /ad ownership/);
 });
+
+test("retargeting or copying a tracked ad cannot publish a stale disclosure in either opener", async () => {
+  const { accountId, id, revision, draft } = await tracked("415", "41501");
+  const dm = { ...draft, scope: { type: "dm" } };
+  for (const node of [{ text: disclosure }, { text: "Private", alternate: disclosure }]) {
+    const flow = { ...dm, nodes: [{ ...dm.nodes[0], ...node }, ...dm.nodes.slice(1)] };
+    await assert.rejects(call("preview_flow", { accountId, flow }), /disclosure/);
+  }
+  const { flows: [copy] } = await call("manage_flow", {
+    action: "copy", accountId, id, revision, destinationId: accountId, requestId: crypto.randomUUID(), name: "New target",
+  });
+  const flow = { ...copy.draft, scope: { type: "dm" } };
+  await assert.rejects(call("preview_flow", { accountId, flow }), /disclosure/);
+});

@@ -17,13 +17,12 @@ async function consent(tx: FlowTransaction, run: Run) {
 type Path = keyof NonNullable<Flow["reminders"]>;
 
 export async function eligibleReminder(tx: FlowTransaction, run: Run, flow: Flow, path: Path) {
-  if (path === "unclickedLink") {
-    if (!run.state.linkSentAt || !["waiting", "completed"].includes(run.status)) return false;
-    const [click] = await tx.select({ id: flowEvents.eventId }).from(flowEvents).where(and(
-      eq(flowEvents.accountId, run.accountId), eq(flowEvents.runId, run.id), eq(flowEvents.kind, "click"),
-    )).limit(1);
-    return !click && await consent(tx, run);
-  }
+  const [click] = await tx.select({ id: flowEvents.eventId }).from(flowEvents).where(and(
+    eq(flowEvents.accountId, run.accountId), eq(flowEvents.runId, run.id), eq(flowEvents.kind, "click"),
+  )).limit(1);
+  if (click) return false;
+  if (path === "unclickedLink")
+    return !!run.state.linkSentAt && ["waiting", "completed"].includes(run.status) && await consent(tx, run);
   return run.status === "waiting" && flow.nodes.some(n => n.id === run.nodeId && n.type === "follow" && n.strict)
     && (run.state.follow === "no" || run.state.follow === "unknown")
     && Number(run.state.checks) < followCheckLimit && await consent(tx, run);

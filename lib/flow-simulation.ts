@@ -31,7 +31,7 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
   let pending: { nodeId: string; minute: number; text: string; path: string } | undefined;
   function schedule(nodeId: string, path: keyof NonNullable<Flow["reminders"]>) {
     const reminder = flow.reminders?.[path];
-    if (!reminder || !responded || reminded || pending?.path === path || (path === "unclickedLink" && clicked)) return;
+    if (!reminder || !responded || reminded || pending?.path === path || clicked) return;
     pending = { nodeId, path, minute: minute + reminder.delayMinutes, text: reminder.text };
   }
   function dispatch(before: number) {
@@ -83,9 +83,9 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
     if (event.type === "click") {
       if (linkSent) {
         clicked = true;
-        const suppressed = pending?.path === "unclickedLink";
+        const suppressed = !!pending;
         if (suppressed) pending = undefined;
-        step(id, "click", "Estimated click. This does not open a messaging window." + (suppressed ? " Link reminder suppressed." : ""));
+        step(id, "click", "Estimated click. This does not open a messaging window." + (suppressed ? " Reminder suppressed." : ""));
       } else step(id, "skip", "A click is not a reply or proof of following.");
     } else if (!waiting) {
       step(id, "skip", "Conversation complete.");

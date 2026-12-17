@@ -218,3 +218,47 @@ test("an old timer during a pending follow lookup cannot consume the later link 
   const pending = await call("list_posts", { accountId, status: "scheduled" });
   assert.deepEqual(pending.map((p: { body: string }) => p.body), ["Check the link"]);
 });
+
+async function linkedOpener(profileId: string) {
+  const { accountId, id, revision, name, draft } = await offer(profileId);
+  draft.nodes[0].links = [{ label: "Details", url: "https://example.test/details" }];
+  const { flows: [saved] } = await call("manage_flow", { accountId, action: "save", id, revision, name, draft });
+  await call("manage_flow", { accountId, action: "publish", id, revision: saved.revision });
+  return accountId;
+}
+
+async function clickOpener(profileId: string) {
+  const { GET } = await import("../../app/c/[token]/route");
+  const url = deliveries.find(d => d.profileId === profileId)!.message.text.split("Details: ")[1];
+  return GET(new Request(url), { params: Promise.resolve({ token: new URL(url).pathname.split("/").at(-1)! }) });
+}
+
+test("clicking an opener suppresses a pending incomplete follow reminder without unlocking the offer", async t => {
+  const accountId = await linkedOpener("512");
+  follows.set("512:831", false);
+  await comment("512", "931", "831");
+  await published(accountId, 1);
+  await message("512", "831", "ask");
+  await published(accountId, 2);
+  const [pending] = await call("list_posts", { accountId, status: "scheduled" });
+  assert.equal(pending.body, "Still interested?");
+  assert.equal((await clickOpener("512")).status, 302);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 61_000 });
+  await comment("512", "932", "832");
+  const timer = async () => (await call("list_posts", { accountId })).find((p: { id: string }) => p.id === pending.id);
+  await eventually(async () => ["published", "cancelled"].includes((await timer()).status));
+  assert.equal((await timer()).status, "cancelled");
+  assert.deepEqual(deliveries.filter(d => d.recipient.id === "831").map(d => d.message.text.split("\n")[0]), ["Follow and reply"]);
+});
+
+test("simulating an opener click suppresses a follow reminder before or after scheduling", async () => {
+  const accountId = await linkedOpener("513");
+  const click = { type: "click" };
+  const follow = { type: "follow", state: "no" };
+  for (const events of [[follow, click], [click, follow]]) {
+    const { steps } = await call("preview_flow", { accountId, scenario: {
+      mediaId: "51377", comment: "link", events: [{ type: "reply" }, ...events],
+    } });
+    assert.equal(steps.some((s: { type: string }) => s.type === "reminder"), false);
+  }
+});

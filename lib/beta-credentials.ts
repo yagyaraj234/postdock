@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 
 export function betaSecret() {
   const secret = process.env.POSTDOCK_BETA_INVITE_SECRET;
@@ -12,19 +13,14 @@ export function betaEmail(value: string) {
 
 export function betaInviteEmail(value: string) {
   const email = betaEmail(value);
+  if (!email || !z.regexes.html5Email.test(email)) return;
   return email === betaEmail(process.env.OWNER_EMAIL ?? "") ? undefined : email;
 }
 
-export function inviteCode(secret: string, email: string, expiry: number) {
-  const mac = createHmac("sha256", secret).update(JSON.stringify(["beta-invite", email, expiry])).digest("hex");
-  return `${expiry}.${mac}`;
-}
+export type BetaCodePurpose = "invite" | "reset";
 
-export function validInvite(secret: string, email: string, code: string, now = Date.now()) {
-  if (!/^\d{13}\.[a-f0-9]{64}$/.test(code)) return false;
-  const expiry = Number(code.slice(0, 13));
-  if (expiry <= now || expiry > now + 7 * 86400_000) return false;
-  return timingSafeEqual(Buffer.from(code), Buffer.from(inviteCode(secret, email, expiry)));
+export function betaCodeHash(secret: string, purpose: BetaCodePurpose, email: string, code: string) {
+  return createHmac("sha256", secret).update(JSON.stringify(["beta", purpose, email, code])).digest("hex");
 }
 
 export function validPassword(password: string) {

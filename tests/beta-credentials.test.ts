@@ -1,21 +1,27 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { betaEmail, inviteCode, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "../lib/beta-credentials";
+import { betaEmail, betaInviteEmail, betaCodeHash, passwordHash, sessionToken, tokenHash, validPassword, validToken, verifyPassword } from "../lib/beta-credentials";
 
 const secret = "af".repeat(32);
-const now = Date.UTC(2026, 11, 15);
-
-test("beta invite binds normalized email, secret and expiry", () => {
+test("beta codes bind the normalized address, purpose, secret and random value", () => {
   const email = betaEmail("  Beta@Example.Test ")!;
   assert.equal(email, "beta@example.test");
-  const code = inviteCode(secret, email, now + 1000);
-  assert.ok(validInvite(secret, email, code, now));
-  assert.ok(!validInvite(secret, "other@example.test", code, now));
-  assert.ok(!validInvite("ab".repeat(32), email, code, now));
-  assert.ok(!validInvite(secret, email, code, now + 1000));
-  assert.ok(!validInvite(secret, email, code + ".extra", now));
+  const code = sessionToken();
+  const hash = betaCodeHash(secret, "invite", email, code);
+  assert.notEqual(hash, code);
+  assert.notEqual(hash, betaCodeHash(secret, "reset", email, code));
+  assert.notEqual(hash, betaCodeHash(secret, "invite", "other@example.test", code));
+  assert.notEqual(hash, betaCodeHash("ab".repeat(32), "invite", email, code));
+  assert.notEqual(hash, betaCodeHash(secret, "invite", email, sessionToken()));
   assert.equal(betaEmail("not an address"), undefined);
+});
+
+test("invite addresses must be usable in the beta email input", () => {
+  assert.equal(betaInviteEmail("creator@example..test"), undefined);
+  assert.equal(betaInviteEmail("creator@-bad.test"), undefined);
+  assert.equal(betaInviteEmail("creator@localhost"), undefined);
+  assert.equal(betaInviteEmail(" Creator+beta@Example.test "), "creator+beta@example.test");
 });
 
 test("beta invite CLI rejects the normalized owner email without printing a code", () => {

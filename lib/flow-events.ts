@@ -43,8 +43,8 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
       inArray(flowRuns.status, ["waiting", "queued"]), gt(flowRuns.expiresAt, new Date())))
     .for("update", { of: flowRuns });
   if (!candidates.length) return;
-  const sent = await tx.select({ id: posts.id, remoteId: posts.remoteId, runId: posts.runId, nodeId: posts.nodeId, status: posts.status })
-    .from(posts).where(and(inArray(posts.runId, candidates.map(c => c.run.id)), eq(posts.kind, "private"),
+  const sent = await tx.select({ id: posts.id, remoteId: posts.remoteId, runId: posts.runId, nodeId: posts.nodeId, status: posts.status, kind: posts.kind })
+    .from(posts).where(and(inArray(posts.runId, candidates.map(c => c.run.id)),
       inArray(posts.status, ["sending", "published"])));
   const quoted = message?.reply_to?.mid;
   const knownQuote = quoted && sent.some(post => post.remoteId === quoted);
@@ -54,7 +54,10 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     const check = early ? run.state.promptFor : next?.type === "follow" ? next.id : null;
     const waitId = typeof check === "string" ? check : next?.type === "wait" ? next.id : null;
     if (!waitId || typeof run.state.sentAt !== "number" || run.state.sentAt > timestamp) return [];
-    const match = sent.find(post => post.runId === run.id && (!postback || postback.payload === "flow:" + post.id)
+    const recovery = run.state.recoveryPost && waitId === nextNode(flow, flow.entry, "next")?.id;
+    if (recovery && (quoted || !message || message.text.toLowerCase() !== flow.recovery?.keyword.toLowerCase())) return [];
+    const match = sent.find(post => post.runId === run.id &&
+      (recovery ? post.id === run.state.recoveryPost : post.kind === "private") && (!postback || postback.payload === "flow:" + post.id)
       && (!quoted || quoted === post.remoteId || (early && !knownQuote))
       && (early ? post.status === "sending" && post.nodeId === run.nodeId
         : post.status === "published" && (check ? post.id === run.state.sentPost : nextNode(flow, post.nodeId!, "next")?.id === waitId)));

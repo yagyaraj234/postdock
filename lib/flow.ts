@@ -29,6 +29,10 @@ export const flowSchema = z.strictObject({
     incompleteFollow: reminder.optional(),
     unclickedLink: reminder.optional(),
   }).optional(),
+  recovery: z.strictObject({ keyword: z.string().trim().max(100), text: z.string().trim().max(1000) }).optional(),
+  publicCap: z.int().positive().optional(),
+  oncePerPost: z.boolean().optional(),
+  includeThreads: z.boolean().optional(),
   publicReplies: z.array(z.string().max(1000)).max(publicReplyLimit).optional(),
   trigger: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("keywords"), keywords: z.array(z.string().max(100)).max(20) }),
@@ -86,6 +90,16 @@ export function validateFlow(flow: Flow, accountId: string) {
     (!flow.trigger.keywords.length || flow.trigger.keywords.some((k) => !k.trim() || k.trim() === "*")))
     issues.push({ message: "Enter a keyword or choose any comment." });
   if (flow.publicReplies?.some((r) => !r.trim())) issues.push({ message: "Complete each public reply." });
+  if (flow.recovery) {
+    const { keyword, text } = flow.recovery;
+    const wait = nextNode(flow, flow.entry, "next");
+    const target = wait && nextNode(flow, wait.id, "reply");
+    if (wait?.type !== "wait" || !target || target.type === "end")
+      issues.push({ message: "Recovery requires a wait after the opener and a connected offer." });
+    if (!keyword.trim() || /^(stop|unsubscribe|opt out)$/i.test(keyword.trim()) ||
+      !text.toLowerCase().split(/[^\p{L}\p{N}\p{M}_-]+/u).includes(keyword.toLowerCase()))
+      issues.push({ message: "Include one valid recovery keyword in the public instructions." });
+  }
   const { incompleteFollow, unclickedLink } = flow.reminders ?? {};
   if (incompleteFollow && (!incompleteFollow.text.trim() || containsLink.test(incompleteFollow.text)))
     issues.push({ message: "Use a plain text reminder without links before follow verification." });

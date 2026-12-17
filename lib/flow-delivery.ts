@@ -36,7 +36,7 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   if (!current) return;
   const { run, flow } = current;
   await requireFlowCapabilities(flow, tx);
-  if (post.kind === "reply") return { participantId: undefined };
+  if (post.kind === "reply" && run.state.recoveryPost !== post.id) return { participantId: undefined };
   await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now, sentPost: post.id } }).where(eq(flowRuns.id, run.id));
   return { participantId: run.nodeId === flow.entry ? undefined : run.participantId };
 }

@@ -56,6 +56,7 @@ export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: 
 
 export function requireFlowCapabilities(flow: Flow, tx: Reader) {
   const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = ["comments", "textOpener"];
+  if (flow.recovery) required.push("rejection", "typedReplies", "consent");
   if (flow.nodes.some((node) => node.type === "wait")) required.push("typedReplies", "consent");
   if (flow.nodes.some((node) => node.type === "follow")) required.push("followLookup");
   if (flow.nodes.some((node) => node.type === "follow" && node.strict)) required.push("strictPolicy");

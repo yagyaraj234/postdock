@@ -1,3 +1,4 @@
+import { longestText } from "./flow-variation";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "./db";
 import { renderMessage, validFlowLink, type Flow, type FlowNode } from "./flow";
@@ -14,7 +15,7 @@ export function checkTrackedLength(flow: Flow) {
   for (const node of flow.nodes) {
     if (node.type !== "message" || !node.links?.length) continue;
     const links = node.links.map(({ label }) => ({ label, url: process.env.APP_URL + "/c/" + "x".repeat(tokenLength) }));
-    if (renderMessage({ ...node, links }).length > 1000)
+    if (renderMessage({ ...node, links, text: longestText(node.text) }).length > 1000)
       throw new InputError(node.id + " — Keep the message including tracked links within 1000 characters.");
   }
 }

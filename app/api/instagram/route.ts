@@ -26,7 +26,7 @@ const id = z.string().regex(/^\d+$/);
 const comment = z.object({
   id,
   text: z.string(),
-  from: z.object({ id }),
+  from: z.object({ id, username: z.string().regex(/^[a-zA-Z0-9_]{1,30}$/).optional().catch(undefined) }),
   media: z.object({ id }),
   parent_id: z.string().nullish(),
 });

@@ -7,7 +7,7 @@ import { requireFlowCapabilities } from "./flow-store";
 import { accounts, flowEvents, flowRuns, flowVersions, posts, type Post } from "./schema";
 import { InputError } from "./security";
 
-export type Comment = { id: string; text: string; media: { id: string }; from: { id: string }; parent_id?: string | null };
+export type Comment = { id: string; text: string; media: { id: string }; from: { id: string; username?: string }; parent_id?: string | null };
 
 export function commentWinner(c: Comment, matches: Awaited<ReturnType<typeof activeCandidates>>) {
   return matchRule(c.parent_id ? matches.filter(m => m.flow.includeThreads) : matches, c.media.id, c.text);

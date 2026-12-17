@@ -1,3 +1,4 @@
+import { invalidVariable, longestText } from "./flow-variation";
 import type { Rule } from "./schema";
 import { publicReplyLimit } from "./channels";
 import { z } from "zod";
@@ -167,6 +168,8 @@ export function validateFlow(flow: Flow, accountId: string) {
     }
     if (node.type === "message") {
       if (!node.text.trim()) issues.push({ nodeId: node.id, message: "Enter a message." });
+      if (invalidVariable(node.text))
+        issues.push({ nodeId: node.id, message: "Use {{name|there}} or {{profile|us}} with a plain fallback of 1–60 characters for each variable." });
       if (node.rich && node.id === flow.entry)
         issues.push({ nodeId: node.id, message: "Wait for a qualifying reply before sending rich messages." });
       if (node.rich && node.rich.type !== "cards" && !node.rich.assetId)
@@ -179,7 +182,7 @@ export function validateFlow(flow: Flow, accountId: string) {
         if (!link.label.trim() || !validFlowLink(link.url))
           issues.push({ nodeId: node.id, message: "Add a label and a public HTTPS link." });
       }
-      if (renderMessage(node).length > 1000)
+      if (renderMessage({ ...node, text: longestText(node.text) }).length > 1000)
         issues.push({ nodeId: node.id, message: "Keep the message including links within 1000 characters." });
     }
   }
@@ -213,7 +216,7 @@ export function validateFlow(flow: Flow, accountId: string) {
     if (!no || no.type === "end") continue;
     const after = nextNode(flow, no.id, "next");
     // Account handles can change between publication and delivery.
-    if (no.type === "message" && profilePrompt(no.text, "@" + "a".repeat(30)).length > 1000)
+    if (no.type === "message" && profilePrompt(longestText(no.text), "@" + "a".repeat(30)).length > 1000)
       issues.push({ nodeId: no.id, message: "Keep the prompt including the profile link within 1000 characters." });
     if (no.type !== "message" || no.rich || no.links?.length || containsLink.test(no.text)
       || (after && after.type !== "end") || nextNode(flow, node.id, "yes")?.id === no.id)

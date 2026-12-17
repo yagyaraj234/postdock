@@ -50,6 +50,19 @@ function readComment(evidence: string, accountId: string, eventId: string): Comm
   return JSON.parse(open(evidence, accountId + eventId));
 }
 
+// Reuse short-lived signed evidence. Never copy contact names to planner rows or run state.
+export async function commentName(tx: FlowTransaction, run: typeof flowRuns.$inferSelect) {
+  const id = run.sourceEventId.replace(/^rerun:/, "");
+  if (!/^\d+$/.test(id)) return;
+  const eventId = "comment:" + id;
+  const [event] = await tx.select({ data: flowEvents.data }).from(flowEvents).where(and(
+    comments, eq(flowEvents.accountId, run.accountId), eq(flowEvents.eventId, eventId), gt(flowEvents.expiresAt, new Date()),
+  ));
+  if (typeof event?.data?.evidence !== "string") return;
+  const author = readComment(event.data.evidence, run.accountId, eventId).from;
+  if (author.id === run.participantId) return author.username;
+}
+
 // Direct deliveries have no run. Without signed author evidence we cannot rule out a duplicate.
 async function priorReplies(tx: FlowTransaction, accountId: string, mediaId: string, exceptRun?: string) {
   const legacy = alias(flowEvents, "legacy");

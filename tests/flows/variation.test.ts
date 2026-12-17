@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { call, follows, profile } from "./harness";
+import { comment, deliveries, eventually, message, publish, webhook } from "./webhook";
+
+test("a missing name falls back and a copy needs fresh link review for the destination profile", async () => {
+  const { accountId, id, revision } = await publish("171", {
+    nodes: [{ id: "open", type: "message", text: "Hi {{name|there}} from {{profile|us}}",
+      links: [{ label: "Apply", url: "https://jobs.test/hyd" }] }], edges: [],
+  });
+  await comment("171", "771", "811");
+  await eventually(() => deliveries.some(d => d.profileId === "171"));
+  assert.match(deliveries.find(d => d.profileId === "171")!.message.text, /^Hi there from @user171\nApply: .*\/c\//);
+  const { id: destinationId } = await profile("172");
+  const { flows: [copy] } = await call("manage_flow", {
+    accountId, id, revision, action: "copy", destinationId, requestId: crypto.randomUUID(), name: "Copied",
+  });
+  assert.equal(copy.draft.nodes[0].links[0].url, "");
+  copy.draft.nodes[0].links[0].url = "https://jobs.test/blr";
+  copy.draft.scope = { type: "media", mediaId: "17277" };
+  const destination = { accountId: destinationId, id: copy.id };
+  const { flows: [saved] } = await call("manage_flow", {
+    ...destination, action: "save", name: copy.name, revision: copy.revision, draft: copy.draft,
+  });
+  await assert.rejects(call("manage_flow", { ...destination, action: "publish", revision: saved.revision }), /review/i);
+  const { flows: [reviewed] } = await call("manage_flow", { ...destination, action: "review", revision: saved.revision });
+  await call("manage_flow", { ...destination, action: "publish", revision: reviewed.revision });
+  await comment("172", "772", "811");
+  await eventually(() => deliveries.some(d => d.profileId === "172"));
+  assert.match(deliveries.find(d => d.profileId === "172")!.message.text, /^Hi there from @user172\nApply:/);
+});
+
+test("signed usernames are private, plain content and cannot inject variables", async () => {
+  const { accountId } = await publish("173", {
+    nodes: [{ id: "open", type: "message", text: "Hello {{name|there}}" }], edges: [],
+  });
+  const send = (id: string, username: string) => webhook({
+    id: "173", time: Date.now(), changes: [{ field: "comments", value: {
+      id, text: "link", from: { id, username }, media: { id: "17377" },
+    } }],
+  });
+  await send("773", "private_actor");
+  await send("774", "{{profile|oops}}");
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 2);
+  assert.equal(deliveries.find(d => d.recipient.comment_id === "773")!.message.text, "Hello private_actor");
+  assert.equal(deliveries.find(d => d.recipient.comment_id === "774")!.message.text, "Hello there");
+  assert.doesNotMatch(JSON.stringify(await call("list_posts", { accountId })), /private_actor/);
+  assert.doesNotMatch(JSON.stringify(await call("manage_flow", { accountId, action: "report" })), /private_actor/);
+});
+
+test("publication checks variable names, plain fallbacks and expanded lengths with tracked URLs", async () => {
+  const { id: accountId } = await profile("174");
+  async function attempt(text: string, links?: object[]) {
+    const { flows: [draft] } = await call("manage_flow", {
+      action: "save", accountId, requestId: crypto.randomUUID(), name: "Validation",
+      draft: { version: 1, accountId, scope: { type: "media", mediaId: "17477" }, entry: "open",
+        trigger: { type: "any_comment" }, nodes: [{ id: "open", type: "message", text, links }], edges: [] },
+    });
+    await call("manage_flow", { accountId, action: "publish", id: draft.id, revision: draft.revision });
+  }
+  for (const text of ["{{email|there}}", "{{name}}", "{{name| }}", "{{name|https://x.test}}", "{{profile|we}"])
+    await assert.rejects(attempt(text), /variable|fallback/i);
+  await assert.rejects(attempt("x".repeat(975) + "{{name|hi}}"), /1000/);
+  await assert.rejects(attempt("x".repeat(860) + " {{profile|us}}", [{ label: "Open", url: "https://x.test" }]), /1000/);
+});
+
+test("personalized strict prompts retain the selected profile link", async () => {
+  await publish("175", {
+    nodes: [{ id: "open", type: "message", text: "Get started" }, { id: "wait", type: "wait" },
+      { id: "check", type: "follow", strict: true }, { id: "prompt", type: "message", text: "Follow {{profile|us}}" },
+      { id: "end", type: "end" }],
+    edges: [{ from: "open", exit: "next", to: "wait" }, { from: "wait", exit: "reply", to: "check" },
+      { from: "check", exit: "yes", to: "end" }, { from: "check", exit: "no", to: "prompt" },
+      { from: "check", exit: "unknown", to: "end" }],
+  });
+  await comment("175", "775", "885");
+  await eventually(() => deliveries.some(d => d.profileId === "175"));
+  follows.set("175:885", false);
+  await message("175", "885", "tap");
+  await eventually(() => deliveries.some(d => d.recipient.id === "885"));
+  assert.equal(deliveries.find(d => d.recipient.id === "885")!.message.text,
+    "Follow @user175\nProfile: https://www.instagram.com/user175/");
+});

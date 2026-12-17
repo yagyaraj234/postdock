@@ -141,3 +141,27 @@ test("a safe retry counts as another dispatch against profile capacity", async t
   assert.equal((await inspect(accountId)).queue.reasons.hourly, 1);
   assert.deepEqual(deliveries.filter(d => d.profileId === "199").map(d => d.recipient.comment_id), ["114", "114"]);
 });
+
+test("an overdue reminder which would cross the reply window during a delay expires without sending", async t => {
+  const { accountId } = await publish("201", {
+    nodes: [
+      { id: "open", type: "message", text: "Reply for the offer" },
+      { id: "wait", type: "wait" },
+      { id: "offer", type: "message", text: "Offer", links: [{ label: "Apply", url: "https://example.test/job" }] },
+    ],
+    reminders: { unclickedLink: { text: "Reminder", delayMinutes: 1 } },
+  });
+  const other = await publish("202");
+  await comment("201", "20101", "816");
+  const sent = () => call("list_posts", { accountId, status: "published" });
+  await eventually(async () => (await sent()).length === 1);
+  await message("201", "816", "request");
+  await eventually(async () => (await sent()).length === 2);
+  assert.equal((await call("list_posts", { accountId, status: "scheduled" }))[0].body, "Reminder");
+  await save(accountId, { delaySeconds: 86400 });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 120000 });
+  await comment("202", "20201", "817");
+  await eventually(async () => (await call("list_posts", { accountId: other.accountId, status: "published" })).length === 1);
+  await eventually(async () => (await inspect(accountId)).queue.expired === 1);
+  assert.equal(deliveries.filter(d => d.profileId === "201").length, 2);
+});

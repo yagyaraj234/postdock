@@ -1,3 +1,4 @@
+import { reminderNode } from "./flow-reminders";
 import { and, desc, eq, gt, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import type { Pacing } from "./flow-store";
@@ -173,7 +174,7 @@ export async function purgePacing() {
 
 // A read receipt is best effort and tied to one consumed inbound message. Never retry a read or the reply.
 export async function markHandled(post: Post) {
-  if (!instagramSimulation() || !post.runId || post.kind !== "private" || post.commentId || post.nodeId === ":reminder") return;
+  if (!instagramSimulation() || !post.runId || post.kind !== "private" || post.commentId || post.nodeId === reminderNode) return;
   const accountId = post.accountId!;
   const runId = post.runId;
   const started = await withAccountLock(accountId, async () => {

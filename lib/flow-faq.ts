@@ -86,7 +86,7 @@ export async function manageFaq(input: FaqCommand) {
     await requireAccount(accountId, "instagram", tx, { allowInactive: action === "pause" || action === "list" });
     if (action === "list") {
       const documents = await tx.select({
-        ...fields, enabled: flows.enabled, faq: flows.faq,
+        ...fields, enabled: flows.enabled, faq: flows.faq, proposal: flows.draft,
         uses: count(flowRuns.id),
       }).from(flows).leftJoin(flowVersions, eq(flows.id, flowVersions.flowId))
         .leftJoin(flowRuns, eq(flowRuns.versionId, flowVersions.id))
@@ -97,7 +97,10 @@ export async function manageFaq(input: FaqCommand) {
         topic: sql<string>`${flowEvents.data}->>'topic'`,
       }).from(flowEvents).where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.kind, "faq_handoff"),
         gt(flowEvents.expiresAt, new Date()))).orderBy(desc(flowEvents.createdAt)).limit(100);
-      return { documents, unanswered };
+      return {
+        documents: documents.map(({ proposal, ...doc }) => ({ ...doc, answer: previewOpener(proposal).dm })),
+        unanswered, simulated: instagramSimulation(),
+      };
     }
     if (action === "preview") {
       if (!question || id || revision || requestId || draft) throw new InputError("Provide only the preview question.");

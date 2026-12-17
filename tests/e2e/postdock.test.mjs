@@ -14,6 +14,9 @@ import { tsImport } from "tsx/esm/api";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
+import registerA04 from "./A04.mjs";
+import registerA05 from "./A05.mjs";
+import registerA06 from "./A06.mjs";
 import { resetDatabase, testDatabaseUrl } from "../database.mjs";
 
 const target = testDatabaseUrl(process.env.TEST_DATABASE_URL);
@@ -4113,3 +4116,11 @@ test("beta route is unavailable when the invite secret is unset", async () => {
     await start();
   }
 });
+
+const flowFixtures = {
+  open, login, navigate, connect, click, field, pick, call, webhook, event,
+  deliveries, stop, start, eventually, base, environment, secret,
+};
+registerA04(flowFixtures);
+registerA05(flowFixtures);
+registerA06(flowFixtures);

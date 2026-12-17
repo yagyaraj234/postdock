@@ -11,7 +11,7 @@ import { flowSchema, nextNode, renderMessage, sampleFlow, validateFlow, validFlo
 import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
-import { FlowTarget } from "./flow-target";
+import { FlowTarget, scopeLabel } from "./flow-target";
 import { manageFlow } from "./flow-actions";
 
 const FlowSimulator = dynamic(() => import("./flow-simulator"));
@@ -31,10 +31,7 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
     <section aria-label="Phone preview"
       className="mx-auto grid w-full max-w-72 min-w-0 gap-3 self-start rounded-[2rem] border-4 border-foreground/80 p-4 wrap-anywhere lg:sticky lg:top-0">
       <h3 className="border-b pb-2 text-center font-medium">{account.name}
-        <small className="block">{flow.scope.type === "profile" ? "All posts and Reels" :
-          flow.scope.type === "permalink" ? flow.scope.permalink :
-          flow.scope.type === "attachment" ? "Upcoming post" :
-          flow.scope.type === "media" ? "Post " + flow.scope.mediaId : "Choose a post"}</small>
+        <small className="block">{scopeLabel(flow.scope)}</small>
       </h3>
       {opening}
       {!!flow.publicReplies?.length && <small>
@@ -276,6 +273,8 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
         </fieldset>
         <div className="grid gap-1">
           <strong>{!saved?.active ? "Private draft" : saved.enabled ?
+            saved.active.scope.type === "next" ? saved.nextMediaId ? "Active for new comments on post " + saved.nextMediaId :
+              "Waiting for the next eligible publication." :
             saved.active.scope.type === "attachment" ? "Available for attachment" : "Active for new comments" :
             "Paused · existing conversations continue"}</strong>
           <small>Publishing updates the offer for new conversations. Resume uses the published version.</small>

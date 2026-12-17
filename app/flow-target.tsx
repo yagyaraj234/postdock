@@ -4,6 +4,14 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type { Flow } from "../lib/flow";
 
+export function scopeLabel(scope: Flow["scope"]) {
+  if (scope.type === "next") return "Next publication";
+  if (scope.type === "media") return "Post " + scope.mediaId;
+  if (scope.type === "permalink") return scope.permalink || "Choose a post";
+  if (scope.type === "profile") return "All posts and Reels";
+  return scope.type === "unset" ? "Choose a post" : "Upcoming post";
+}
+
 export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) => void }) {
   const { scope, trigger } = flow;
   return (
@@ -12,17 +20,20 @@ export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) 
         Target scope
         <Select value={scope.type === "unset" ? "media" : scope.type}
           onValueChange={v => update({ ...flow, scope: v === "permalink" ? { type: v, permalink: "" } :
-            v === "profile" || v === "attachment" ? { type: v } : { type: "unset" } })}>
+            v === "profile" || v === "attachment" || v === "next" ? { type: v } : { type: "unset" } })}>
           <SelectTrigger className="w-full" aria-label="Target scope"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="media">One post or Reel</SelectItem>
             <SelectItem value="attachment">Upcoming post</SelectItem>
+            <SelectItem value="next">Next publication</SelectItem>
             <SelectItem value="permalink">Instagram permalink</SelectItem>
             <SelectItem value="profile">All posts and Reels</SelectItem>
           </SelectContent>
         </Select>
         {scope.type === "profile" ? <small>Every post and Reel on this profile can start the flow.</small> :
           scope.type === "attachment" ? <small>Attach this version in Planner or Bulk schedule. Replies start after publication.</small> :
+          scope.type === "next" ? <small>Bind once to the next confirmed Postdock publication on this profile.
+            Skip posts with attached replies. Publishing a new version starts a new wait.</small> :
           scope.type === "permalink" ? <>
             <label>Post or Reel link
               <Input id="flow-media" type="url" maxLength={2048} value={scope.permalink}

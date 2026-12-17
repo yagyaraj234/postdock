@@ -7,6 +7,7 @@ import { betaDrafts, betaSessions, betaUsers, betaWorkspaces } from "./schema";
 
 const cookie = "postdock_beta";
 const life = 7 * 86400;
+export const draftLimit = 50;
 const runtime = globalThis as typeof globalThis & {
   postdockBetaAuth?: { reset: number; attempts: number; active: number };
 };
@@ -97,7 +98,7 @@ export async function betaPlanner() {
   if (!workspace) return;
   const drafts = await db.select({ id: betaDrafts.id, caption: betaDrafts.caption })
     .from(betaDrafts).where(eq(betaDrafts.workspaceId, workspace.id))
-    .orderBy(desc(betaDrafts.createdAt), desc(betaDrafts.id)).limit(50);
+    .orderBy(desc(betaDrafts.createdAt), desc(betaDrafts.id)).limit(draftLimit);
   return { id: workspace.id, name: workspace.name, drafts };
 }
 
@@ -105,7 +106,13 @@ export async function saveBetaDraft(expectedWorkspaceId: string, caption: string
   const workspace = await betaWorkspace();
   if (!workspace || workspace.id !== expectedWorkspaceId) return "workspace";
   if (!caption || caption.length > 2200) return "draft";
-  await db.insert(betaDrafts).values({ workspaceId: workspace.id, caption });
+  return db.transaction(async (tx) => {
+    // Serialize the quota check with other saves in this workspace.
+    await tx.select({ id: betaWorkspaces.id }).from(betaWorkspaces)
+      .where(eq(betaWorkspaces.id, workspace.id)).for("no key update");
+    if (await tx.$count(betaDrafts, eq(betaDrafts.workspaceId, workspace.id)) >= draftLimit) return "full" as const;
+    await tx.insert(betaDrafts).values({ workspaceId: workspace.id, caption });
+  });
 }
 
 export async function deleteBetaDraft(id: string) {

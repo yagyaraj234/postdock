@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { betaSecret } from "@/lib/beta-credentials";
-import { betaPlanner } from "@/lib/beta";
+import { betaPlanner, draftLimit } from "@/lib/beta";
 import { login, logout, removeDraft, saveDraft, signup } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +9,7 @@ export const metadata = { title: "Postdock private beta" };
 const errors: Record<string, string> = {
   signup: "Could not create a workspace. Check the invite or sign in if you already joined.",
   login: "Could not sign in. Check your details or try again in a minute.",
+  full: "Draft not saved. Another tab filled the last slot.",
   draft: "Could not change that draft.",
   workspace: "Your session changed. The draft was not saved. Check your workspace before trying again.",
 };
@@ -32,12 +33,12 @@ export default async function BetaPage({ searchParams }: { searchParams: Promise
       {message && <p role="alert">{message}</p>}
       {planner ? <>
         <form action={logout}><button className={input}>Sign out</button></form>
-        <form action={saveDraft.bind(null, planner.id)} className={panel}>
+        {planner.drafts.length >= draftLimit ? <p>Draft limit reached. Delete a draft before saving another.</p> : <form action={saveDraft.bind(null, planner.id)} className={panel}>
           <label className={label}>Caption<textarea name="caption" className={input} maxLength={2200} required rows={4} /></label>
           <button className={button}>Save draft</button>
-        </form>
+        </form>}
         <section className={panel}>
-          <h2 className="text-xl font-semibold">Private drafts <span className="text-sm font-normal">(latest 50)</span></h2>
+          <h2 className="text-xl font-semibold">Private drafts <span className="text-sm font-normal">({planner.drafts.length}/{draftLimit})</span></h2>
           {planner.drafts.length === 0 ? <p>No drafts yet.</p> :
             <ul className="grid gap-4">
               {planner.drafts.map((draft) => (

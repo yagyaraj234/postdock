@@ -21,6 +21,6 @@ export async function resetDatabase(client) {
       target.name === "postdock_test" && ["127.0.0.1", "::1"].includes(target.host),
       message,
     );
-    await sql`truncate flow_events,flow_runs,flow_versions,flows,beta_codes,beta_sessions,beta_drafts,beta_users,beta_workspaces,mcp_oauth_refresh_tokens,mcp_oauth_grants,instagram_comments,r2_media_discards,posts,rule_requests,rules,accounts`;
+    await sql`truncate audience_answers,audience_segments,flow_events,flow_runs,flow_versions,flows,beta_codes,beta_sessions,beta_drafts,beta_users,beta_workspaces,mcp_oauth_refresh_tokens,mcp_oauth_grants,instagram_comments,r2_media_discards,posts,rule_requests,rules,accounts`;
   });
 }

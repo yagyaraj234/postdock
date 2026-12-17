@@ -3725,8 +3725,18 @@ test("an Instagram edit that expires waiting for the post lock preserves the dra
   }
 });
 
+function manageBetaCode(email, ...options) {
+  const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/beta-invite.ts", email, ...options], {
+    env: environment, encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
 test("invited beta creators get separate drafts and no owner privileges", async (t) => {
-  const { inviteCode } = await tsImport("../../lib/beta-credentials.ts", import.meta.url);
+  const ownerDraft = await call("save_post", {
+    requestId: randomUUID(), channel: "linkedin", kind: "text", body: "Owner-only draft", action: "draft",
+  });
   const b = await open(t);
   const context = await browser.newContext();
   const errors = [];
@@ -3753,21 +3763,23 @@ test("invited beta creators get separate drafts and no owner privileges", async 
     await page.getByLabel("New password").fill(password);
     await page.getByRole("button", { name: "Create workspace" }).click();
   }
-  const invite = (email) => inviteCode(environment.POSTDOCK_BETA_INVITE_SECRET, email, Date.now() + 60_000);
   await a.goto(base + "/beta");
   await b.goto(base + "/beta");
-  await signup(a, "a@example.test", "Hyderabad workspace", invite("b@example.test"));
+  await signup(a, "a@example.test", "Hyderabad workspace", manageBetaCode("b@example.test"));
   await a.getByRole("alert").filter({ hasText: "Could not create a workspace" }).waitFor();
   // Let the error page hydrate before refilling the server-action form.
   await a.waitForLoadState("networkidle");
-  await signup(a, "a@example.test", "Hyderabad workspace", invite("a@example.test"));
+  await signup(a, "a@example.test", "Hyderabad workspace", manageBetaCode("a@example.test"));
   await a.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
-  const cli = spawnSync(process.execPath, ["--import", "tsx", "scripts/beta-invite.ts", " B@Example.Test "], {
-    env: environment, encoding: "utf8",
-  });
-  assert.equal(cli.status, 0);
-  await signup(b, "b@example.test", "Bangalore workspace", cli.stdout.trim());
+  await signup(b, "b@example.test", "Bangalore workspace", manageBetaCode(" B@Example.Test "));
   await b.getByRole("heading", { name: "Bangalore workspace" }).waitFor();
+  for (const creator of [a, b]) {
+    await creator.getByText("No drafts yet.").waitFor();
+    assert.equal((await creator.request.get(base + "/api/media?kind=image")).status(), 401);
+    assert.equal((await creator.request.post(base + "/api/media", { headers: { Origin: base } })).status(), 401);
+    assert.equal((await creator.request.get(base + "/api/connect/instagram", { maxRedirects: 0 })).status(), 401);
+    assert.equal((await creator.request.post(base + "/mcp")).status(), 401);
+  }
 
   await a.getByLabel("Caption").fill("Hyderabad test draft");
   await a.getByRole("button", { name: "Save draft" }).click();
@@ -3782,7 +3794,6 @@ test("invited beta creators get separate drafts and no owner privileges", async 
 
   await a.goto(base);
   await a.getByRole("button", { name: "Open workspace", exact: true }).waitFor();
-  assert.equal((await a.request.post(base + "/mcp")).status(), 401);
   await a.goto(base + "/beta");
   const cookie = (await a.context().cookies()).find((entry) => entry.name === "postdock_beta");
   assert.ok(cookie?.httpOnly);
@@ -3793,7 +3804,29 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await staleLogout.goto(base + "/beta");
   await staleLogout.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
   await stale.getByLabel("Caption").fill("Only for Hyderabad");
-  await a.getByRole("button", { name: "Sign out" }).click();
+
+  // Queue sign-out ahead of a save on the same session. Both must reach the database before release.
+  const racing = await context.newPage();
+  await racing.goto(base + "/beta", { waitUntil: "networkidle" });
+  await racing.getByLabel("Caption").fill("Must not survive logout");
+  const sql = postgres(target.href);
+  t.after(() => sql.end());
+  const waiting = (count) => eventually(async () => {
+    const rows = await sql`select pid from pg_stat_activity where datname = current_database()
+      and wait_event_type = 'Lock' and query like '%"beta_sessions"%'`;
+    return rows.length === count;
+  });
+  await sql.begin(async (tx) => {
+    await tx`select user_id from beta_sessions where user_id =
+      (select id from beta_users where email = 'a@example.test') for update`;
+    await click(a, "Sign out");
+    await waiting(1);
+    await tx`select id from beta_users where email = 'a@example.test' for share nowait`;
+    await click(racing, "Save draft");
+    await waiting(2);
+  });
+  await racing.getByRole("alert").filter({ hasText: "Your session changed" }).waitFor();
+  assert.equal((await sql`select id from beta_drafts where caption = 'Must not survive logout'`).length, 0);
   await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
   assert.equal((await a.context().cookies()).some((entry) => entry.name === "postdock_beta"), false);
   await a.context().addCookies([cookie]);
@@ -3821,22 +3854,10 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await stale.getByRole("alert").filter({ hasText: "Could not change that draft" }).waitFor();
   await a.getByRole("button", { name: "Delete draft" }).click();
   await a.getByText("No drafts yet.").waitFor();
-  await b.reload();
-  await b.getByText("Bangalore test draft", { exact: true }).waitFor();
-  assert.equal(await b.getByRole("listitem").count(), 1);
-
-  const multiline = "a".repeat(1099) + "\n" + "b".repeat(1100);
-  await b.getByLabel("Caption").fill(multiline);
-  await click(b, "Save draft");
-  await b.getByRole("listitem").nth(1).waitFor();
-  await b.reload();
-  assert.equal(await b.locator("li p").first().textContent(), multiline);
 
   // Two tabs can submit the last available slot at the same time.
-  const quotaDb = postgres(target.href);
-  t.after(() => quotaDb.end());
-  const [{ workspace_id }] = await quotaDb`select workspace_id from beta_users where email = 'a@example.test'`;
-  await quotaDb`insert into beta_drafts (workspace_id, caption)
+  const [{ workspace_id }] = await sql`select workspace_id from beta_users where email = 'a@example.test'`;
+  await sql`insert into beta_drafts (workspace_id, caption)
     select ${workspace_id}, 'Saved ' || n from generate_series(1, 49) n`;
   const other = await context.newPage();
   await other.goto(base + "/beta", { waitUntil: "networkidle" });
@@ -3848,9 +3869,120 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   }));
   const rejected = (page) => page.getByRole("alert").filter({ hasText: "Draft not saved" }).count();
   assert.equal(await rejected(a) + await rejected(other), 1);
-  assert.equal((await quotaDb`select id from beta_drafts where workspace_id = ${workspace_id}`).length, 50);
+  assert.equal((await sql`select id from beta_drafts where workspace_id = ${workspace_id}`).length, 50);
   await a.getByRole("button", { name: "Delete draft" }).first().click();
   await a.getByLabel("Caption").waitFor();
+
+  await sql`update beta_sessions set expires_at = now() - interval '1 minute'
+    where user_id = (select id from beta_users where email = 'a@example.test')`;
+  await click(a, "Sign out");
+  await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
+  assert.equal(await a.locator("main [role=alert]").count(), 0);
+  assert.equal((await context.cookies()).some((entry) => entry.name === "postdock_beta"), false);
+  await b.reload();
+  await b.getByText("Bangalore test draft", { exact: true }).waitFor();
+  assert.equal(await b.getByRole("listitem").count(), 1);
+
+  const multiline = "a".repeat(1099) + "\n" + "b".repeat(1100);
+  await b.getByLabel("Caption").fill(multiline);
+  await click(b, "Save draft");
+  await b.getByRole("listitem").nth(1).waitFor();
+  await b.reload();
+  assert.equal(await b.locator("li p").first().textContent(), multiline);
+
+  // The owner's MCP listing includes the queue. Creator saves and deletes must leave it untouched.
+  assert.deepEqual(await call("list_posts"), [ownerDraft]);
+  assert.deepEqual(await call("list_accounts"), []);
+  assert.deepEqual(await call("list_rules"), []);
+  assert.deepEqual(deliveries(), []);
+});
+
+test("beta operator revokes and replaces codes, recovery signs out every device and preserves drafts", async (t) => {
+  const a = await open(t);
+  const b = await open(t);
+  const recovery = await open(t);
+  const sql = postgres(target.href);
+  t.after(() => sql.end());
+  const email = "recover@example.test";
+  const password = secret();
+  const replacement = secret();
+  const workspace = "Writer's room";
+  const heading = (page) => page.getByRole("heading", { name: workspace }).waitFor();
+  async function enroll(page, code) {
+    await page.goto(base + "/beta", { waitUntil: "networkidle" });
+    await page.getByLabel("Invited email").fill(email);
+    await page.getByLabel("Workspace name").fill(workspace);
+    await page.getByLabel("Invite code").fill(code);
+    await page.getByLabel("New password").fill(password);
+    await click(page, "Create workspace");
+  }
+  async function signIn(page, value) {
+    await page.goto(base + "/beta", { waitUntil: "networkidle" });
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(value);
+    await click(page, "Sign in");
+  }
+  async function reset(code) {
+    await recovery.goto(base + "/beta", { waitUntil: "networkidle" });
+    await recovery.getByText("Reset your password", { exact: true }).click();
+    await recovery.getByLabel("Registered email").fill(email);
+    await recovery.getByLabel("Recovery code").fill(code);
+    await recovery.getByLabel("Replacement password").fill(replacement);
+    await click(recovery, "Reset password");
+  }
+  const rejected = (page, text) => page.getByRole("alert").filter({ hasText: text }).waitFor();
+  const revoked = manageBetaCode(email);
+  assert.equal(manageBetaCode(email, "--revoke"), "Revoked 1 pending code.");
+  assert.equal(manageBetaCode(email, "--revoke"), "Revoked 0 pending codes.");
+  await enroll(a, revoked);
+  await rejected(a, "Could not create");
+  const expired = manageBetaCode(email);
+  await sql`update beta_codes set expires_at = now() - interval '1 minute' where email = ${email}`;
+  await enroll(a, expired);
+  await rejected(a, "Could not create");
+  assert.equal((await sql`select id from beta_workspaces`).length, 0);
+  const invite = manageBetaCode(email);
+  await enroll(a, invite);
+  await heading(a);
+  await enroll(b, invite);
+  await rejected(b, "Could not create");
+  assert.equal((await sql`select id from beta_workspaces`).length, 1);
+  assert.equal((await sql`select email from beta_codes`).length, 0);
+  await a.getByLabel("Caption").fill("Keep my draft");
+  await click(a, "Save draft");
+  await a.getByText("Keep my draft", { exact: true }).waitFor();
+  await signIn(b, password);
+  await heading(b);
+  assert.equal((await sql`select user_id from beta_sessions`).length, 2);
+
+  const previous = manageBetaCode(email, "--reset");
+  const current = manageBetaCode(email, "--reset");
+  await reset(previous);
+  await rejected(recovery, "Could not reset");
+  await reset(current);
+  await recovery.getByRole("status").filter({ hasText: "Password reset" }).waitFor();
+  assert.equal((await sql`select email from beta_codes`).length, 0);
+  assert.equal((await sql`select user_id from beta_sessions`).length, 0);
+  await a.reload();
+  await a.getByText(/Your session ended/).waitFor();
+  await b.getByLabel("Caption").fill("Stale text");
+  await click(b, "Save draft");
+  await rejected(b, "Your session changed");
+  await signIn(a, password);
+  await rejected(a, "Could not sign in");
+  assert.equal(await a.getByText(/Your session ended/).count(), 0);
+  await signIn(a, replacement);
+  await heading(a);
+  await a.getByText("Keep my draft", { exact: true }).waitFor();
+  assert.equal(await a.getByRole("listitem").count(), 1);
+
+  await sql`update beta_sessions set expires_at = now() - interval '1 minute'`;
+  await a.reload();
+  await a.getByText(/Your session ended/).waitFor();
+  await click(a, "Dismiss");
+  await a.getByText(/Your session ended/).waitFor({ state: "hidden" });
+  assert.equal((await a.context().cookies()).some((entry) => entry.name === "postdock_beta"), false);
+  await a.getByRole("heading", { name: "Sign in" }).waitFor();
 });
 
 test("beta route is unavailable when the invite secret is unset", async () => {

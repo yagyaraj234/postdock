@@ -22,6 +22,7 @@ const states: Record<(typeof plannerTabs)[number], Post["status"][]> = {
   Cancelled: ["cancelled"],
 };
 const pageSize = 100;
+export const plannerPost = sql`(${posts.nodeId} is null or ${posts.nodeId} not like ':campaign:%')`;
 export function postPage(
   database: Pick<typeof db, "select">,
   where: SQL | undefined,
@@ -44,8 +45,9 @@ export async function readPlanner(value: z.input<typeof input>) {
     ? sql`(select ${accounts.name} from ${accounts} where ${accounts.id} = ${posts.accountId})`
     : sql`null`;
   const matches = and(
+    plannerPost,
     channel ? eq(posts.channel, channel) : filter ? eq(posts.accountId, filter) : undefined,
-    query
+    z.uuid().safeParse(query).success ? eq(posts.id, query) : query
       ? sql`strpos(lower(concat_ws(' ', ${posts.body}, ${posts.channel},
       ${accountName}, ${posts.remoteId})), lower(${query})) > 0`
       : undefined,

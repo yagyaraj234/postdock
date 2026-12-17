@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { CalendarDays, ChevronLeft, ChevronRight, Globe2, List, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -29,6 +31,13 @@ export function Planner() {
     query, setQuery, newest, setNewest, calendar, setCalendar, picking, setPicking,
     data, canPost, scope, setCursor,
   } = planner;
+  const post = useSearchParams().get("post");
+  useEffect(() => {
+    if (post && /^[a-f0-9-]{36}$/i.test(post)) {
+      setTab("Upcoming");
+      setQuery(post);
+    }
+  }, [post, setTab, setQuery]);
   if (!date || !monday) return null;
   const week = Array.from({ length: 7 }, (_, i) => add(monday, i));
   const showWeek = tab === "Upcoming" && calendar;
@@ -299,7 +308,9 @@ export function Planner() {
                     </small>
                   )}
                   {p.isAiGenerated && <small>AI-generated label requested</small>}
-                  {p.automation && p.status === "scheduled" && (
+                  {p.automation?.flowVersionId ? (
+                    <small>Flow {p.status === "cancelled" ? "cancelled" : p.automation.state} · {p.automation.flowVersionId.slice(0, 8)}</small>
+                  ) : p.automation && p.status === "scheduled" && (
                     <small>After publication · Reply rule for “{p.automation.keyword}”</small>
                   )}
                   {p.retryAt ? (

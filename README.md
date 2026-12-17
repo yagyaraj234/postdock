@@ -95,6 +95,28 @@ Set `MEDIA_DIR` to a private, persistent writable volume outside `public`. It de
 
 ## Instagram automation
 
+### Owner conversations
+
+Check **Connected accounts** for the selected Instagram profile. A comments subscription alone cannot verify private replies, consent, follow checks or policy clearance. The test harness uses simulated receipts on loopback with disposable profiles. Keep simulation and strict-policy simulation disabled on real services. Do not enable provider-dependent actions without verification and policy approval. Keep the private caption pilot on its own instance and database.
+
+In **Automations**, start a flow in Guided, switch to Visual for custom paths and use the phone preview and simulator to check each outcome. Guided preserves locked paths. Save changes as a private draft. Publish only after reviewing the profile, target and links. Publishing while paused keeps new starts paused. Existing conversations retain their original version, subject to consent, expiry, cancellation and opt-out. Resume does not replay missed events. A copied flow stays disabled until you supply a new target and links, confirm the review and publish.
+
+For a future Reel, publish an **Upcoming post** flow and choose it as the reply source in Planner or Bulk schedule. Review each profile and offer before scheduling. A pending attachment needs the publication receipt to bind. Inspect the saved attachment state and receipt before retrying. Pausing or editing a flow does not replace an existing attachment. Keep legacy direct replies separate.
+
+With an authorized management grant, use `manage_flow` with `action: "report"` and one allowed `accountId`. Filter by flow `id`, immutable `versionId`, `mediaId`, or inclusive UTC dates `from` and `through` in YYYY-MM-DD format. **Analytics → Conversation outcomes** uses the same report. Each row groups matches by media and pinned version on that profile. Dates select when the match was recorded. Later receipts and responses belong to that original group. A skipped match adds no eligible person. Estimated clicks count each tracked link per message once. Clicker share counts each participant once. Both use all distinct eligible participants in the group, including nonresponders. Redirects may include automated traffic. Neither a click nor a receipt proves reading, following or growth caused by the flow.
+
+Install `ffmpeg` and Poppler's `pdfinfo` on the process PATH in development, CI and the owner service before testing private media. Check with `ffmpeg -version` and `pdfinfo -v`. Missing tools block the corresponding audio, video or PDF upload. Store conversation assets under private `MEDIA_DIR/flows/<account>` and back them up with the database. The limit is 8 MiB per asset. After 30 days an asset expires and the next upload for the profile cleans up expired files without draft or version references.
+
+### Upgrade and rollback for conversations
+
+1. Back up the database, private media, account encryption key and origin settings. Before upgrading, pause legacy starts, let pending direct replies finish and reconcile uncertain sends against provider receipts. Earlier rows lack the participant binding needed to enforce STOP. Schedule a maintenance window for migrations. Migration `0029` builds a partial index on posts that can block writes.
+2. Before a downgrade, stop new scheduling, MCP writes, reruns, campaign creation and all new conversation starts. Pause rules on every profile. Drain or cancel scheduled attachments and campaigns. Keep a compatible worker and authenticated webhook running for existing replies and opt-outs. Let outstanding reminders, waits, delays, exports and all private messaging windows finish or expire. Pause alone leaves existing conversations active.
+3. Verify that no eligible, queued, retrying, preparing or sending work remains. Reconcile every uncertain outcome against the provider before retrying. Never start an older worker with outstanding private posts. It cannot recognize conversation deliveries or enforce their pacing. If work or uncertainty remains, keep the compatible release in service.
+4. Keep direct rules paused and block new activations until both the webhook and worker enforce recorded STOP requests. Older builds ignore those opt-outs even with an empty queue.
+5. Stop the worker gracefully before switching builds. Keep the schema, receipt and replay history, draft and version records, and private files intact. Do not reverse migrations or restore a stale queue. Preserve the original `APP_URL`, encryption key and a compatible handler for issued `/c/` links. Maintain answer expiry and deletion processing. If the previous build cannot preserve these protections, keep the compatible service and roll forward. Recheck readiness, scheduler health, paused profiles and receipt counts before reopening writes.
+
+### Direct replies
+
 Configure the Instagram app's comments webhook at `{APP_URL}/api/instagram` with the value of `INSTAGRAM_VERIFY_TOKEN`. Set `INSTAGRAM_APP_SECRET` before connecting profiles so the app subscribes each one to comments. Reconnect profiles added before webhook setup.
 
 Enabling a rule requires both `INSTAGRAM_APP_SECRET` and `INSTAGRAM_VERIFY_TOKEN` and a connected, unexpired account. Expired accounts queue no new replies. You can still pause their rules in the dashboard or via MCP. Reconnecting leaves paused rules off.

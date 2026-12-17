@@ -1,3 +1,4 @@
+import type { RichPost } from "./flow-rich";
 import { setTimeout as wait } from "node:timers/promises";
 import { InputError } from "./security";
 import { instagramContainerStates, type Post } from "./schema";
@@ -23,6 +24,7 @@ export class RetryableError extends InputError {
   }
 }
 export class ProviderRejectedError extends InputError {}
+export class RecipientRejectedError extends ProviderRejectedError {}
 
 async function retryAfter(res: Response) {
   const value = res.headers.get("retry-after")?.trim();
@@ -77,6 +79,11 @@ export async function api(
     throw new InputError(
       "Delivery uncertain (HTTP " + res.status + "). Check the platform before reposting.",
     );
+  if (res.status === 400 && url.endsWith("/messages") && process.env.POSTDOCK_SIMULATION === "1") {
+    const result = await res.json().catch(() => null);
+    if (result?.error?.code === "SIMULATED_RECIPIENT_REJECTION")
+      throw new RecipientRejectedError("The recipient rejected this private reply.");
+  }
   if (!res.ok)
     throw new ProviderRejectedError(
       "Provider returned HTTP " + res.status + ". Check account permissions and content.",
@@ -96,7 +103,7 @@ function result(id: unknown) {
   throw new InputError("Missing receipt. Check the platform before reposting.");
 }
 export type ProviderAccount = { externalId: string; token: string; graph: string };
-type PreparedPublication = (() => Promise<string>) & { instagramContainerId?: string };
+type PreparedPublication = ((participantId?: string) => Promise<string>) & { instagramContainerId?: string };
 
 export async function readInstagramContainerStatus(id: string, { graph, token }: ProviderAccount) {
   if (!/^\d{1,50}$/.test(id)) throw new InputError("Invalid Instagram container ID.");
@@ -110,7 +117,7 @@ export async function readInstagramContainerStatus(id: string, { graph, token }:
   throw new InputError("Could not verify the Instagram container status.");
 }
 
-async function sendDirect(post: Post, { externalId: user, token, graph }: ProviderAccount) {
+async function sendDirect(post: RichPost, { externalId: user, token, graph }: ProviderAccount, participantId?: string) {
   const { channel, kind, body, mediaUrl, commentId } = post;
   if (channel === "telegram") {
     const method = kind === "image" ? "sendPhoto" : kind === "video" ? "sendVideo" : "sendMessage";
@@ -146,10 +153,12 @@ async function sendDirect(post: Post, { externalId: user, token, graph }: Provid
     return result(
       (await api(graph + "/" + commentId + "/replies", token, json({ message: body }))).id,
     );
+  const message = post.richMessage ?? { text: body };
+  if (post.richMessage && post.richLinks) post.richMessage.cards = post.richLinks;
   const data = await api(
     graph + "/" + user + "/messages",
     token,
-    json({ recipient: { comment_id: commentId }, message: { text: body } }),
+    json({ recipient: participantId ? { id: participantId } : { comment_id: commentId }, message }),
   );
   return result(data.message_id);
 }
@@ -168,7 +177,7 @@ export function cancelPreparations(id: string) {
 export async function preparePublication(post: Post, account: ProviderAccount): Promise<PreparedPublication | undefined> {
   const { channel, kind } = post;
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
-    return () => sendDirect(post, account);
+    return (participantId) => sendDirect(post, account, participantId);
 
   const controller = new AbortController();
   preparations.set(controller, post.accountId);

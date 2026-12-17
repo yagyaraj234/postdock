@@ -3,6 +3,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 const local = globalThis.fetch;
+let followChecks = 0;
 function record(event) {
   appendFileSync(process.env.RECEIPTS, JSON.stringify(event) + "\n");
 }
@@ -40,12 +41,17 @@ globalThis.fetch = async (input, options = {}) => {
     if (
       path === "/v27.0/303/subscribed_apps" &&
       options.method === "POST" &&
-      body.get("subscribed_fields") === "comments"
+      ["comments", "comments,messages,messaging_postbacks"].includes(body.get("subscribed_fields"))
     ) {
       if (auth.endsWith("-unsubscribed")) return deny();
       record({ path });
       return json({ success: true });
     }
+    if (path === "/v27.0/303/subscribed_apps" && !body && auth.endsWith("-ads"))
+      return json({ data: [{
+        id: process.env.INSTAGRAM_APP_ID,
+        subscribed_fields: ["comments", "messages", "messaging_postbacks"],
+      }] });
     if (path === "/v27.0/303/media")
       return json({
         data: [{
@@ -172,6 +178,10 @@ globalThis.fetch = async (input, options = {}) => {
     if (path.endsWith("_publish") && body.get("creation_id") === "700") return json({ id: "701" });
   }
   if (host === "graph.instagram.com") {
+    if (url.searchParams.get("fields") === "is_user_follow_business" && !auth.endsWith("-202")) {
+      if (path.endsWith("/14101")) return json({ id: "14101", is_user_follow_business: followChecks++ ? true : undefined });
+      if (path.endsWith("/14102")) return json({ id: "14102", is_user_follow_business: true });
+    }
     if (path.endsWith("/10178") && url.searchParams.get("fields") === "id,owner,permalink")
       return json({ id: "10178", owner: { id: "101" } });
     const media = /\/(101|202)77$/.exec(path);
@@ -184,6 +194,10 @@ globalThis.fetch = async (input, options = {}) => {
         ({ name, values: [{ value: [12, 8, 0, 1, 2][i] }] })) });
     if (path.endsWith("/me") && url.searchParams.get("fields") === "followers_count")
       return json({ followers_count: 56 });
+    if (path.endsWith("/stories")) {
+      const id = auth.endsWith("-202") ? "202" : "101";
+      return json({ data: [{ id: id + "01", owner: { id }, timestamp: new Date(Date.now() - 60000).toISOString() }] });
+    }
     if (path.endsWith("/media")) {
       const user = path.split("/").at(-2);
       return json({
@@ -200,14 +214,27 @@ globalThis.fetch = async (input, options = {}) => {
     if (path.endsWith("/replies") || path.endsWith("/messages")) {
       const account = auth.endsWith("-202") ? "202" : "101";
       const { message, recipient } = JSON.parse(body);
+      if (recipient?.id && process.env.SIMULATE_FLOW_RATE_LIMIT === "1") return new Response(null, { status: 429 });
+      if (message?.attachment) {
+        const { type, data } = message.attachment;
+        message.attachment = { type, bytes: Buffer.from(data, "base64").length };
+      }
       record({ path, account, message, recipient });
+      if (message?.attachment?.type === "pdf" && process.env.SIMULATE_PDF_REJECTION === "1")
+        return deny();
       return json({ id: "301", message_id: "302" });
     }
     if (path.endsWith("/me")) {
-      const user_id = auth.endsWith("-202") ? "202" : "101";
+      const user_id = auth.endsWith("-404") ? "404" : auth.endsWith("-202") ? "202" : "101";
       return json({ user_id, username: "studio" + user_id });
     }
-    if (path.endsWith("/subscribed_apps") && body.get("subscribed_fields") === "comments")
+    if (path.endsWith("/subscribed_apps") && !body)
+      return json({ data: [{
+        id: process.env.INSTAGRAM_APP_ID,
+        subscribed_fields: auth.endsWith("-missing-comments") ? ["messages", "messaging_postbacks"]
+          : auth.endsWith("-404") ? ["comments"] : ["comments", "messages", "messaging_postbacks"],
+      }] });
+    if (path.endsWith("/subscribed_apps") && ["comments", "comments,messages,messaging_postbacks"].includes(body.get("subscribed_fields")))
       return json({ success: true });
   }
   return deny();

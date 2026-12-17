@@ -10,6 +10,7 @@ export type BatchRow = {
   kind: "text" | "video" | "image";
   mediaUrl: string;
   coverUrl: string;
+  flowVersionId?: string;
   filename?: string;
   error?: string;
 };
@@ -23,6 +24,7 @@ export function newRow(source?: BatchRow): BatchRow {
     kind: "text",
     time: "",
     ...source,
+    flowVersionId: undefined,
     requestId: crypto.randomUUID(),
     error: undefined,
   };
@@ -30,7 +32,7 @@ export function newRow(source?: BatchRow): BatchRow {
 
 export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "channel">[]) {
   const seen = new Set<string>();
-  return rows.map(({ accountId, time, body, kind, mediaUrl, coverUrl, requestId }, index) => {
+  return rows.map(({ accountId, time, body, kind, mediaUrl, coverUrl, requestId, flowVersionId }, index) => {
     const account = accounts.find((a) => a.id === accountId);
     const scheduled = new Date(time);
     const fail = (message: string): never => {
@@ -68,6 +70,7 @@ export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "c
       kind,
       mediaUrl: url,
       coverUrl: cover,
+      automation: flowVersionId ? { enabled: true as const, flowVersionId } : undefined,
       scheduledAt: scheduled.toISOString(),
     };
   });

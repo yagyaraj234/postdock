@@ -58,10 +58,10 @@ export async function change(action: string, input: unknown) {
   }
 }
 
-export async function media(id: string) {
+export async function media(id: string, thumbnails = false) {
   if (!(await signedIn())) return { error: "Session expired. Reload to sign in." };
   try {
-    return { items: await recentMedia(byId.parse({ id }).id) };
+    return { items: await recentMedia(byId.parse({ id }).id, thumbnails === true) };
   } catch (e) {
     return { error: explain(e) };
   }

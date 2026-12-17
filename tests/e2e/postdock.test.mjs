@@ -14,6 +14,28 @@ import { tsImport } from "tsx/esm/api";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
+import registerA04 from "./A04.mjs";
+import registerA05 from "./A05.mjs";
+import registerA06 from "./A06.mjs";
+import registerA09 from "./A09.mjs";
+import registerA07 from "./A07.mjs";
+import registerA13 from "./A13.mjs";
+import registerA12 from "./A12.mjs";
+import registerA15 from "./A15.mjs";
+import registerA21 from "./A21.mjs";
+import registerA11 from "./A11.mjs";
+import registerA22 from "./A22.mjs";
+import registerA19 from "./A19.mjs";
+import registerA18 from "./A18.mjs";
+import registerA16 from "./A16.mjs";
+import registerA14 from "./A14.mjs";
+import registerA20 from "./A20.mjs";
+import registerA23 from "./A23.mjs";
+import registerA27 from "./A27.mjs";
+import registerA17 from "./A17.mjs";
+import registerA26 from "./A26.mjs";
+import registerA25 from "./A25.mjs";
+import registerA24 from "./A24.mjs";
 import { resetDatabase, testDatabaseUrl } from "../database.mjs";
 
 const target = testDatabaseUrl(process.env.TEST_DATABASE_URL);
@@ -27,6 +49,8 @@ const environment = {
   NEXT_TELEMETRY_DISABLED: "1",
   NEXT_MANUAL_SIG_HANDLE: "true",
   DATABASE_URL: target.href,
+  POSTDOCK_SIMULATION: "1",
+  POSTDOCK_SIMULATE_STRICT_POLICY: "1",
   DIRECT_URL: target.href,
   APP_URL: base,
   OWNER_EMAIL: "owner@example.test",
@@ -138,6 +162,7 @@ async function call(name, args = {}) {
         "expiresAt",
         "externalId",
         "id",
+        ...(name === "list_accounts" && account.channel === "instagram" ? ["instagramCapabilities"] : []),
         "name",
         "refreshFailedAt",
       ]);
@@ -286,7 +311,37 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const replies = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(replies), ["cancel_post", "discard_media_upload", ...reads, "reconcile_instagram_publish", "recover_post_media", "save_post"]);
+  assert.deepEqual(await toolNames(replies), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "reconcile_instagram_publish", "recover_post_media", "save_post"]);
+  const flowAccount = { accountId: instagram.id };
+  const { flows: [offer] } = await call("manage_flow", {
+    ...flowAccount, action: "save", name: "Jobs", requestId: randomUUID(),
+    draft: {
+      version: 1, ...flowAccount, scope: { type: "attachment" },
+      trigger: { type: "any_comment" }, entry: "open",
+      nodes: [{ id: "open", type: "message", text: "Jobs" }], edges: [],
+    },
+  });
+  const { flows: [active] } = await call("manage_flow", {
+    ...flowAccount, action: "publish", id: offer.id, revision: offer.revision,
+  });
+  await call("manage_flow", {
+    ...flowAccount, action: "save", id: active.id, revision: active.revision, name: "Private rename",
+    draft: { ...active.active, nodes: [{ id: "open", type: "message", text: "Private replacement" }] },
+  });
+  const [choice] = await codexCall(replies, "list_flow_attachments", flowAccount);
+  assert.deepEqual(Object.keys(choice).sort(), ["flow", "flowVersionId"]);
+  assert.equal(choice.flowVersionId, active.activeVersionId);
+  assert.equal(choice.flow.nodes[0].text, "Jobs");
+  assert.ok(!("draft" in choice));
+  const attached = { ...reel, requestId: randomUUID(), automation: { enabled: true, flowVersionId: choice.flowVersionId } };
+  await assert.rejects(codexCall(codex, "save_post", attached), /Unrecognized/i);
+  await assert.rejects(codexCall(replies, "manage_flow", { ...flowAccount, action: "pause", id: active.id, revision: active.revision }), /not found/i);
+  const pending = await codexCall(replies, "save_post", attached);
+  assert.equal(pending.automation.state, "pending");
+  assert.equal((await codexCall(replies, "save_post", attached)).id, pending.id);
+  await assert.rejects(codexCall(replies, "save_post", {
+    ...attached, automation: { enabled: true, flowVersionId: randomUUID() },
+  }), /different post/i);
   const withReplies = { ...carousel, requestId: randomUUID(), automation };
   const scheduledWithReplies = await codexCall(replies, "save_post", withReplies);
   assert.deepEqual(scheduledWithReplies.automation, automation);
@@ -325,7 +380,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", ...reads, "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_audience", "manage_faq", "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -367,6 +422,8 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await stop();
   try {
     await start({ MCP_SCOPE: "full", MCP_ACCOUNT_IDS: account.id });
+    await assert.rejects(codexCall(replies, "list_flow_attachments", flowAccount), /outside MCP access/i);
+    await assert.rejects(codexCall(replies, "save_post", attached), /outside MCP access/i);
     await assert.rejects(codexCall(manage, setDm, publishedRule), /outside MCP access/i);
     assert.deepEqual(await codexCall(manage, "list_rules"), []);
     await stop();
@@ -1430,6 +1487,87 @@ test("the composer retains a changed destination when account reads recover", as
   assert.equal((await status(draft.id, "draft")).accountId, second.id);
 });
 
+test("Instagram capabilities reflect each profile’s own subscriptions", async (t) => {
+  const a = await connect("instagram", { token: secret() + "-404", externalId: "404" });
+  const b = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+  const page = await open(t);
+  await login(page);
+  await navigate(page, "Connected accounts");
+  for (const [profile, expected] of [[a, "Missing"], [b, "Simulated"]]) {
+    const account = row(page, profile.name);
+    await account.waitFor();
+    assert.equal(await account.getByText("Messaging capabilities").count(), 1);
+    await account.getByText("Messaging capabilities").click();
+    assert.match(await account.innerText(), new RegExp("Message subscription\\s+" + expected));
+  }
+});
+
+test("Instagram capabilities report missing comments after a successful subscription request", async () => {
+  const { instagramCapabilities } = await connect("instagram", { token: secret() + "-missing-comments" });
+  assert.equal(instagramCapabilities.comments, "Missing");
+  assert.equal(instagramCapabilities.messages, "Simulated");
+  assert.match(instagramCapabilities.recovery, /reconnect/);
+});
+
+test("Instagram capabilities keep strict and technical clearance separate without direct fallback", async () => {
+  const account = await connect("instagram", { token: secret() + "-404", externalId: "404" });
+  await assert.rejects(call("save_rule", {
+    requestId: randomUUID(), accountId: account.id, keyword: "city", dm: "Offer",
+    mediaId: "40477", enabled: true, strict: true,
+  }), /strict/);
+  assert.deepEqual(await call("list_rules"), []);
+  assert.deepEqual(deliveries(), []);
+  assert.equal(account.instagramCapabilities.followLookup, "Unavailable");
+  assert.equal(account.instagramCapabilities.strictPolicy, "Unverified");
+});
+
+test("Instagram capabilities keep technical follow support without granting strict policy clearance", async () => {
+  const { instagramCapabilities: initial } = await connect("instagram");
+  assert.equal(initial.strictPolicy, "Simulated");
+  await stop();
+  try {
+    await start({ POSTDOCK_SIMULATE_STRICT_POLICY: "" });
+    const [{ instagramCapabilities: saved }] = await call("list_accounts");
+    assert.equal(saved.followLookup, "Simulated");
+    assert.equal(saved.strictPolicy, "Unverified");
+  } finally {
+    await stop();
+    await start();
+  }
+});
+
+test("Instagram capabilities keep dated simulated evidence after a restart", async () => {
+  const { instagramCapabilities: initial } = await connect("instagram");
+  await stop();
+  try {
+    await start({ POSTDOCK_SIMULATION: "" });
+    const [{ instagramCapabilities: saved }] = await call("list_accounts");
+    assert.equal(saved.login, "Instagram Login");
+    assert.match(saved.checkedAt ?? "", /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal(saved.checkedAt, initial.checkedAt);
+    assert.equal(saved.messages, "Simulated");
+    assert.equal(saved.strictPolicy, "Unverified");
+  } finally {
+    await stop();
+    await start();
+  }
+});
+
+test("Instagram capabilities explain recovery after disconnect without affecting another profile", async () => {
+  const account = await connect("instagram");
+  const other = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+  await call("disconnect_account", { id: account.id });
+  const [a, b] = await call("list_accounts");
+  assert.equal(a.instagramCapabilities.textOpener, "Unavailable");
+  assert.match(a.instagramCapabilities.recovery, /reconnect.*Connected accounts/i);
+  assert.deepEqual(other.instagramCapabilities, b.instagramCapabilities);
+  const rule = await call("save_rule", {
+    requestId: randomUUID(), accountId: b.id, mediaId: "20277",
+    enabled: true, dm: "Direct offer", keyword: "city",
+  });
+  assert.equal(rule.enabled, true);
+});
+
 test("Connected accounts lists profiles and chats, with filters and separate history", async (t) => {
   const page = await open(t);
   const profile = await connect("instagram");
@@ -1438,8 +1576,8 @@ test("Connected accounts lists profiles and chats, with filters and separate his
   await login(page);
   await navigate(page, "Connected accounts");
   const rows = page.locator("main tbody tr");
-  assert.equal(await rows.count(), 3);
   await row(page, profile.name).getByText("Instagram", { exact: true }).waitFor();
+  assert.equal(await rows.count(), 3);
   await pick(page, "Filter by platform", "Telegram");
   assert.equal(await rows.count(), 2);
   const search = page.getByLabel("Search accounts");
@@ -3261,9 +3399,14 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "discard_media_upload",
     "disconnect_account",
     "list_accounts",
+    "list_flow_attachments",
     "list_instagram_media",
     "list_posts",
     "list_rules",
+    "manage_audience",
+    "manage_faq",
+    "manage_flow",
+    "preview_flow",
     "reconcile_instagram_publish",
     "recover_post_media",
     "save_post",
@@ -4027,3 +4170,30 @@ test("beta route is unavailable when the invite secret is unset", async () => {
     await start();
   }
 });
+
+const flowFixtures = {
+  open, login, navigate, connect, click, field, pick, call, webhook, event,
+  deliveries, stop, start, eventually, base, environment, secret,
+};
+registerA04(flowFixtures);
+registerA05(flowFixtures);
+registerA06(flowFixtures);
+registerA09(flowFixtures);
+registerA07(flowFixtures);
+registerA13(flowFixtures);
+registerA12(flowFixtures);
+registerA15(flowFixtures);
+registerA21(flowFixtures);
+registerA11(flowFixtures);
+registerA22(flowFixtures);
+registerA19(flowFixtures);
+registerA18(flowFixtures);
+registerA16(flowFixtures);
+registerA14(flowFixtures);
+registerA20(flowFixtures);
+registerA23(flowFixtures);
+registerA27(flowFixtures);
+registerA17(flowFixtures);
+registerA26(flowFixtures);
+registerA25(flowFixtures);
+registerA24(flowFixtures);

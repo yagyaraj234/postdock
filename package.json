@@ -12,7 +12,7 @@
     "start": "NEXT_MANUAL_SIG_HANDLE=true next start -p ${PORT:-3467}",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts && if [ -n \"$TEST_DATABASE_URL\" ]; then tsx --test --test-concurrency=1 tests/flows/*.test.ts; fi",
     "typecheck": "tsc --noEmit",
     "test:e2e": "node --test tests/e2e/*.test.mjs"
   },
@@ -32,6 +32,7 @@
     "react": "^19.3.1",
     "react-day-picker": "^10.0.2",
     "react-dom": "^19.3.1",
+    "sharp": "0.35.6",
     "simple-icons": "^16.40.0",
     "sonner": "^2.0.8",
     "tsx": "^4.23.15",

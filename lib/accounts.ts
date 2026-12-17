@@ -1,13 +1,79 @@
 import { and, eq, gt, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
+import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import { z } from "zod";
-import { accounts, accountFields, rules, posts } from "./schema";
+import { accounts, accountFields, rules, flows, flowRuns, posts, formExports } from "./schema";
 import { db } from "./db";
 import { credentialIdentity, InputError, seal, open } from "./security";
 import { api, cancelPreparations, facebookGraph, instagram, threads, telegram, json } from "./providers";
 import { channels, type Channel } from "./channels";
 
-export function listAccounts() {
-  return db.select(accountFields).from(accounts).orderBy(accounts.name);
+const capabilityFields = {
+  ...accountFields,
+  unified: sql<boolean>`${accounts.instagramConfigId} is not null`,
+  evidence: accounts.instagramEvidence,
+};
+
+export function instagramSimulation() {
+  if (process.env.POSTDOCK_SIMULATION !== "1") return false;
+  const database = process.env.DATABASE_URL ?? "";
+  const app = process.env.APP_URL ?? "";
+  if (!URL.canParse(database) || !URL.canParse(app) || /[?#]/.test(database)) return false;
+  const dbUrl = new URL(database);
+  const loopback = ["127.0.0.1", "localhost", "[::1]"];
+  return ["postgres:", "postgresql:"].includes(dbUrl.protocol)
+    && dbUrl.pathname === "/postdock_test" && loopback.includes(dbUrl.hostname)
+    && loopback.includes(new URL(app).hostname);
+}
+
+function capabilities({ unified, evidence, connected, expiresAt, refreshFailedAt }: SelectResultFields<typeof capabilityFields>) {
+  const inactive = !connected || !!refreshFailedAt || (expiresAt !== null && expiresAt <= new Date());
+  const subscription = (subscribed?: boolean) => inactive ? "Unavailable" : subscribed === undefined ? "Unverified"
+    : !subscribed ? "Missing" : evidence?.simulated ? "Simulated" : "Verified";
+  // A subscription alone does not establish provider support or policy approval.
+  const simulated = !inactive && evidence?.simulated && instagramSimulation();
+  const messaging = inactive || !evidence?.messages ? "Unavailable" : simulated ? "Simulated" : "Unverified";
+  return {
+    recovery: inactive || !evidence?.comments || !evidence?.messages || !evidence?.postbacks
+      ? "Check app subscriptions and reconnect in Connected accounts." : null,
+    checkedAt: evidence?.checkedAt ?? null,
+    login: unified ? "Unified Login" : "Instagram Login",
+    comments: subscription(evidence?.comments),
+    messages: subscription(evidence?.messages),
+    postbacks: subscription(evidence?.postbacks),
+    textOpener: inactive ? "Unavailable" : simulated ? "Simulated" : "Unverified",
+    buttonOpener: evidence?.postbacks ? messaging : "Unavailable",
+    typedReplies: messaging,
+    consent: messaging,
+    followLookup: messaging,
+    strictPolicy: simulated && evidence?.messages && process.env.POSTDOCK_SIMULATE_STRICT_POLICY === "1"
+      ? "Simulated" : "Unverified",
+    media: messaging,
+    rejection: messaging,
+  };
+}
+export type InstagramCapabilities = ReturnType<typeof capabilities>;
+
+export async function requireInstagramCapabilities(
+  accountId: string,
+  required: readonly Exclude<keyof InstagramCapabilities, "login" | "checkedAt" | "recovery">[],
+  tx: Pick<typeof db, "select"> = db,
+) {
+  const [row] = await tx.select(capabilityFields).from(accounts)
+    .where(accountCondition(accountId, "instagram")).for("share");
+  if (!row) throw new InputError(inactiveAccount);
+  const status = capabilities(row);
+  for (const key of required) {
+    if (status[key] !== "Verified" && !(status[key] === "Simulated" && instagramSimulation()))
+      throw new InputError(`Instagram ${key} is unavailable. Check messaging capabilities in Connected accounts.`);
+  }
+}
+
+export async function listAccounts() {
+  const rows = await db.select(capabilityFields).from(accounts).orderBy(accounts.name);
+  return rows.map((account) => {
+    const { unified, evidence, ...row } = account;
+    return row.channel === "instagram" ? { ...row, instagramCapabilities: capabilities(account) } : row;
+  });
 }
 export function activeCredential() {
   return and(
@@ -71,6 +137,7 @@ export async function connect(
   const { channel, token, chatId } = connection.parse(input);
   const instagramConfigId = channel === "instagram" ? process.env.INSTAGRAM_CONFIG_ID || null : null;
   let externalId: string, name: string;
+  let instagramEvidence: typeof accounts.$inferSelect.instagramEvidence = null;
   if (channel === "telegram") {
     if (!chatId || !/^\d+:[\w-]+$/.test(token))
       throw new InputError("Enter a bot token and chat ID or @channel.");
@@ -109,10 +176,24 @@ export async function connect(
     if (ig && process.env.INSTAGRAM_APP_SECRET) {
       const result = await api(graph + "/" + externalId + "/subscribed_apps", token, {
         method: "POST",
-        body: new URLSearchParams({ subscribed_fields: "comments" }),
+        body: new URLSearchParams({
+          subscribed_fields: instagramSimulation() ? "comments,messages,messaging_postbacks" : "comments",
+        }),
       }).catch(() => null);
       if (result?.success !== true)
         throw new InstagramConnectError("subscription", "Check the Instagram comments webhook in Meta.");
+      const appId = process.env.INSTAGRAM_APP_ID;
+      const subscriptions = appId && await api(graph + "/" + externalId + "/subscribed_apps", token)
+        .catch(() => null);
+      const fields = Array.isArray(subscriptions?.data)
+        ? subscriptions.data.find((app: { id?: string }) => app?.id === appId)?.subscribed_fields : null;
+      instagramEvidence = {
+        checkedAt: new Date().toISOString(),
+        simulated: instagramSimulation(),
+        comments: Array.isArray(fields) ? fields.includes("comments") : undefined,
+        messages: Array.isArray(fields) ? fields.includes("messages") : undefined,
+        postbacks: Array.isArray(fields) ? fields.includes("messaging_postbacks") : undefined,
+      };
     }
   }
   if (!externalId || !name || !/^[\w-]+$/.test(externalId))
@@ -121,6 +202,7 @@ export async function connect(
   const data = {
     name,
     instagramConfigId,
+    instagramEvidence,
     token: seal(token, identity.access),
     refreshToken:
       channel === "linkedin" && refreshToken
@@ -187,6 +269,13 @@ async function cancelAccount(id: string) {
       .update(rules)
       .set({ enabled: false, revision: sql`${rules.revision} + 1` })
       .where(eq(rules.accountId, id));
+    await tx.update(flows)
+      .set({ enabled: false, enabledAt: null, revision: sql`${flows.revision} + 1`, updatedAt: new Date() })
+      .where(eq(flows.accountId, id));
+    await tx.update(flowRuns).set({ status: "canceled", updatedAt: new Date() })
+      .where(and(eq(flowRuns.accountId, id), inArray(flowRuns.status, ["queued", "waiting"])));
+    await tx.update(formExports).set({ status: "canceled", pending: null, due: null })
+      .where(and(eq(formExports.accountId, id), isNotNull(formExports.pending)));
     const dispatchedInstagram = and(
       eq(posts.channel, "instagram"), inArray(posts.kind, ["image", "video", "carousel"]),
       eq(posts.status, "sending"), isNotNull(posts.instagramContainerId), isNotNull(posts.instagramPublishStartedAt),
@@ -208,10 +297,11 @@ async function cancelAccount(id: string) {
   });
 }
 
-export async function recentMedia(accountId: string) {
+export async function recentMedia(accountId: string, thumbnails = false) {
   const account = await activeAccount(accountId, "instagram");
   const response = await api(
-    account.graph + "/" + account.externalId + "/media?fields=id,caption,permalink,timestamp&limit=25",
+    account.graph + "/" + account.externalId + "/media?fields=id,caption,permalink,timestamp" +
+      (thumbnails ? ",media_type,thumbnail_url,media_url" : "") + "&limit=25",
     account.token,
   );
   return z
@@ -221,9 +311,16 @@ export async function recentMedia(accountId: string) {
         caption: z.string().optional(),
         permalink: z.string(),
         timestamp: z.string(),
+        media_type: z.string().optional(),
+        thumbnail_url: z.string().optional(),
+        media_url: z.string().optional(),
       }),
     )
-    .parse(response.data);
+    .parse(response.data)
+    .map(({ media_type, thumbnail_url, media_url, ...item }) => ({
+      ...item,
+      thumbnail: thumbnails ? thumbnail_url ?? (media_type !== "VIDEO" ? media_url : undefined) : undefined,
+    }));
 }
 
 export async function verifyInstagramMedia(accountId: string, mediaId: string) {

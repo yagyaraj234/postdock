@@ -1,0 +1,1 @@
+ALTER TABLE "flows" ADD COLUMN "copy_reviewed_revision" integer;

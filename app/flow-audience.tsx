@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { audienceFields, type Question } from "../lib/flow";
 import type { reviewAnswers } from "../lib/flow-audience";
 import type { Account } from "../lib/schema";
+import { FormExports } from "./flow-exports";
 import { audienceAction } from "./audience-actions";
 
 export function AudienceField({ field, change }: { field: Question["field"]; change: (field: Question["field"]) => void }) {
@@ -103,6 +104,7 @@ export function PrivateAudience({ account }: { account: Account }) {
             </> : <Button variant="outline" onClick={() => setErase(row.reference)}>Erase contact</Button>}
           </div>)}
         </fieldset>
+        {open && <FormExports accountId={accountId} field={field} rows={rows} />}
       </DialogContent>
     </Dialog>
   </>;

@@ -1,5 +1,5 @@
-import { createHmac } from "node:crypto";
-import { and, eq, gt, lte } from "drizzle-orm";
+import { createHash, createHmac } from "node:crypto";
+import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
 import { requireAccount } from "./accounts";
@@ -115,6 +115,7 @@ export async function reviewAnswers(accountId: string, field: Question["field"],
     await requireAccount(accountId, "instagram", tx, { allowInactive: true });
     const rows = await matchingAnswers(tx, accountId, field, value);
     return rows.map(row => ({
+      exportRef: createHash("sha256").update(row.value).digest("hex"),
       value: open(row.value, binding(row, field, row.purpose)),
       purpose: row.purpose, expiresAt: row.expiresAt,
       label: "Contact " + createHmac("sha256", process.env.ACCOUNT_KEY!)
@@ -122,4 +123,18 @@ export async function reviewAnswers(accountId: string, field: Question["field"],
       reference: seal(row.value, "erase:" + accountId),
     }));
   });
+}
+
+// Retry by fingerprint of the randomized ciphertext. Never copy a lead into the pending job.
+export async function reviewedAnswer(tx: FlowTransaction, accountId: string, field: string, purpose: string, reference: string) {
+  const [row] = await tx.select().from(answers).where(and(eq(answers.accountId, accountId), eq(answers.field, field),
+    eq(answers.purpose, purpose), eq(answers.pending, ""), gt(answers.expiresAt, new Date()),
+    sql`encode(sha256(convert_to(${answers.value}, 'UTF8')), 'hex') = ${reference}`,
+  )).for("share");
+  if (!row) throw new InputError("Review the current answer and match its field and purpose.");
+  try {
+    return open(row.value, binding(row, field, purpose));
+  } catch {
+    throw new InputError("Review the current answer and match its field and purpose.");
+  }
 }

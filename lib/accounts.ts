@@ -1,7 +1,7 @@
 import { and, eq, gt, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import { z } from "zod";
-import { accounts, accountFields, rules, flows, flowRuns, posts } from "./schema";
+import { accounts, accountFields, rules, flows, flowRuns, posts, formExports } from "./schema";
 import { db } from "./db";
 import { credentialIdentity, InputError, seal, open } from "./security";
 import { api, cancelPreparations, facebookGraph, instagram, threads, telegram, json } from "./providers";
@@ -274,6 +274,8 @@ async function cancelAccount(id: string) {
       .where(eq(flows.accountId, id));
     await tx.update(flowRuns).set({ status: "canceled", updatedAt: new Date() })
       .where(and(eq(flowRuns.accountId, id), inArray(flowRuns.status, ["queued", "waiting"])));
+    await tx.update(formExports).set({ status: "canceled", pending: null, due: null })
+      .where(and(eq(formExports.accountId, id), isNotNull(formExports.pending)));
     const dispatchedInstagram = and(
       eq(posts.channel, "instagram"), inArray(posts.kind, ["image", "video", "carousel"]),
       eq(posts.status, "sending"), isNotNull(posts.instagramContainerId), isNotNull(posts.instagramPublishStartedAt),

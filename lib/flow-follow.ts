@@ -43,6 +43,17 @@ export async function checkFollow({ run, flow }: Awaited<ReturnType<typeof nextF
     if (!live) return;
     const expired = +live.expiresAt <= Date.now();
     const checks = Number(live.state.checks) + 1;
+    // Keep aggregate history when a retry replaces the last result or a new gate resets checks.
+    const outcome = expired || !permitted ? "unsupported" : result;
+    const wasNegative = live.state.lastKnownFollow === "no";
+    live.state = {
+      ...live.state,
+      totalChecks: Number(live.state.totalChecks ?? live.state.checks) + 1,
+      unknownChecks: Number(live.state.unknownChecks ?? 0) + Number(outcome === "unknown"),
+      unavailableChecks: Number(live.state.unavailableChecks ?? 0) + Number(outcome === "unsupported"),
+      confirmedChanges: Number(live.state.confirmedChanges ?? 0) + Number(wasNegative && outcome === "yes"),
+      lastKnownFollow: outcome === "yes" || outcome === "no" ? outcome : live.state.lastKnownFollow,
+    };
     if (expired || !permitted) {
       await tx.update(flowRuns).set({
         status: expired ? "expired" : "waiting", updatedAt: new Date(),

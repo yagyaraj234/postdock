@@ -149,7 +149,7 @@ export async function POST(req: Request) {
   );
   if (manageReplies) tool(
     "manage_flow",
-    "Manage Instagram flows for one account. Copy with source accountId, id, revision, destinationId, name and fresh requestId. Save the new target and links, then explicitly review them with action review, destination accountId, id and revision. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause, archive or restore disabled. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused.",
+    "Manage Instagram flows for one account. Copy with source accountId, id, revision, destinationId, name and fresh requestId. Save the new target and links, then explicitly review them with action review, destination accountId, id and revision. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause, archive or restore disabled. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused. Use report with optional id, versionId, mediaId, from and through (inclusive UTC start dates) for outcomes and estimated clicks per eligible person.",
     flowCommand.extend({ accountId, destinationId: accountId.optional() }),
     manageFlow,
   );

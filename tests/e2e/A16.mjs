@@ -208,7 +208,11 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
     const page = await open(t);
     await login(page);
     const library = base + "/api/flow-media?accountId=" + profile.id;
+    const video = await readFile(new URL("./fixtures/red-frame.mp4", import.meta.url));
+    const truncated = Buffer.concat([video.subarray(0, video.indexOf("mdat") - 4), Buffer.from("\x00\x00\x00\x09mdatx")]);
     const corrupt = [
+      ["application/pdf", pdf.buffer.toString().replace("/Root 1", "/Root 99")],
+      ["video/mp4", truncated],
       ["application/pdf", "%PDF-1.4\nnot a PDF\n%%EOF"],
       ["image/png", "\x89PNG\r\n\x1a\nIHDRIEND"],
       ["image/jpeg", "\xff\xd8\xffnot a real image\xff\xd9"],
@@ -222,7 +226,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
       });
       statuses.push(response.status());
     }
-    assert.deepEqual(statuses, [415, 415, 415, 415, 415]);
+    assert.deepEqual(statuses, [415, 415, 415, 415, 415, 415, 415]);
     assert.deepEqual(await (await page.request.get(library)).json(), []);
   });
 }

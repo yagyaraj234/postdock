@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,41 +21,34 @@ const lifetime = 30 * 86400000;
 const maxBytes = 8 * 1024 * 1024;
 const directory = (accountId: string) => join(/* turbopackIgnore: true */ process.env.MEDIA_DIR || ".postdock-media", "flows", accountId);
 
-function video(file: Buffer) {
-  function box(data: Buffer, name: string): Buffer | undefined {
-    for (let i = 0; i + 8 <= data.length;) {
-      const size = data.readUInt32BE(i);
-      if (size < 8 || i + size > data.length) return;
-      if (data.toString("latin1", i + 4, i + 8) === name) return data.subarray(i + 8, i + size);
-      i += size;
-    }
-  }
-  const movie = box(file, "moov");
-  const track = movie && box(movie, "trak");
-  const media = track && box(track, "mdia");
-  return media && box(media, "hdlr")?.toString("latin1", 8, 12) === "vide" &&
-    box(media, "minf")?.includes("stsd") && box(file, "mdat")?.length;
+// Only the checked bytes are persisted. Subsequent reads verify the account-bound digest.
+async function decodes(file: Buffer, mime: string) {
+  if (mime.startsWith("image/"))
+    return !!await sharp(file, { limitInputPixels: 25000000 }).resize(1).toBuffer().catch(() => null);
+  const pdf = mime === "application/pdf";
+  const video = mime === "video/mp4";
+  const args = pdf ? ["-"] : [
+    "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "pipe",
+    "-f", video ? "mov" : "wav", "-i", "pipe:0", "-map", video ? "0:v:0" : "0:a:0",
+    "-abort_on", "empty_output", "-f", "null", "-",
+  ];
+  return new Promise<boolean>(resolve => {
+    const child = execFile(pdf ? "pdfinfo" : "ffmpeg", args, {
+      env: { PATH: process.env.PATH, NODE_ENV: process.env.NODE_ENV, LC_ALL: "C" },
+      encoding: "utf8", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 16384,
+    }, (error, output, warnings) => resolve(!error && !warnings && (!pdf || /^Pages:\s+[1-9]\d*$/m.test(output))));
+    child.stdin!.on("error", () => resolve(false)).end(file);
+  });
 }
 
 function format(file: Buffer) {
   if (file.length < 16) return;
   if (matchesMediaHeader(file, "image/png")) return "image/png";
   if (matchesMediaHeader(file, "image/jpeg")) return "image/jpeg";
-  if (file.toString("latin1", 0, 5) === "%PDF-") {
-    const pdf = file.toString("latin1");
-    const offset = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(pdf.slice(-1024))?.[1];
-    if (offset && pdf.startsWith("xref", Number(offset)) && /\/Type\s*\/Catalog\b/.test(pdf)
-      && /\/Type\s*\/Page\b/.test(pdf) && /\/Root\s+\d+\s+\d+\s+R/.test(pdf.slice(Number(offset)))) return "application/pdf";
-  }
-  if (matchesMediaHeader(file, "video/mp4") && video(file)) return "video/mp4";
-  if (file.length > 44 && file.toString("latin1", 0, 4) === "RIFF" && file.readUInt32LE(4) === file.length - 8 &&
-      file.toString("latin1", 8, 16) === "WAVEfmt " && file.readUInt32LE(16) === 16 && file.readUInt16LE(20) === 1) {
-    const frame = file.readUInt16LE(22) * file.readUInt16LE(34) / 8;
-    const rate = file.readUInt32LE(24);
-    if (frame && rate && file.readUInt16LE(32) === frame && file.readUInt32LE(28) === rate * frame &&
-        file.toString("latin1", 36, 40) === "data" && file.readUInt32LE(40) === file.length - 44 &&
-        (file.length - 44) % frame === 0) return "audio/wav";
-  }
+  if (file.toString("latin1", 0, 5) === "%PDF-" && file.subarray(-1024).includes("%%EOF")) return "application/pdf";
+  if (matchesMediaHeader(file, "video/mp4")) return "video/mp4";
+  if (file.toString("latin1", 0, 4) === "RIFF" && file.readUInt32LE(4) === file.length - 8 &&
+      file.toString("latin1", 8, 12) === "WAVE") return "audio/wav";
 }
 
 const kind = (mime: string) => mime === "application/pdf" ? "pdf" : mime.split("/")[0];
@@ -105,8 +99,7 @@ export async function uploadAsset(req: Request, accountId: string) {
   }
   const file = Buffer.concat(chunks);
   const mime = format(file);
-  if (!mime || mime !== req.headers.get("content-type") ||
-      (mime.startsWith("image/") && !await sharp(file, { limitInputPixels: 25000000 }).resize(1).toBuffer().catch(() => null)))
+  if (!mime || mime !== req.headers.get("content-type") || !await decodes(file, mime))
     return new Response("Choose a valid JPEG, PNG, WAV, MP4 or PDF.", { status: 415 });
   const type = kind(mime);
   const assetId = Date.now() + "-" + digest(accountId, file) + "." + type;

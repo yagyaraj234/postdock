@@ -166,6 +166,29 @@ test("strict follow checks cannot release the offer through a negative or unknow
   await assert.rejects(preview("prompt", "stop", prompt, [{ from: "prompt", exit: "next", to: "offer" }]), /check.*no/i);
 });
 
+for (const source of ["offer", "second check"]) {
+  test(`a strict follow prompt cannot also be reached from the ${source}`, async () => {
+    const { id: accountId } = await profile();
+    const flow = conversation(accountId);
+    const check = { id: "check", type: "follow", strict: true };
+    const nodes = [...flow.nodes, check, { id: "stop", type: "end" },
+      { id: "prompt", type: "message", text: "Follow and reply again." }];
+    const edges = [
+      flow.edges[0], { from: "response", exit: "reply", to: "check" },
+      { from: "check", exit: "yes", to: "offer" }, { from: "check", exit: "no", to: "prompt" },
+      { from: "check", exit: "unknown", to: "stop" },
+    ];
+    if (source === "offer") edges.push({ from: "offer", exit: "next", to: "prompt" });
+    else {
+      nodes.push({ ...check, id: "second" });
+      edges.push({ from: "offer", exit: "next", to: "second" },
+        { from: "second", exit: "yes", to: "stop" }, { from: "second", exit: "no", to: "prompt" },
+        { from: "second", exit: "unknown", to: "stop" });
+    }
+    await assert.rejects(call("preview_flow", { accountId, flow: { ...flow, nodes, edges } }), /check.*no/i);
+  });
+}
+
 test("opener preview renders the reviewed labels and links without URL.parse", async () => {
   const { id: accountId } = await profile();
   const flow = direct(accountId);

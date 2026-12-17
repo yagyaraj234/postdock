@@ -59,7 +59,7 @@ export function listFlows(accountId: string, tx: Reader = db, id?: string) {
     nextMediaId, draft: flows.draft, activeVersionId: flows.activeVersionId, active: flowVersions.flow,
     enabled: flows.enabled, archivedAt: flows.archivedAt, updatedAt: flows.updatedAt,
   }).from(flows).leftJoin(flowVersions, eq(flows.activeVersionId, flowVersions.id))
-    .where(and(eq(flows.accountId, accountId), id ? eq(flows.id, id) : undefined))
+    .where(and(isNull(flows.faq), eq(flows.accountId, accountId), id ? eq(flows.id, id) : undefined))
     .orderBy(desc(flows.updatedAt));
 }
 export type StoredFlow = Awaited<ReturnType<typeof listFlows>>[number];
@@ -70,7 +70,7 @@ export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: 
     id: flows.id, versionId: flowVersions.id, name: flows.name, flow: flowVersions.flow,
     nextMediaId, createdAt: flowVersions.createdAt,
   }).from(flows).innerJoin(flowVersions, eq(flows.activeVersionId, flowVersions.id))
-    .where(and(eq(flows.accountId, accountId), eq(flows.enabled, true), isNull(flows.archivedAt),
+    .where(and(isNull(flows.faq), eq(flows.accountId, accountId), eq(flows.enabled, true), isNull(flows.archivedAt),
       occurredAt ? lte(flows.enabledAt, occurredAt) : undefined))
     .orderBy(desc(flowVersions.createdAt), desc(flows.id)).for("share", { of: flows });
 }
@@ -146,7 +146,7 @@ export async function manageFlow(input: FlowCommand) {
   return db.transaction(async (tx) => {
     await requireAccount(accountId, "instagram", tx, { allowInactive: true });
     const changed = { revision: sql`${flows.revision} + 1`, updatedAt: new Date() };
-    const target = and(eq(flows.accountId, accountId), id ? eq(flows.id, id) : undefined,
+    const target = and(isNull(flows.faq), eq(flows.accountId, accountId), id ? eq(flows.id, id) : undefined,
       revision ? eq(flows.revision, revision) : undefined,
       action === "restore" ? isNotNull(flows.archivedAt) : isNull(flows.archivedAt));
     if (action === "copy" || (action === "save" && !id)) {

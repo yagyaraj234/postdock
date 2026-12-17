@@ -64,6 +64,14 @@ export type Account = SelectResultFields<typeof accountFields> & {
 };
 const time = (name: string) => timestamp(name, { withTimezone: true });
 
+export type FaqDocument = {
+  question: string;
+  source: string;
+  language: string;
+  tone: "direct" | "friendly";
+  expiresAt: string;
+};
+
 export const flows = pgTable("flows", {
   id: uuid().defaultRandom().primaryKey(),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
@@ -72,6 +80,7 @@ export const flows = pgTable("flows", {
   name: text().notNull(),
   revision: integer().default(1).notNull(),
   draft: jsonb().$type<Flow>().notNull(),
+  faq: jsonb().$type<{ draft: FaqDocument; approved?: FaqDocument }>(),
   copyReviewedRevision: integer("copy_reviewed_revision"),
   activeVersionId: uuid("active_version_id"),
   enabled: boolean().default(false).notNull(),

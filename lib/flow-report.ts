@@ -1,5 +1,5 @@
 import { alias } from "drizzle-orm/pg-core";
-import { and, count, countDistinct, eq, inArray, sql } from "drizzle-orm";
+import { and, count, countDistinct, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { reminderNode } from "./flow-reminders";
 import { InputError } from "./security";
@@ -106,7 +106,7 @@ export async function flowReport(accountId: string, filters: z.infer<typeof repo
     estimatedClicks: sql`coalesce(sum(${events.click}), 0)`.mapWith(Number),
     estimatedClickers: sql`count(distinct ${runs.participantId}) filter (where ${events.click} > 0)`.mapWith(Number),
   }).from(runs).innerJoin(flowVersions, eq(flowVersions.id, runs.versionId))
-    .innerJoin(flows, eq(flows.id, flowVersions.flowId))
+    .innerJoin(flows, and(eq(flows.id, flowVersions.flowId), isNull(flows.faq)))
     .leftJoin(receipts, eq(receipts.runId, runs.id)).leftJoin(events, eq(events.runId, runs.id))
     .groupBy(flows.id, flowVersions.revision, runs.versionId, runs.mediaId)
     .orderBy(sql`max(${runs.createdAt}) desc`);

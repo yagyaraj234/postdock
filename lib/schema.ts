@@ -25,6 +25,12 @@ export const accounts = pgTable(
     token: text(),
     refreshToken: text("refresh_token"),
     instagramConfigId: text("instagram_config_id"),
+    instagramEvidence: jsonb("instagram_evidence").$type<{
+      checkedAt: string;
+      simulated: boolean;
+      messages?: boolean;
+      postbacks?: boolean;
+    }>(),
     initialFollowers: integer("initial_followers"),
     followersSince: timestamp("followers_since", { withTimezone: true }),
     refreshFailedAt: timestamp("refresh_failed_at", { withTimezone: true }),
@@ -41,7 +47,9 @@ export const accountFields = {
   refreshFailedAt: accounts.refreshFailedAt,
   connected: sql<boolean>`${accounts.token} is not null`,
 };
-export type Account = SelectResultFields<typeof accountFields>;
+export type Account = SelectResultFields<typeof accountFields> & {
+  instagramCapabilities?: import("./accounts").InstagramCapabilities;
+};
 const time = (name: string) => timestamp(name, { withTimezone: true });
 export const instagramContainerStates = ["PUBLISHED", "FINISHED", "IN_PROGRESS", "EXPIRED", "ERROR"] as const;
 export const posts = pgTable(

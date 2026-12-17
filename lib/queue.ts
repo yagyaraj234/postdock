@@ -1,3 +1,4 @@
+import { scanDelay } from "./flow-branches";
 import { scanExports } from "./flow-exports";
 import { purgeExpiredAnswers } from "./flow-audience";
 import { purgePacing } from "./flow-pacing";
@@ -104,6 +105,8 @@ async function scan() {
     if (pacingExpiry !== undefined) delay = Math.min(delay ?? Infinity, Math.max(0, pacingExpiry));
     const free = 4 - queue.active.size;
     if (queue.stopping) return;
+    const wakeAt = await scanDelay();
+    if (wakeAt !== undefined) delay = Math.min(delay ?? Infinity, Math.max(0, wakeAt - Date.now()));
     const follow = queue.follow ? undefined : await nextFollow();
     if (queue.stopping) return;
     if (follow) {

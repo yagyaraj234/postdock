@@ -10,7 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { exits, validateFlow, type Flow, type FlowNode } from "@/lib/flow";
 
-const titles = { question: "Question", message: "Message", wait: "Wait for reply", follow: "Follow check", end: "End" };
+const titles = { condition: "Condition", split: "Weighted split", delay: "Delay", question: "Question", message: "Message", wait: "Wait for reply", follow: "Follow check", end: "End" };
 function label(node: FlowNode) {
   return titles[node.type] + " · " + node.id;
 }
@@ -75,6 +75,9 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
     let id: string = type;
     for (let i = 2; flow.nodes.some((n) => n.id === id); i++) id = type + i;
     const step: FlowNode = type === "message" ? { id, type, text: "" } :
+      type === "condition" ? { id, type, field: "city", purpose: "", operator: "equals", value: "" } :
+      type === "split" ? { id, type, a: 50, b: 50 } :
+      type === "delay" ? { id, type, minutes: 10 } :
       type === "question" ? { id, type, field: "email", purpose: "" } :
       type === "follow" ? { id, type, strict: false } : { id, type };
     onChange({ ...flow, nodes: [...flow.nodes, step] });

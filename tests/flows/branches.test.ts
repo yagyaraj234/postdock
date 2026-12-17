@@ -82,6 +82,13 @@ test("a consented choice routes only for the same purpose, including on repeat s
   const { steps } = await preview("Offer");
   assert.equal(steps.at(-1).text, "yes offer");
   assert.doesNotMatch(JSON.stringify(steps), /Delhi/);
+  const answer = (choice: string) => call("preview_flow", { accountId, scenario: {
+    mediaId: "24477", comment: "link", events: [{ type: "reply" }, { type: "answered", choice }],
+  } });
+  const answered = await answer("Delhi");
+  assert.equal(answered.steps.at(-1).text, "yes offer");
+  assert.equal((await answer("Pune")).steps.at(-1).text, "no offer");
+  await assert.rejects(answer("Mumbai"), /choice/i);
   await comment("244", "804", "994");
   await sent(accountId, 1);
   await message("244", "994", "start");
@@ -94,4 +101,44 @@ test("a consented choice routes only for the same purpose, including on repeat s
   await sent(accountId, 5);
   assert.deepEqual(deliveries.filter(d => d.recipient.id === "994").slice(1).map(d => d.message.text),
     ["yes offer", "yes offer"]);
+});
+
+test("a delayed step wakes on its pinned path after pause and skips people who opted out", async t => {
+  await publish("247");
+  const { accountId, id, revision } = await publish("245", journey({ type: "delay", minutes: 10 }, ["next"]));
+  const { steps } = await call("preview_flow", { accountId,
+    scenario: { mediaId: "24577", comment: "link", events: [{ type: "reply", minute: 3 }] } });
+  assert.equal(steps.at(-1).minute, 13);
+  for (const [i, participant] of ["995", "996"].entries()) {
+    await comment("245", "806" + i, participant);
+    await sent(accountId, i + 1);
+    await message("245", participant, "start" + i);
+  }
+  await message("245", "995", "stop", "STOP");
+  await call("manage_flow", { action: "pause", accountId, id, revision });
+  assert.deepEqual(deliveries.filter(d => d.profileId === "245" && d.recipient.id), []);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 601_000 });
+  await comment("247", "807", "997");
+  await sent(accountId, 3);
+  assert.deepEqual(deliveries.filter(d => d.profileId === "245" && d.recipient.id)
+    .map(d => [d.recipient.id, d.message.text]), [["996", "next offer"]]);
+});
+
+test("a delay reaching the reply deadline expires, even when someone clicks before the window closes", async t => {
+  const route = journey({ type: "delay", minutes: 1440 }, ["next"]);
+  Object.assign(route.nodes[0], { links: [{ label: "Open", url: "https://test.example/path" }] });
+  const { accountId } = await publish("246", route);
+  const { steps } = await call("preview_flow", { accountId, scenario: {
+    mediaId: "24677", comment: "link", events: [{ type: "reply" }, { type: "click", minute: 3 }],
+  } });
+  assert.deepEqual(steps.slice(-2).map((s: { type: string }) => s.type), ["click", "expired"]);
+  await comment("246", "808", "998");
+  await sent(accountId, 1);
+  await message("246", "998", "begin");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 86401_000 });
+  await comment("246", "809", "999");
+  await sent(accountId, 2);
+  const { outcomes } = await call("manage_flow", { accountId, action: "outcomes" });
+  assert.ok(outcomes.some((outcome: { status: string }) => outcome.status === "expired"));
+  assert.deepEqual(deliveries.filter(d => d.profileId === "246" && d.recipient.id), []);
 });

@@ -84,6 +84,7 @@ export async function moveTo(tx: FlowTransaction, run: Run, next?: FlowNode, rec
   }
   const status = +run.expiresAt <= Date.now() ? "expired" : recheck || next?.type === "wait" ? "waiting"
     : !next || next.type === "end" ? "completed" : "queued";
+  if (next?.type === "delay") run.state.wakeAt = Math.min(+run.expiresAt, Date.now() + next.minutes * 60_000);
   const pendingFollow = next?.type === "follow" && status === "queued";
   if (pendingFollow && run.nodeId !== next?.id)
     run.state = { ...run.state, checks: 0, prompted: false };

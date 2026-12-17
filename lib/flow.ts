@@ -26,6 +26,7 @@ const node = z.discriminatedUnion("type", [
     id, type: z.literal("condition"), field: branchFields, purpose: z.string().trim().max(180),
     operator: z.enum(["equals", "notEquals"]), value: z.string().trim().max(40),
   }),
+  z.strictObject({ id, type: z.literal("delay"), minutes: z.int() }),
   z.strictObject({ id, type: z.literal("split"), a: z.int(), b: z.int() }),
   z.strictObject({ id, type: z.literal("follow"), strict: z.boolean() }),
   z.strictObject({ id, type: z.literal("end") }),
@@ -84,7 +85,7 @@ export function questionPrompt(node: Question, retry = false) {
 
 export type FlowExit = Flow["edges"][number]["exit"];
 export const exits: Record<FlowNode["type"], FlowExit[]> = {
-  split: ["a", "b"], condition: ["yes", "no", "absent"],
+  delay: ["next"], split: ["a", "b"], condition: ["yes", "no", "absent"],
   message: ["next"], wait: ["reply"], question: ["answered", "skip"], follow: ["yes", "no", "unknown"], end: [],
 };
 
@@ -173,15 +174,17 @@ export function validateFlow(flow: Flow, accountId: string) {
   for (const node of flow.nodes) {
     if (nodes.has(node.id)) issues.push({ nodeId: node.id, message: "Duplicate step ID." });
     nodes.set(node.id, node);
+    if (node.type === "delay" && (node.minutes < 1 || node.minutes > 1440))
+      issues.push({ nodeId: node.id, message: "Delay must be 1–1440 minutes." });
     if (node.type === "split" && (node.a < 1 || node.b < 1 || node.a + node.b !== 100))
       issues.push({ nodeId: node.id, message: "Use two positive weights that total 100." });
     if (node.type === "condition") {
       if (!node.purpose || !node.value || containsLink.test(node.purpose) || containsLink.test(node.value) || /[\r\n]/.test(node.purpose + node.value))
         issues.push({ nodeId: node.id, message: "Enter the question purpose and a plain choice." });
     }
-    if ((node.type === "condition" || node.type === "split") &&
+    if ((node.type === "condition" || node.type === "split" || node.type === "delay") &&
       (node.id === flow.entry || flow.edges.some(e => e.from === flow.entry && e.to === node.id)))
-      issues.push({ nodeId: node.id, message: "Wait for a qualifying reply before branching." });
+      issues.push({ nodeId: node.id, message: "Wait for a qualifying reply before branching or delaying." });
     if (node.type === "question") {
       if (!node.purpose || containsLink.test(node.purpose) || /[\r\n]/.test(node.purpose))
         issues.push({ nodeId: node.id, message: "Explain the purpose in one line without links." });

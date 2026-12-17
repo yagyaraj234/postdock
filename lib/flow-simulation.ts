@@ -24,7 +24,8 @@ export const scenarioSchema = z.strictObject({
   dmEvent: z.enum(["dm", "share"]).optional(),
   storyEvent: z.enum(["reply", "reaction", "mention"]).optional(),
   events: z.array(z.discriminatedUnion("type", [
-    z.strictObject({ type: z.enum(["reply", "click", "expire", "answered", "skip"]), minute }),
+    z.strictObject({ type: z.enum(["reply", "click", "expire", "skip"]), minute }),
+    z.strictObject({ type: z.literal("answered"), choice: z.string().trim().min(1).max(40).optional(), minute }),
     z.strictObject({ type: z.literal("follow"), state: z.enum(["yes", "no", "unknown"]), minute }),
   ])).max(100).optional(),
 });
@@ -38,6 +39,7 @@ function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", 
     return answer?.purpose === node.purpose ? answer.value : undefined;
   }
   let minute = 0;
+  let wakeAt = 0;
   let expiresAt = (inboxTarget(flow.scope) ? 1 : 7) * 24 * 60;
   let linkSent = false;
   let checks = 0;
@@ -84,6 +86,11 @@ function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", 
         step(id, "public", flow.publicReplies[0], count > 1 ? "One possible public reply (1 of " + count + ")." : undefined);
       }
       if (node.type === "end") break;
+      if (node.type === "delay") {
+        step(id, "delay", "Wait " + node.minutes + " minutes, then check eligibility.");
+        wakeAt = Math.min(minute + node.minutes, expiresAt);
+        return node;
+      }
       if (node.type === "split") {
         const exit = splitExit(node, flow.accountId, sampleKey);
         step(id, "split", "a " + node.a + "% / b " + node.b + "% → " + exit, "Stable for this profile, step and sample key.");
@@ -115,9 +122,25 @@ function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", 
   }
 
   let waiting = advance(flow.nodes.find((n) => n.id === flow.entry));
+  function resume(before: number) {
+    while (waiting?.type === "delay" && wakeAt <= before) {
+      minute = wakeAt;
+      dispatch(minute);
+      if (minute >= expiresAt) {
+        step(waiting.id, "expired", "Messaging window expired.");
+        pending = undefined;
+        waiting = undefined;
+        return false;
+      }
+      waiting = advance(nextNode(flow, waiting.id, "next"));
+    }
+    return true;
+  }
+
   for (const event of events) {
     if (event.minute !== undefined && event.minute < minute)
       throw new InputError("Provide sample events in chronological order.");
+    if (!resume(event.minute ?? (event.type === "expire" ? minute : Infinity))) break;
     minute = event.minute ?? minute;
     dispatch(minute);
     const id = waiting?.id ?? steps.at(-1)?.nodeId ?? flow.entry;
@@ -145,6 +168,17 @@ function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", 
         step(id, "wait", "Choose an answer or skip the question.");
         continue;
       }
+      if (event.type === "answered") {
+        const { field, purpose, choices } = waiting;
+        if (field === "email" || field === "phone") {
+          if (event.choice) throw new InputError("Simulate contact consent without a value.");
+        } else {
+          const required = flow.nodes.some(n => n.type === "condition" && n.field === field);
+          if (event.choice ? !choices?.includes(event.choice) : required)
+            throw new InputError("Select one of the question choices.");
+          if (event.choice) answers = [{ field, purpose, value: event.choice }, ...answers.filter(a => a.field !== field)];
+        }
+      }
       expiresAt = minute + 24 * 60;
       step(id, event.type, event.type === "skip" ? "Question skipped." : "Consented answer received.");
       waiting = advance(nextNode(flow, id, event.type));
@@ -169,9 +203,10 @@ function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", 
         waiting = advance(target);
       }
     } else {
-      step(id, "skip", waiting.type === "wait" ? "A reply is required first." : "A reply cannot verify a follow.");
+      step(id, "skip", waiting.type === "delay" ? "Delay still pending." : waiting.type === "wait" ? "A reply is required first." : "A reply cannot verify a follow.");
     }
   }
+  if (steps.at(-1)?.type !== "expired") resume(Infinity);
   dispatch(Infinity);
   return steps;
 }

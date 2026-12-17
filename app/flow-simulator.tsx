@@ -10,7 +10,7 @@ import { simulateDraft } from "./simulate-flow";
 type Events = NonNullable<Scenario["events"]>;
 type Result = Awaited<ReturnType<typeof simulateDraft>>;
 
-export default function FlowSimulator({ flow }: { flow: Flow }) {
+export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: string }) {
   const [mediaId, setMediaId] = useState<string>();
   const [comment, setComment] = useState("");
   const [minute, setMinute] = useState("");
@@ -25,7 +25,7 @@ export default function FlowSimulator({ flow }: { flow: Flow }) {
     const events = event ? [...(current?.events ?? []), { ...event, minute: minute ? Number(minute) : undefined }] : [];
     setBusy(true);
     try {
-      const result = await simulateDraft(flow, { mediaId: media, comment, events });
+      const result = await simulateDraft(flow, { mediaId: media, comment, events }, flowId);
       setLast({ flow, events, result });
     } catch {
       setLast({ flow, events, result: { error: "Could not simulate. Try again." } });
@@ -58,6 +58,7 @@ export default function FlowSimulator({ flow }: { flow: Flow }) {
           <ol className="divide-y">
             {result.steps.map((s, i) => <li key={i} className="py-2">
               <span className="text-xs text-muted-foreground">{s.minute}m · {s.nodeId} · {s.type}</span>
+              {s.note && <p className="text-muted-foreground">{s.note}</p>}
               <p className="whitespace-pre-wrap">{s.text}</p>
             </li>)}
           </ol>

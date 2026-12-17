@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { type Flow, type FlowNode, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
+import { listFlows } from "./flow-store";
+import { db } from "./db";
 import { InputError } from "./security";
 
 const minute = z.number().int().nonnegative().optional();
@@ -16,13 +18,13 @@ export const scenarioSchema = z.strictObject({
 export type Scenario = z.infer<typeof scenarioSchema>;
 
 function trace(flow: Flow, events: Scenario["events"] = []) {
-  const steps: { nodeId: string; type: string; text: string; minute: number }[] = [];
+  const steps: { nodeId: string; type: string; text: string; minute: number; note?: string }[] = [];
   let minute = 0;
   let expiresAt = 7 * 24 * 60;
   let linkSent = false;
   const prompted = new Set<string>();
-  function step(nodeId: string, type: string, text: string) {
-    steps.push({ nodeId, type, text, minute });
+  function step(nodeId: string, type: string, text: string, note?: string) {
+    steps.push({ nodeId, type, text, minute, note });
   }
 
   function advance(node: FlowNode | undefined) {
@@ -32,7 +34,10 @@ function trace(flow: Flow, events: Scenario["events"] = []) {
         step(id, "dm", renderMessage(node));
         if (node.links?.length) linkSent = true;
       }
-      if (id === flow.entry && flow.publicReplies?.length) step(id, "public", flow.publicReplies[0]);
+      if (id === flow.entry && flow.publicReplies?.length) {
+        const count = flow.publicReplies.length;
+        step(id, "public", flow.publicReplies[0], count > 1 ? "One possible public reply (1 of " + count + ")." : undefined);
+      }
       if (node.type === "end") break;
       if (node.type !== "message") {
         step(id, "wait", node.type === "wait" ? "Waiting for a reply." : "Waiting for a follow check.");
@@ -80,13 +85,20 @@ function trace(flow: Flow, events: Scenario["events"] = []) {
   return steps;
 }
 
-export async function simulateFlow(accountId: string, scenario: Scenario, draft?: Flow) {
+export async function simulateFlow(accountId: string, scenario: Scenario, draft?: Flow, flowId?: string) {
   if (draft) {
     const [issue] = validateFlow(draft, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
   }
   const { mediaId, comment } = scenario;
   const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);
+  if (flowId) {
+    if (!draft) throw new InputError("Include an edited draft with flowId.");
+    const index = candidates.findIndex(c => c.versionId && c.id === flowId);
+    if (index >= 0) candidates.splice(index, 1);
+    else if (!(await listFlows(accountId, db, flowId)).length)
+      throw new InputError("Flow unavailable for this account.");
+  }
   if (draft) candidates.unshift({ id: "draft", flow: draft });
   const winner = matchRule(candidates, mediaId, comment);
   const skipped = candidates.filter((item) => item !== winner).map((item) => ({

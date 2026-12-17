@@ -112,3 +112,33 @@ test("scenario grants reject cross-account drafts, blocked accounts and read-onl
     delete process.env.MCP_ACCOUNT_IDS;
   }
 });
+
+test("an edited trigger replaces its own published version, letting the profile fallback win", async () => {
+  const { id: accountId } = await profile("209");
+  const mediaId = "20977";
+  const fallback = await call("save_rule", {
+    accountId, requestId: randomUUID(), profileWide: true, keyword: "*", dm: "Fallback", enabled: true,
+  });
+  const draft = { ...await call("preview_flow", { accountId, sample: "direct" }), scope: { type: "media", mediaId } };
+  const { flows: [{ id, revision }] } = await call("manage_flow", {
+    action: "save", name: "Edited", draft, accountId, requestId: randomUUID(),
+  });
+  await call("manage_flow", { action: "publish", id, revision, accountId });
+  const input = { accountId, scenario: { ...scenario, mediaId } };
+  assert.equal((await call("preview_flow", input)).winner.id, id);
+  const flow = { ...draft, trigger: { type: "keywords", keywords: ["guide"] } };
+  const result = await call("preview_flow", { ...input, flowId: id, flow });
+  assert.equal(result.winner.id, fallback.id);
+  assert.equal(result.steps[0].text, "Fallback");
+  assert.equal((await call("preview_flow", input)).winner.id, id);
+  await assert.rejects(call("preview_flow", { ...input, flowId: fallback.id, flow }), /unavailable/i);
+});
+
+test("rotating public copy is labelled as one possible reply", async () => {
+  const { id: accountId } = await profile("210");
+  const draft = await call("preview_flow", { accountId, sample: "direct" });
+  const flow = { ...draft, scope: { type: "profile" }, publicReplies: ["Thanks", "Sent"] };
+  const preview = await call("preview_flow", { accountId, flow, scenario });
+  assert.equal(preview.steps[1].text, "Thanks");
+  assert.equal(preview.steps[1].note, "One possible public reply (1 of 2).");
+});

@@ -1,3 +1,4 @@
+import { conditionExit, splitExit } from "./flow-branches";
 import { acceptAnswer, eraseAnswers, knownAnswer } from "./flow-audience";
 import { followCheckLimit, questionPrompt, nextNode, renderMessage, type Flow, type FlowNode } from "./flow";
 import { createHash } from "node:crypto";
@@ -65,6 +66,12 @@ export async function consumeResponse(tx: FlowTransaction, run: typeof flowRuns.
 export type Run = typeof flowRuns.$inferSelect;
 
 export async function moveTo(tx: FlowTransaction, run: Run, next?: FlowNode, recheck = false): Promise<Run> {
+  if (next?.type === "condition" || next?.type === "split") {
+    const exit = next.type === "split" ? splitExit(next, run.accountId, run.participantId)
+      : conditionExit(next, await knownAnswer(tx, run.accountId, run.participantId, next.field, next.purpose));
+    const [version] = await tx.select().from(flowVersions).where(eq(flowVersions.id, run.versionId));
+    return moveTo(tx, run, nextNode(version.flow, next.id, exit));
+  }
   if (next?.type === "question" && !recheck) {
     const retry = run.state.retryFor === next.id;
     const known = !retry && await knownAnswer(tx, run.accountId, run.participantId, next.field, next.purpose);

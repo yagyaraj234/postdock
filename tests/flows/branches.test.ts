@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { call } from "./harness";
+import { comment, deliveries, eventually, message, publish } from "./webhook";
+
+const city = { type: "condition", field: "city", purpose: "Offer", operator: "equals", value: "Pune" };
+function journey(branch: object, exits: string[]) {
+  return {
+    nodes: [
+      { id: "open", type: "message", text: "Ready?" }, { id: "wait", type: "wait" },
+      { id: "route", ...branch }, ...exits.map(id => ({ id, type: "message", text: id + " offer" })),
+    ],
+    edges: [
+      { from: "open", exit: "next", to: "wait" }, { from: "wait", exit: "reply", to: "route" },
+      ...exits.map(exit => ({ from: "route", exit, to: exit })),
+    ],
+  };
+}
+
+test("a missing city takes the explicit absent exit in preview and delivery", async () => {
+  const { accountId } = await publish("241", journey(city, ["yes", "no", "absent"]));
+  const { steps } = await call("preview_flow", { accountId,
+    scenario: { mediaId: "24177", comment: "link", events: [{ type: "reply" }] } });
+  assert.match(steps.at(-2).text, /city.*absent/i);
+  assert.equal(steps.at(-1).text, "absent offer");
+  await comment("241", "801", "991");
+  await eventually(() => deliveries.some(d => d.profileId === "241"));
+  await message("241", "991", "go");
+  await eventually(() => deliveries.some(d => d.recipient.id === "991"));
+  assert.equal(deliveries.find(d => d.recipient.id === "991")!.message.text, "absent offer");
+});
+
+const weighted = { type: "split", a: 30, b: 70 };
+
+test("invalid totals, loops, a hidden bad send and bypassing consent all block publication", async () => {
+  const paths = ["a", "b"];
+  await assert.rejects(publish("242", journey({ ...weighted, b: 69 }, paths)), /total 100/);
+  const loop = journey(weighted, paths);
+  loop.edges.push({ from: "a", exit: "next", to: "route" });
+  await assert.rejects(publish("242", loop), /Cycle/);
+  const invalid = journey(weighted, paths);
+  Object.assign(invalid.nodes.at(-1)!, { text: "" });
+  await assert.rejects(publish("242", invalid), /Enter a message/);
+  const bypass = journey(weighted, paths);
+  bypass.edges[0].to = "route";
+  await assert.rejects(publish("242", bypass), /qualifying reply/);
+});
+
+function sent(accountId: string, total: number) {
+  return eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === total);
+}
+
+test("a split keeps the same participant on the previewed path across starts and duplicate events", async t => {
+  const { accountId } = await publish("243", journey(weighted, ["a", "b"]));
+  process.env.MCP_ACCOUNT_IDS = accountId;
+  t.after(() => { delete process.env.MCP_ACCOUNT_IDS; });
+  const { steps } = await call("preview_flow", { accountId,
+    scenario: { mediaId: "24377", comment: "link", sampleKey: "993", events: [{ type: "reply" }] } });
+  assert.match(steps.at(-2).text, /30%.*70%.*[ab]/);
+  assert.match(steps.at(-1).text, /^[ab] offer$/);
+  for (let i = 0; i < 2; i++) {
+    await comment("243", "803" + i, "993");
+    await sent(accountId, 2 * i + 1);
+    await Promise.all([message("243", "993", "go" + i), message("243", "993", "go" + i)]);
+    await sent(accountId, 2 * i + 2);
+  }
+  assert.deepEqual(deliveries.filter(d => d.recipient.id === "993").map(d => d.message.text),
+    [steps.at(-1).text, steps.at(-1).text]);
+});
+
+test("a consented choice routes only for the same purpose, including on repeat starts", async () => {
+  const route = journey({ ...city, operator: "notEquals" }, ["yes", "no", "absent"]);
+  route.edges[1].to = "ask";
+  const { accountId } = await publish("244", { ...route,
+    nodes: [...route.nodes, { id: "ask", type: "question", field: "city", purpose: "Offer", choices: ["Pune", "Delhi"] }],
+    edges: [...route.edges, ...["answered", "skip"].map(exit => ({ from: "ask", exit, to: "route" }))],
+  });
+  const preview = (purpose: string) => call("preview_flow", { accountId, scenario: {
+    mediaId: "24477", comment: "link", events: [{ type: "reply" }], answers: [{ field: "city", purpose, value: "Delhi" }],
+  } });
+  assert.match((await preview("Other")).steps.at(-1).text, /Optional city/);
+  const { steps } = await preview("Offer");
+  assert.equal(steps.at(-1).text, "yes offer");
+  assert.doesNotMatch(JSON.stringify(steps), /Delhi/);
+  await comment("244", "804", "994");
+  await sent(accountId, 1);
+  await message("244", "994", "start");
+  await sent(accountId, 2);
+  await message("244", "994", "respond", "YES Delhi");
+  await sent(accountId, 3);
+  await comment("244", "805", "994");
+  await sent(accountId, 4);
+  await message("244", "994", "repeat");
+  await sent(accountId, 5);
+  assert.deepEqual(deliveries.filter(d => d.recipient.id === "994").slice(1).map(d => d.message.text),
+    ["yes offer", "yes offer"]);
+});

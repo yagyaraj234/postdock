@@ -1,10 +1,11 @@
+import { conditionExit, splitExit } from "./flow-branches";
 import { personalize } from "./flow-variation";
 import { eq } from "drizzle-orm";
 import { accounts } from "./schema";
 import { z } from "zod";
 import { matchDM, skippedDM } from "./flow-dm";
 import { instagramSimulation, verifyInstagramMedia } from "./accounts";
-import { inboxTarget, questionPrompt, type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
+import { branchFields, inboxTarget, questionPrompt, type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
 import { matchStory, verifyStory } from "./flow-story";
@@ -16,6 +17,10 @@ const minute = z.number().int().nonnegative().optional();
 export const scenarioSchema = z.strictObject({
   mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID.").optional(),
   comment: z.string().max(2200),
+  answers: z.array(z.strictObject({
+    field: branchFields, purpose: z.string().trim().min(1).max(180), value: z.string().trim().min(1).max(40),
+  })).max(3).optional().describe("Synthetic choices only. Never reads private audience data."),
+  sampleKey: z.string().min(1).max(100).optional().describe("Synthetic participant key for split assignment only."),
   dmEvent: z.enum(["dm", "share"]).optional(),
   storyEvent: z.enum(["reply", "reaction", "mention"]).optional(),
   events: z.array(z.discriminatedUnion("type", [
@@ -26,8 +31,12 @@ export const scenarioSchema = z.strictObject({
 
 export type Scenario = z.infer<typeof scenarioSchema>;
 
-function trace(flow: Flow, handle: string, events: Scenario["events"] = [], legacy = false) {
+function trace(flow: Flow, handle: string, { events = [], sampleKey = "sample", answers = [] }: Scenario, legacy = false) {
   const steps: { nodeId: string; type: string; text: string; minute: number; note?: string }[] = [];
+  function known(node: Extract<FlowNode, { type: "condition" | "question" }>) {
+    const answer = answers.find(a => a.field === node.field);
+    return answer?.purpose === node.purpose ? answer.value : undefined;
+  }
   let minute = 0;
   let expiresAt = (inboxTarget(flow.scope) ? 1 : 7) * 24 * 60;
   let linkSent = false;
@@ -75,7 +84,25 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = [], lega
         step(id, "public", flow.publicReplies[0], count > 1 ? "One possible public reply (1 of " + count + ")." : undefined);
       }
       if (node.type === "end") break;
+      if (node.type === "split") {
+        const exit = splitExit(node, flow.accountId, sampleKey);
+        step(id, "split", "a " + node.a + "% / b " + node.b + "% → " + exit, "Stable for this profile, step and sample key.");
+        node = nextNode(flow, id, exit);
+        continue;
+      }
+      if (node.type === "condition") {
+        const exit = conditionExit(node, known(node));
+        step(id, "condition", node.field + " → " + exit);
+        node = nextNode(flow, id, exit);
+        continue;
+      }
       if (node.type === "question") {
+        const value = known(node);
+        if (value && node.choices?.includes(value)) {
+          step(id, "answered", "Known choice for this purpose.");
+          node = nextNode(flow, id, "answered");
+          continue;
+        }
         step(id, "dm", questionPrompt(node));
         return node;
       }
@@ -206,6 +233,6 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
         ? "Any Story " + event + "." : triggerDecision(winner.flow.trigger, comment).reason,
     } : null,
     skipped,
-    steps: winner ? trace(winner.flow, account?.name ?? "", scenario.events, "rule" in winner) : [],
+    steps: winner ? trace(winner.flow, account?.name ?? "", scenario, "rule" in winner) : [],
   };
 }

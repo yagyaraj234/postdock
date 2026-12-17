@@ -64,6 +64,7 @@ export const flows = pgTable("flows", {
   name: text().notNull(),
   revision: integer().default(1).notNull(),
   draft: jsonb().$type<Flow>().notNull(),
+  copyReviewedRevision: integer("copy_reviewed_revision"),
   activeVersionId: uuid("active_version_id"),
   enabled: boolean().default(false).notNull(),
   enabledAt: time("enabled_at"),

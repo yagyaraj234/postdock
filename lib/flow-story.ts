@@ -33,6 +33,11 @@ export async function listStories(accountId: string) {
   });
 }
 
+export async function verifyStory(accountId: string, storyId?: string) {
+  if (storyId && !(await listStories(accountId)).some(item => item.id === storyId))
+    throw new InputError("Story expired or unavailable on this profile. Choose another Story.");
+}
+
 export async function storyIssues(accountId: string) {
   const rows = await db.select({ kind: flowEvents.kind, total: count() }).from(flowEvents).where(and(
     eq(flowEvents.accountId, accountId), gt(flowEvents.createdAt, new Date(Date.now() - responseWindow)),
@@ -43,11 +48,11 @@ export async function storyIssues(accountId: string) {
 
 const envelope = z.object({
   reaction: z.object({ mid: z.unknown(), action: z.unknown().optional(), emoji: z.unknown().optional(),
-    story: z.unknown().optional() }).optional(),
+    story: z.unknown().optional() }).nullable().catch(null).optional(),
   message: z.object({
     mid: z.unknown(), text: z.unknown().optional(), is_echo: z.unknown().optional(), quick_reply: z.unknown().optional(),
-    reply_to: z.object({ story: z.unknown().optional(), mid: z.unknown().optional() }).optional(),
-    attachments: z.array(z.object({ type: z.string(), payload: z.unknown().optional() })).optional(),
+    reply_to: z.object({ story: z.unknown().optional(), mid: z.unknown().optional() }).nullable().catch(null).optional(),
+    attachments: z.array(z.object({ type: z.string(), payload: z.unknown().optional() })).nullable().catch(null).optional(),
   }).optional(),
 });
 const reference = z.object({ id });
@@ -60,7 +65,12 @@ export function readStory(event: unknown) {
   const { data } = envelope.safeParse(event);
   if (!data) return;
   const { message, reaction } = data;
-  const unsupported = { storyId: undefined, event: "unsupported" as const, message: { mid: message?.mid ?? reaction?.mid, text: "" } };
+  const unsupported = {
+    storyId: undefined, event: "unsupported" as const,
+    message: { mid: message?.mid ?? reaction?.mid, is_echo: message?.is_echo,
+      text: typeof message?.text === "string" ? message.text : "" },
+  };
+  if (reaction === null || message?.attachments === null || message?.reply_to === null) return unsupported;
   if (reaction) {
     const story = reference.safeParse(reaction.story).data;
     if (message || !story || reaction.action !== "react" || !emoji.safeParse(reaction.emoji).success) return unsupported;
@@ -68,8 +78,8 @@ export function readStory(event: unknown) {
   }
   if (!message) return;
   const { reply_to, attachments, ...payload } = message;
-  if (attachments?.some(item => item.type === "story_mention")) {
-    if (attachments.length !== 1 || reply_to || !reference.safeParse(attachments[0].payload).success) return unsupported;
+  if (attachments?.some(item => item.type.startsWith("story_"))) {
+    if (attachments.length !== 1 || attachments[0].type !== "story_mention" || reply_to || !reference.safeParse(attachments[0].payload).success) return unsupported;
     return { event: "mention" as const, message: { ...payload, text: payload.text ?? "" } };
   }
   if (reply_to?.story === undefined) return;

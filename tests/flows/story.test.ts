@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { call } from "./harness";
-import { deliveries, eventually, publish, webhook } from "./webhook";
+import { comment, deliveries, eventually, message, publish, webhook } from "./webhook";
 
 function story(profileId: string, mid: string, storyId: string, text = "LINK") {
   return webhook({ id: profileId, messaging: [{
@@ -108,4 +108,49 @@ test("Story simulator explains the winning target and excludes matching comments
     ["Different event.", "Selected Story takes priority."]);
   assert.equal(result.steps[0].text, "selected");
   assert.equal((await call("list_posts", { accountId })).length, 0);
+});
+
+test("malformed mixed Story attachments and echoed reactions cannot answer an existing wait", async () => {
+  const { accountId } = await publish("210");
+  await publish("210", { ...offer("reaction", "Story"), trigger: { type: "any_comment" } });
+  await comment("210", "940", "802");
+  const published = () => call("list_posts", { accountId, status: "published" });
+  await eventually(async () => (await published()).length === 1);
+  await webhook({ id: "210", messaging: [{
+    sender: { id: "802" }, recipient: { id: "210" }, timestamp: Date.now(),
+    message: { mid: "mixed", text: "link", attachments: [{ type: "story_mention" }, null] },
+  }] });
+  await story("210", "emoji", "21001", "🔥");
+  await message("210", "802", "emoji", "🔥");
+  await eventually(async () => (await published()).length >= 2);
+  assert.equal((await call("list_posts", { accountId })).length, 2);
+  assert.deepEqual(deliveries.filter(d => d.profileId === "210").map(d => d.message.text), ["Reply for 210", "Story"]);
+  await message("210", "802", "answer");
+  await eventually(async () => (await published()).length === 3);
+});
+
+test("STOP in an unsupported Story blocks later replies but an echo never opts anyone out", async () => {
+  const { accountId } = await publish("211", offer("reply", "offer"));
+  const stop = (is_echo: boolean) => webhook({ id: "211", messaging: [{
+    sender: { id: "802" }, recipient: { id: "211" }, timestamp: Date.now(),
+    message: { mid: "unsupported" + is_echo, is_echo, text: " STOP ", reply_to: { story: {} } },
+  }] });
+  await stop(true);
+  await story("211", "before", "21101");
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 1);
+  await stop(false);
+  await story("211", "after", "21101");
+  assert.equal((await call("list_posts", { accountId })).length, 1);
+});
+
+test("Story previews reject expired and wrong-profile references before selecting a winner", async () => {
+  const { accountId, draft } = await publish("212", offer("reply", "any"));
+  for (const mediaId of ["21203", "21301"]) {
+    await assert.rejects(call("preview_flow", { accountId, scenario: {
+      storyEvent: "reply", mediaId, comment: "link",
+    } }), /Story expired or unavailable/i);
+    await assert.rejects(call("preview_flow", { accountId, flow: {
+      ...draft, scope: { type: "story", event: "reply", storyId: mediaId },
+    } }), /Story expired or unavailable/i);
+  }
 });

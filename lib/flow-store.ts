@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
-import { listStories, requireStorySupport, storyIssues } from "./flow-story";
+import { listStories, requireStorySupport, storyIssues, verifyStory } from "./flow-story";
 import { outcomes } from "./flow-outcomes";
 import { nextMediaId, resolvePermalink } from "./flow-target";
 import { copiedDraft } from "./flow-library";
@@ -90,11 +90,7 @@ export async function manageFlow(input: FlowCommand) {
     if (!flow) throw new InputError("Publish a version before resuming.");
     const [issue] = validateFlow(flow, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
-    if (flow.scope.type === "story") {
-      const { storyId } = flow.scope;
-      if (storyId && !(await listStories(accountId)).some(item => item.id === storyId))
-        throw new InputError("Story expired or unavailable on this profile. Choose another Story.");
-    }
+    if (flow.scope.type === "story") await verifyStory(accountId, flow.scope.storyId);
     if (flow.scope.type === "permalink") resolved = await resolvePermalink(accountId, flow.scope.permalink);
     if (flow.scope.type === "media") await verifyInstagramMedia(accountId, flow.scope.mediaId);
   }

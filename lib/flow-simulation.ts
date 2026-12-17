@@ -4,7 +4,7 @@ import { z } from "zod";
 import { type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
-import { matchStory } from "./flow-story";
+import { matchStory, verifyStory } from "./flow-story";
 import { resolvePermalink } from "./flow-target";
 import { db } from "./db";
 import { InputError } from "./security";
@@ -108,6 +108,7 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   const mediaId = event === "mention" ? "mention" : scenario.mediaId ?? story?.storyId ??
     (draft?.scope.type === "media" ? draft.scope.mediaId : undefined);
   if (!mediaId) throw new InputError("Enter a numeric sample media ID.");
+  if (event && event !== "mention") await verifyStory(accountId, mediaId);
   const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);
   if (flowId) {
     if (!draft) throw new InputError("Include an edited draft with flowId.");

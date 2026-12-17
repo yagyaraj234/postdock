@@ -36,7 +36,8 @@ export const flowSchema = z.strictObject({
   trigger: z.discriminatedUnion("type", [
     z.strictObject({
       type: z.literal("keywords"), keywords: terms, exclusions: terms.optional(),
-      match: z.enum(["substring", "whole_word"]).optional(), allowTypos: z.boolean().optional(),
+      match: z.enum(["substring", "whole_word"]).optional(),
+      allowTypos: z.boolean().optional().describe("Opt in to one edit or adjacent swap for single-word keywords of at least three characters."),
     }),
     z.strictObject({ type: z.literal("any_comment"), exclusions: terms.optional() }),
   ]),

@@ -192,3 +192,23 @@ test("any-comment includes emoji-only comments and honors exclusions in both pre
   await eventually(() => sent.length > 0);
   assert.deepEqual(sent, ["502"]);
 });
+
+test("plain preview rejects unverified, foreign and malformed post links", async () => {
+  const { id: accountId } = await profile("511");
+  const flow = await call("preview_flow", { accountId, sample: "direct" });
+  const own = "https://www.instagram.com/reel/example511/";
+  setProvider(url => {
+    if (url.includes("/511/media?")) return Response.json({ data: [
+      { id: "51177", permalink: own, timestamp: new Date().toISOString() },
+      { id: "51277", permalink: "https://www.instagram.com/reel/example512/", timestamp: new Date().toISOString() },
+    ] });
+  });
+  const preview = (permalink: string) => call("preview_flow", {
+    accountId, flow: { ...flow, scope: { type: "permalink", permalink } },
+  });
+  for (const link of ["https://www.instagram.com/reel/example512/", "https://instagram.com/p/missing/", "not-a-link",
+    "https://www.instagram.com.example.test/reel/example511/"]) {
+    await assert.rejects(preview(link), /ownership|permalink/i);
+  }
+  assert.equal((await preview(own)).dm, "Thanks for your comment!");
+});

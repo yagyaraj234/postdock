@@ -74,7 +74,7 @@ export async function advanceAfterReceipt(tx: FlowTransaction, post: Post) {
       flow.nodes.some(n => n.id === post.nodeId && n.type === "message" && n.links?.length))
     run.state.linkSentAt = Date.now();
   const updated = await moveTo(tx, run, next, !!check);
-  if (check) await scheduleReminder(tx, updated, flow, "incompleteFollow");
+  if (check?.type === "follow") await scheduleReminder(tx, updated, flow, "incompleteFollow");
   else if (updated.state.linkSentAt)
     await scheduleReminder(tx, updated, flow, "unclickedLink");
   if (updated.status === "waiting") await consumeResponse(tx, updated, flow);

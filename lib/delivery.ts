@@ -273,6 +273,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
             channel: "instagram",
             kind: "reply",
             body: publicReplyAfterDm,
+            runId: post.runId, nodeId: post.nodeId,
             commentId,
             ruleId,
             sourceMediaId,

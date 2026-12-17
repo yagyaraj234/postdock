@@ -3,12 +3,17 @@ import { publicReplyLimit } from "./channels";
 import { z } from "zod";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+export const audienceFields = z.enum(["city", "role", "tag", "email", "phone"]);
 const node = z.discriminatedUnion("type", [
   z.strictObject({
     id, type: z.literal("message"), text: z.string().max(1000),
     links: z.array(z.strictObject({ label: z.string().max(80), url: z.string().max(2048) })).max(3).optional(),
   }),
   z.strictObject({ id, type: z.literal("wait") }),
+  z.strictObject({
+    id, type: z.literal("question"), field: audienceFields, purpose: z.string().trim().max(180),
+    choices: z.array(z.string().trim().max(40)).max(10).optional(),
+  }),
   z.strictObject({ id, type: z.literal("follow"), strict: z.boolean() }),
   z.strictObject({ id, type: z.literal("end") }),
 ]);
@@ -37,14 +42,22 @@ export const flowSchema = z.strictObject({
   entry: id,
   layout: z.record(id, z.strictObject({ x: z.number(), y: z.number() })).optional(),
   nodes: z.array(node).max(100),
-  edges: z.array(z.strictObject({ from: id, exit: z.enum(["next", "reply", "yes", "no", "unknown"]), to: id })).max(300),
+  edges: z.array(z.strictObject({ from: id, exit: z.enum(["next", "reply", "answered", "skip", "yes", "no", "unknown"]), to: id })).max(300),
 });
 export type Flow = z.infer<typeof flowSchema>;
 export type FlowNode = Flow["nodes"][number];
 
+export type Question = Extract<FlowNode, { type: "question" }>;
+
+export function questionPrompt(node: Question, retry = false) {
+  const format = node.choices?.join(" / ") ?? (node.field === "phone" ? "+ and country code, then number" : "email address");
+  return (retry ? "Invalid answer. One last try. " : "") + "Optional " + node.field + " (" + format + "). Purpose: " + node.purpose
+    + ". To let this profile save, reuse and export it for 30 days, reply YES followed by your answer. Reply SKIP to pass or STOP to opt out and erase.";
+}
+
 export type FlowExit = Flow["edges"][number]["exit"];
 export const exits: Record<FlowNode["type"], FlowExit[]> = {
-  message: ["next"], wait: ["reply"], follow: ["yes", "no", "unknown"], end: [],
+  message: ["next"], wait: ["reply"], question: ["answered", "skip"], follow: ["yes", "no", "unknown"], end: [],
 };
 
 export function nextNode(flow: Flow, id: string, exit: FlowExit) {
@@ -99,6 +112,17 @@ export function validateFlow(flow: Flow, accountId: string) {
   for (const node of flow.nodes) {
     if (nodes.has(node.id)) issues.push({ nodeId: node.id, message: "Duplicate step ID." });
     nodes.set(node.id, node);
+    if (node.type === "question") {
+      if (!node.purpose || containsLink.test(node.purpose) || /[\r\n]/.test(node.purpose))
+        issues.push({ nodeId: node.id, message: "Explain the purpose in one line without links." });
+      const choices = node.choices ?? [];
+      if (node.field === "email" || node.field === "phone" ? node.choices !== undefined
+        : choices.length < 2 || choices.length !== new Set(choices).size ||
+          choices.some(value => !value || containsLink.test(value) || /[\r\n/]/.test(value)))
+        issues.push({ nodeId: node.id, message: "Use distinct plain choices for city, role or tag only." });
+      if (node.id === flow.entry || flow.edges.some(e => e.from === flow.entry && e.to === node.id))
+        issues.push({ nodeId: node.id, message: "Wait for a qualifying reply before asking a question." });
+    }
     if (node.type === "message") {
       if (!node.text.trim()) issues.push({ nodeId: node.id, message: "Enter a message." });
       for (const link of node.links ?? []) {

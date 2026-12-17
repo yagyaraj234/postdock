@@ -13,6 +13,7 @@ import type { Account } from "../lib/schema";
 import { media } from "./actions";
 import { AccountOption } from "./collections";
 import { manageFlow } from "./flow-actions";
+import { PrivateAudience } from "./flow-audience";
 import { FlowEditor } from "./flow-editor";
 
 function changeFilters(values: Record<string, string>, clear = false) {
@@ -125,6 +126,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
         </Select>
         <Button disabled={!account} onClick={() => setEditing("new")}>New flow</Button>
         <Button disabled={!account} variant="outline" onClick={() => setEditing("direct")}>New direct flow</Button>
+        {account && <PrivateAudience key={account.id} account={account} />}
         {!account && <small>Select a profile to create a flow.</small>}
       </div>
       <div className="tools">

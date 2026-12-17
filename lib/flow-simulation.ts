@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { accounts } from "./schema";
 import { z } from "zod";
-import { type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
+import { questionPrompt, type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
 import { db } from "./db";
@@ -12,7 +12,7 @@ export const scenarioSchema = z.strictObject({
   mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID."),
   comment: z.string().max(2200),
   events: z.array(z.discriminatedUnion("type", [
-    z.strictObject({ type: z.enum(["reply", "click", "expire"]), minute }),
+    z.strictObject({ type: z.enum(["reply", "click", "expire", "answered", "skip"]), minute }),
     z.strictObject({ type: z.literal("follow"), state: z.enum(["yes", "no", "unknown"]), minute }),
   ])).max(100).optional(),
 });
@@ -42,6 +42,10 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
         step(id, "public", flow.publicReplies[0], count > 1 ? "One possible public reply (1 of " + count + ")." : undefined);
       }
       if (node.type === "end") break;
+      if (node.type === "question") {
+        step(id, "dm", questionPrompt(node));
+        return node;
+      }
       if (node.type !== "message") {
         step(id, "wait", node.type === "wait" ? "Waiting for a reply." : "Waiting for a follow check.");
         return node;
@@ -69,6 +73,14 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
       expiresAt = minute + 24 * 60;
       step(id, "reply", "Qualifying reply received.");
       waiting = advance(nextNode(flow, id, "reply"));
+    } else if (waiting.type === "question") {
+      if (event.type !== "answered" && event.type !== "skip") {
+        step(id, "wait", "Choose an answer or skip the question.");
+        continue;
+      }
+      expiresAt = minute + 24 * 60;
+      step(id, event.type, event.type === "skip" ? "Question skipped." : "Consented answer received.");
+      waiting = advance(nextNode(flow, id, event.type));
     } else if (waiting.type === "follow" && event.type === "follow") {
       if (++checks > followCheckLimit) {
         step(id, "skip", "Follow check limit reached.");

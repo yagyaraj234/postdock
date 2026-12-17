@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { flowSchema, nextNode, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
+import { questionPrompt, flowSchema, nextNode, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
 import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
@@ -22,10 +22,11 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
   let step = flow.nodes.find(n => n.id === flow.entry);
   while (step && !path.includes(step) && step.type !== "end") {
     path.push(step);
-    step = nextNode(flow, step.id, step.type === "wait" ? "reply" : step.type === "follow" ? "yes" : "next");
+    step = nextNode(flow, step.id, step.type === "wait" ? "reply" : step.type === "follow" ? "yes" : step.type === "question" ? "answered" : "next");
   }
   const [opening, ...continuation] = path.map(n => n.type === "message" ?
     <p key={n.id} className="mr-3 rounded-2xl rounded-bl-sm bg-muted px-3 py-2 whitespace-pre-wrap">{renderMessage(n)}</p> :
+    n.type === "question" ? <p key={n.id} className="rounded-xl bg-muted p-2">{questionPrompt(n)}</p> :
     <small className="text-right" key={n.id}>{n.type === "wait" ? "Recipient replies" : "Verified follower"}</small>);
   return (
     <section aria-label="Phone preview"

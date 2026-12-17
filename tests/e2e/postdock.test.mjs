@@ -3831,6 +3831,26 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await b.getByRole("listitem").nth(1).waitFor();
   await b.reload();
   assert.equal(await b.locator("li p").first().textContent(), multiline);
+
+  // Two tabs can submit the last available slot at the same time.
+  const quotaDb = postgres(target.href);
+  t.after(() => quotaDb.end());
+  const [{ workspace_id }] = await quotaDb`select workspace_id from beta_users where email = 'a@example.test'`;
+  await quotaDb`insert into beta_drafts (workspace_id, caption)
+    select ${workspace_id}, 'Saved ' || n from generate_series(1, 49) n`;
+  const other = await context.newPage();
+  await other.goto(base + "/beta", { waitUntil: "networkidle" });
+  await a.getByLabel("Caption").fill("First tab");
+  await other.getByLabel("Caption").fill("Second tab");
+  await Promise.all([a, other].map(async (page) => {
+    await click(page, "Save draft");
+    await page.getByText(/Draft limit reached/).waitFor();
+  }));
+  const rejected = (page) => page.getByRole("alert").filter({ hasText: "Draft not saved" }).count();
+  assert.equal(await rejected(a) + await rejected(other), 1);
+  assert.equal((await quotaDb`select id from beta_drafts where workspace_id = ${workspace_id}`).length, 50);
+  await a.getByRole("button", { name: "Delete draft" }).first().click();
+  await a.getByLabel("Caption").waitFor();
 });
 
 test("beta route is unavailable when the invite secret is unset", async () => {

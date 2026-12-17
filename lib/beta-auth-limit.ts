@@ -1,30 +1,43 @@
-// Keep password work bounded across all beta users in this process. A single
-// address can occupy only one slot, even while its attempt window rolls over.
-export function createBetaAuthLimiter() {
-  const active = new Set<string>();
-  const windows = new Map<string, { reset: number; attempts: number }>();
+type Window = { reset: number; attempts: number };
+
+export function createBetaAuthLimiter(browser: () => Promise<string>) {
+  const windows = new Map<string, Map<string, Window>>();
+  const emails = new Set<string>();
+  const clients = new Set<string>();
+  const queue: { action: string; start: () => void }[] = [];
 
   return async function limited(action: "login" | "signup", email: string, work: () => Promise<boolean>) {
-    if (active.size >= 2 || active.has(email)) return false;
+    const client = await browser();
+    if (emails.has(email) || clients.has(client)) return false;
+    // Leave room for other actions when both password slots are busy.
+    if (queue.filter((entry) => entry.action === action).length >= 2) return false;
 
-    // Fixed windows are inserted in expiry order. Drop expired entries first,
-    // then the oldest window at capacity so new invitees aren't locked out.
-    const now = Date.now();
-    for (const [key, window] of windows) {
+    const now = performance.now();
+    const bucket = windows.get(action) ?? new Map<string, Window>();
+    windows.set(action, bucket);
+    for (const [key, window] of bucket) {
       if (window.reset > now) break;
-      windows.delete(key);
+      bucket.delete(key);
     }
-    const key = `${action}:${email}`;
-    let window = windows.get(key);
-    if (!window) {
-      if (windows.size >= 1024) windows.delete(windows.keys().next().value!);
-      window = { reset: now + 60_000, attempts: 0 };
-      windows.set(key, window);
+    const address = bucket.get(email);
+    const caller = bucket.get(client);
+    if ((address?.attempts ?? 0) >= 40 || (caller?.attempts ?? 0) >= 15) return false;
+    // A full action bucket must not reset a live quota or block other actions.
+    if (bucket.size + Number(!address) + Number(!caller) > 2048) return false;
+    for (const key of [email, client]) {
+      const window = bucket.get(key) ?? { reset: now + 60_000, attempts: 0 };
+      window.attempts++;
+      bucket.set(key, window);
     }
-    if (window.attempts >= 40) return false;
-    window.attempts++;
-    active.add(email);
+
+    emails.add(email);
+    clients.add(client);
+    if (emails.size > 2) await new Promise<void>((start) => queue.push({ action, start }));
     try { return await work(); }
-    finally { active.delete(email); }
+    finally {
+      emails.delete(email);
+      clients.delete(client);
+      queue.shift()?.start();
+    }
   };
 }

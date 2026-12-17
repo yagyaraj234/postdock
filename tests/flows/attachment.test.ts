@@ -111,3 +111,13 @@ test("disconnect during dispatch preserves the simulated receipt without startin
   await profile("327");
   assert.equal(await confirm(), "blocked");
 });
+
+test("archiving an offer while publishing blocks activation even after restore", async () => {
+  const { flow: { accountId, id, revision }, confirm } = await dispatch("328");
+  const { flows: [archived] } = await call("manage_flow", { accountId, id, revision, action: "archive" });
+  assert.equal(await confirm(), "blocked");
+  const { flows: [restored] } = await call("manage_flow", { accountId, id, revision: archived.revision, action: "restore" });
+  await call("manage_flow", { accountId, id, revision: restored.revision, action: "resume" });
+  const preview = await call("preview_flow", { accountId, scenario: { mediaId: "32877", comment: "link" } });
+  assert.equal(preview.winner, null);
+});

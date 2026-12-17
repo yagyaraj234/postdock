@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { call, profile, setProvider } from "./harness";
-import { comment, eventually, publish } from "./webhook";
+import { comment, eventually, message, publish, webhook } from "./webhook";
 
 const offer = (id: string) => publish(id, { scope: { type: "attachment" } });
-function plan({ accountId, activeVersionId }: { accountId: string; activeVersionId: string }) {
+function plan({ accountId, activeVersionId }: { accountId: string; activeVersionId: string }, kind = "image") {
   return {
-    accountId, channel: "instagram", kind: "image", body: "Jobs", requestId: crypto.randomUUID(),
-    mediaUrl: "https://example.test/image.jpg", action: "schedule",
+    accountId, channel: "instagram", kind, body: "Jobs", requestId: crypto.randomUUID(),
+    mediaUrl: kind === "video" ? "https://example.test/reel.mp4" : "https://example.test/image.jpg",
+    action: "schedule",
     scheduledAt: new Date(Date.now() + 3600000).toISOString(),
     automation: { enabled: true, flowVersionId: activeVersionId },
   };
@@ -56,7 +57,7 @@ test("a caption edit cannot silently restore attachment approval invalidated by 
   assert.equal((await call("save_post", { ...edit, automation: post.automation })).automation.state, "pending");
 });
 
-async function dispatch(id: string) {
+async function dispatch(id: string, kind = "image") {
   const flow = await offer(id);
   const { accountId } = flow;
   const receipt = Promise.withResolvers<Response>();
@@ -70,7 +71,7 @@ async function dispatch(id: string) {
     if (url.endsWith("?fields=status_code")) return Response.json({ status_code: "FINISHED" });
     if (url.endsWith("/media_publish")) return receipt.promise;
   });
-  const post = await call("save_post", { ...plan(flow), action: "publish", scheduledAt: undefined });
+  const post = await call("save_post", { ...plan(flow, kind), action: "publish", scheduledAt: undefined });
   const read = async () => (await call("list_posts", { accountId })).find((p: { id: string }) => p.id === post.id);
   await eventually(async () => (await read()).status === "sending");
   const mediaId = id + "77";
@@ -94,6 +95,35 @@ test("a raced comment retries after a simulated receipt and matches only the ret
   await Promise.all([replay(), replay()]);
   await eventually(() => comments.length === 1);
   assert.deepEqual(comments, ["8801"]);
+});
+
+test("a batched STOP takes effect before retrying another profile's early Reel comment", async () => {
+  const { accountId } = await publish("330");
+  await comment("330", "8803", "903");
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 1);
+
+  const { confirm, comments } = await dispatch("329", "video");
+  const time = Date.now();
+  const replay = () => webhook(
+    { id: "329", time, changes: [{ field: "comments", value: {
+      id: "8804", text: "link", from: { id: "903" }, media: { id: "32977" },
+    } }] },
+    { id: "330", messaging: [{
+      sender: { id: "903" }, recipient: { id: "330" }, timestamp: time, message: { mid: "stop", text: "STOP" },
+    }] },
+  );
+  try {
+    const response = await replay();
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("Retry-After"), "5");
+    await message("330", "903", "after-stop");
+    assert.equal((await call("list_posts", { accountId })).length, 1);
+  } finally {
+    assert.equal(await confirm(), "bound");
+  }
+  assert.equal((await replay()).status, 200);
+  await eventually(() => comments.length === 1);
+  assert.deepEqual(comments, ["8804"]);
 });
 
 test("pause and resume before a late receipt leaves the attachment blocked", async () => {

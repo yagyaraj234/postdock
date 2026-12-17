@@ -4,8 +4,8 @@ import { call, profile, setProvider } from "./harness";
 
 const { POST } = await import("../../app/api/instagram/route");
 
-export function webhook(entry: object) {
-  const body = JSON.stringify({ object: "instagram", entry: [entry] });
+export function webhook(...entry: object[]) {
+  const body = JSON.stringify({ object: "instagram", entry });
   const signature = createHmac("sha256", process.env.INSTAGRAM_APP_SECRET!).update(body).digest("hex");
   return POST(new Request("http://localhost/api/instagram", {
     method: "POST", headers: { "x-hub-signature-256": "sha256=" + signature }, body,

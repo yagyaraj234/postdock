@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { CalendarDays, ChevronLeft, ChevronRight, Globe2, List, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -29,6 +31,13 @@ export function Planner() {
     query, setQuery, newest, setNewest, calendar, setCalendar, picking, setPicking,
     data, canPost, scope, setCursor,
   } = planner;
+  const post = useSearchParams().get("post");
+  useEffect(() => {
+    if (post && /^[a-f0-9-]{36}$/i.test(post)) {
+      setTab("Upcoming");
+      setQuery(post);
+    }
+  }, [post, setTab, setQuery]);
   if (!date || !monday) return null;
   const week = Array.from({ length: 7 }, (_, i) => add(monday, i));
   const showWeek = tab === "Upcoming" && calendar;

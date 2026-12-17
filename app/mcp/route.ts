@@ -131,8 +131,8 @@ export async function POST(req: Request) {
   );
   if (manageReplies) tool(
     "manage_flow",
-    "List, save, publish, pause or resume Instagram flows for one account. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused.",
-    flowCommand.extend({ accountId }),
+    "Manage Instagram flows for one account. Copy with source accountId, id, revision, destinationId, name and fresh requestId. Save the new target and links, then explicitly review them with action review, destination accountId, id and revision. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause, archive or restore disabled. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused.",
+    flowCommand.extend({ accountId, destinationId: accountId.optional() }),
     manageFlow,
   );
   const canSchedule = scope === "schedule" || scope === "full";

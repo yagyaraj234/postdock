@@ -308,7 +308,9 @@ export function Planner() {
                     </small>
                   )}
                   {p.isAiGenerated && <small>AI-generated label requested</small>}
-                  {p.automation && p.status === "scheduled" && (
+                  {p.automation?.flowVersionId ? (
+                    <small>Flow {p.status === "cancelled" ? "cancelled" : p.automation.state} · {p.automation.flowVersionId.slice(0, 8)}</small>
+                  ) : p.automation && p.status === "scheduled" && (
                     <small>After publication · Reply rule for “{p.automation.keyword}”</small>
                   )}
                   {p.retryAt ? (

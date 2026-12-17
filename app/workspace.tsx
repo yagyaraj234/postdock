@@ -47,6 +47,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DashboardLoading } from "./dashboard-loading";
+import { AttachmentPicker } from "./attachment-picker";
 import { CommentTriggerFields, readCommentTrigger } from "./comment-trigger";
 import { PublicRepliesFields, readPublicReplies } from "./public-replies";
 import { MediaLibrary } from "./media-library";
@@ -334,6 +335,8 @@ export function Dashboard(props: Props) {
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const uploading = uploadingMedia || uploadingCover;
+  const [attachmentChanged, setAttachmentChanged] = useState(false);
+  const [flowVersionId, setFlowVersionId] = useState<string>();
   const [attach, setAttach] = useState(false);
   const [mode, setMode] = useState("schedule");
   const [error, setError] = useState("");
@@ -411,6 +414,8 @@ export function Dashboard(props: Props) {
   function choose(c: Channel) {
     setChannel(c);
     setAttach(false);
+    setAttachmentChanged(false);
+    setFlowVersionId(undefined);
     setKind(c === "instagram" ? "image" : "text");
   }
   function compose(p?: Post) {
@@ -429,6 +434,7 @@ export function Dashboard(props: Props) {
     setIsAiGenerated(p?.isAiGenerated ?? false);
     setEditing(p);
     setAttach(!!p?.automation);
+    setFlowVersionId(p?.automation?.flowVersionId);
     setDestinations({});
     setRequestId(crypto.randomUUID());
     setMode("schedule");
@@ -454,7 +460,8 @@ export function Dashboard(props: Props) {
     setEnabled(r?.enabled ?? false);
     show("rule");
   }
-  const disabled = !props.accounts || (modal === "post" && !canPost) || (modal === "rule" && !canAutomate);
+  const needsRemoval = modal === "post" && !!editing?.automation?.flowVersionId && !attach && !attachmentChanged;
+  const disabled = !props.accounts || needsRemoval || (modal === "post" && !canPost) || (modal === "rule" && !canAutomate);
   async function mutate(action: string, data: unknown, intent = action) {
     setPending(intent);
     setError("");
@@ -550,7 +557,9 @@ export function Dashboard(props: Props) {
           coverUrl: reel && coverUrl !== undefined ? coverUrl.trim() || null : undefined,
           mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
           isAiGenerated: channel === "instagram" && kind !== "text" ? isAiGenerated : undefined,
-          automation: attach && !draft && channel === "instagram"
+          automation: attach && flowVersionId
+            ? attachmentChanged ? { enabled: true, flowVersionId } : undefined
+            : attach && !draft && channel === "instagram"
             ? { trigger: readCommentTrigger(form), publicReplies: readPublicReplies(form), dm: value("dm"), enabled: true }
             : null,
           action: draft ? "draft" : mode,
@@ -578,6 +587,7 @@ export function Dashboard(props: Props) {
   const held = editing?.status === "held";
   const max = postLimit(channel, kind);
   const preferredAccount = editing?.accountId ?? filter;
+  const postAccount = destinations[channel] ?? (preferredAccount || (connected.length === 1 ? connected[0].id : ""));
   const confirmLabel =
     removal?.action === "cancel"
       ? "Cancel post"
@@ -842,12 +852,11 @@ export function Dashboard(props: Props) {
                       <AccountPicker
                         key={channel}
                         profiles={connected}
-                        initial={
-                          destinations[channel] ??
-                          (preferredAccount || (connected.length === 1 ? connected[0].id : ""))
-                        }
+                        initial={postAccount}
                         onChange={(id) => {
                           setAttach(false);
+                          setAttachmentChanged(false);
+                          setFlowVersionId(undefined);
                           setDestinations({ ...destinations, [channel]: id });
                         }}
                       />
@@ -960,26 +969,41 @@ export function Dashboard(props: Props) {
                           </Field>
                         )}
                         <Field orientation="horizontal">
-                          <Switch id="attach" checked={attach} onCheckedChange={setAttach} />
+                          <Switch id="attach" checked={attach} onCheckedChange={on => {
+                            setAttach(on);
+                            if (!on && editing?.accountId === postAccount) setAttachmentChanged(true);
+                          }} />
                           <FieldLabel htmlFor="attach">Enable replies when this post publishes</FieldLabel>
                         </Field>
                         {attach && (
                           <div className="grid gap-3 rounded-lg border p-3">
-                            <small>
-                              {!held && "Turn off replies to save as a draft. "}
-                              This rule applies to new top-level comments on this post.
-                            </small>
-                            <CommentTriggerFields keyword={editing?.automation?.keyword} trigger={editing?.automation?.trigger} />
-                            <PublicRepliesFields replies={editing?.automation?.publicReplies ??
-                              (editing?.automation?.reply ? [editing.automation.reply] : undefined)} />
-                            <label>
-                              Private message
-                              <Textarea name="dm" maxLength={1000} placeholder="Here are the links: https://example.com/…" defaultValue={editing?.automation?.dm} />
-                            </label>
+                            {connected.some(a => a.id === postAccount) &&
+                              <AttachmentPicker key={postAccount} accountId={postAccount} value={flowVersionId}
+                                fallback="Write a direct reply" onChange={version => {
+                                  setFlowVersionId(version);
+                                  setAttachmentChanged(true);
+                                }} />}
+                            {!flowVersionId && <>
+                              <small>
+                                {!held && "Turn off replies to save as a draft. "}
+                                This rule applies to new top-level comments on this post.
+                              </small>
+                              <CommentTriggerFields keyword={editing?.automation?.keyword} trigger={editing?.automation?.trigger} />
+                              <PublicRepliesFields replies={editing?.automation?.publicReplies ??
+                                (editing?.automation?.reply ? [editing.automation.reply] : undefined)} />
+                              <label>
+                                Private message
+                                <Textarea name="dm" maxLength={1000} placeholder="Here are the links: https://example.com/…" defaultValue={editing?.automation?.dm} />
+                              </label>
+                            </>}
                           </div>
                         )}
                       </>
                     )}
+                    {needsRemoval && <div>
+                      The previous flow belongs to the original profile. Choose a replacement or remove it.
+                      <Button type="button" variant="outline" onClick={() => setAttachmentChanged(true)}>Remove previous flow</Button>
+                    </div>}
                     {body.trim() && (
                       <details className="rounded-lg border p-3">
                         <summary>Preview on {names[channel]}</summary>
@@ -1038,7 +1062,7 @@ export function Dashboard(props: Props) {
               )}
               {!pickingProvider && <footer>
                 {modal === "post" && !held && (
-                  <Button disabled={busy || uploading || disabled || attach} variant="outline" type="submit" value="draft">
+                  <Button disabled={busy || uploading || disabled || (attach && !flowVersionId)} variant="outline" type="submit" value="draft">
                     {pending === "draft" && <Spinner aria-hidden />}
                     {pending === "draft" ? "Saving draft…" : "Save draft"}
                   </Button>

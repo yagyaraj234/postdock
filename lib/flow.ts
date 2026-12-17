@@ -22,6 +22,7 @@ export const flowSchema = z.strictObject({
   scope: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("media"), mediaId: z.string().max(100) }),
     z.strictObject({ type: z.literal("profile") }),
+    z.strictObject({ type: z.literal("attachment") }),
     z.strictObject({ type: z.literal("unset") }),
   ]),
   reminders: z.strictObject({

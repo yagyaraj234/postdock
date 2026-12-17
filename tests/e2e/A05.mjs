@@ -187,7 +187,7 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     const focused = name => eventually(() => page.getByRole("option", { name })
       .evaluate(el => el === document.activeElement), 2000);
     await focused("One post or Reel");
-    await page.keyboard.press("ArrowDown");
+    await page.keyboard.type("All");
     await focused("All posts and Reels");
     await page.keyboard.press("Enter");
     await page.getByText("Every post and Reel on this profile can start the flow.").waitFor();

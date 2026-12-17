@@ -165,6 +165,9 @@ export const posts = pgTable(
     runId: uuid("run_id"),
     nodeId: text("node_id"),
     automation: jsonb().$type<{
+      flowVersionId?: string;
+      enabledAt?: string;
+      state?: "pending" | "bound" | "blocked";
       keyword?: string;
       trigger?: CommentTrigger;
       reply?: string;

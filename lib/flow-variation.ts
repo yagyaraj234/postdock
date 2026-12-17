@@ -1,4 +1,4 @@
-const variable = /\{\{(name|profile)\|([^{}|\r\n]+)\}\}/g;
+const variable = /(?<!\S)\{\{(name|profile)\|([^{}|\r\n]+)\}\}(?=[.,!?:;]?(?:\s|$))/g;
 
 export function personalize(text: string, profile: string, name?: string) {
   return text.replace(variable, (_, field, fallback) =>

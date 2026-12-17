@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { trackLinks } from "./flow-clicks";
 import { eligibleReminder, reminderNode, scheduleReminder } from "./flow-reminders";
 import { and, eq, type SQL } from "drizzle-orm";
@@ -57,7 +58,12 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   if (post.nodeId === reminderNode) return { participantId: run.participantId };
   const node = flow.nodes.find(n => n.id === post.nodeId);
   if (post.kind === "private" && node?.type === "message") {
-    if (node.text.includes("{{")) {
+    if (node.alternate) {
+      const key = [run.accountId, run.versionId, run.participantId].join(":");
+      run.state.variant = createHash("sha256").update(key).digest()[0] < 128 ? "A" : "B";
+      if (run.state.variant === "B") node.text = node.alternate;
+    }
+    if (node.alternate || node.text.includes("{{")) {
       const [account] = await tx.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, run.accountId));
       const name = node.text.includes("{{name|") ? await commentName(tx, run) : undefined;
       node.text = personalize(node.text, account.name, name);

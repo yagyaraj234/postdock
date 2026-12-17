@@ -60,7 +60,7 @@ test("publication checks variable names, plain fallbacks and expanded lengths wi
   }
   for (const text of ["{{email|there}}", "{{name}}", "{{name| }}", "{{name|https://x.test}}", "{{profile|we}"])
     await assert.rejects(attempt(text), /variable|fallback/i);
-  await assert.rejects(attempt("x".repeat(975) + "{{name|hi}}"), /1000/);
+  await assert.rejects(attempt("x".repeat(975) + " {{name|hi}}"), /1000/);
   await assert.rejects(attempt("x".repeat(860) + " {{profile|us}}", [{ label: "Open", url: "https://x.test" }]), /1000/);
 });
 
@@ -80,4 +80,19 @@ test("personalized strict prompts retain the selected profile link", async () =>
   await eventually(() => deliveries.some(d => d.recipient.id === "885"));
   assert.equal(deliveries.find(d => d.recipient.id === "885")!.message.text,
     "Follow @user175\nProfile: https://www.instagram.com/user175/");
+});
+
+test("scoped preview rejects variables that create destinations, including in alternate copy", async t => {
+  const { id: accountId } = await profile("176");
+  process.env.MCP_ACCOUNT_IDS = accountId;
+  t.after(() => { delete process.env.MCP_ACCOUNT_IDS; });
+  for (const node of [
+    { text: "{{name|jobs}}.com" }, { alternate: "https://jobs.test/{{name|there}}" },
+    { links: [{ label: "{{name|there}}", url: "https://jobs.test" }] },
+    { links: [{ label: "Open", url: "https://jobs.test/{{name|there}}" }] },
+  ]) {
+    await assert.rejects(call("preview_flow", { accountId, scenario: { mediaId: "17677", comment: "link" },
+      flow: { version: 1, accountId, trigger: { type: "any_comment" }, scope: { type: "profile" }, entry: "open",
+        nodes: [{ id: "open", type: "message", text: "Welcome", ...node }], edges: [] } }), /variable/i);
+  }
 });

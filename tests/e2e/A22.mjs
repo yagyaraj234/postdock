@@ -23,15 +23,17 @@ export default function ({ connect, open, login, navigate, click, pick, call, we
     const { segmentId } = await call("manage_audience", { accountId, action: "save", name: "Leads", field: "email" });
     const published = async count => eventually(async () =>
       (await call("list_posts", { accountId, status: "published" })).length === count);
-    await webhook(event(profile, { id: "401" }));
-    await published(1);
-    let count = 1;
-    for (const text of ["yes", "YES synthetic@example.org", "YES +919876543210"]) {
-      await webhook(JSON.stringify({ object: "instagram", entry: [{ id: profile.externalId, messaging: [{
-        sender: { id: "44" }, recipient: { id: profile.externalId }, timestamp: Date.now(),
-        message: { mid: randomUUID(), text },
-      }] }] }));
+    let count = 0;
+    for (const sender of ["44", "45"]) {
+      await webhook(event(profile, { id: "40" + sender, from: { id: sender } }));
       await published(++count);
+      for (const text of ["yes", "YES synthetic@example.org", "YES +9198765432" + sender]) {
+        await webhook(JSON.stringify({ object: "instagram", entry: [{ id: profile.externalId, messaging: [{
+          sender: { id: sender }, recipient: { id: profile.externalId }, timestamp: Date.now(),
+          message: { mid: randomUUID(), text },
+        }] }] }));
+        await published(++count);
+      }
     }
     const page = await open(t);
     await login(page);
@@ -39,15 +41,29 @@ export default function ({ connect, open, login, navigate, click, pick, call, we
     await click(page, "Private audience");
     await pick(page, "Audience field", "email");
     await click(page, "Review answers");
-    await page.getByText("synthetic@example.org", { exact: true }).waitFor();
+    await page.getByText("synthetic@example.org", { exact: true }).first().waitFor();
+    const contacts = page.getByRole("group", { name: /^Contact [a-f0-9]+$/ });
+    assert.equal(await contacts.count(), 2);
     const [download] = await Promise.all([page.waitForEvent("download"), click(page, "Export email")]);
     const rows = JSON.parse(await readFile(await download.path(), "utf8"));
-    assert.deepEqual(rows, [{ email: "synthetic@example.org" }]);
-    await click(page, "Erase contact");
+    assert.deepEqual(rows, [{ email: "synthetic@example.org" }, { email: "synthetic@example.org" }]);
+    await pick(page, "Audience field", "phone");
+    await click(page, "Review answers");
+    const first = await contacts.filter({ hasText: "+919876543244" }).getAttribute("aria-label");
+    const second = await contacts.filter({ hasText: "+919876543245" }).getAttribute("aria-label");
+    assert.notEqual(first, second);
+    await pick(page, "Audience field", "email");
+    await click(page, "Review answers");
+    await click(page.getByRole("group", { name: first, exact: true }), "Erase contact");
+    await page.getByText("Erase " + first + "?").waitFor();
     await click(page, "Erase and opt out");
     await page.getByText("Contact erased and opted out.").waitFor();
-    assert.deepEqual(await call("manage_audience", { accountId, action: "count", segmentId }), { count: 0 });
-    assert.deepEqual(await call("manage_audience", { accountId, action: "count", field: "phone" }), { count: 0 });
+    assert.deepEqual(await call("manage_audience", { accountId, action: "count", segmentId }), { count: 1 });
+    assert.deepEqual(await call("manage_audience", { accountId, action: "count", field: "phone" }), { count: 1 });
+    await pick(page, "Audience field", "phone");
+    await click(page, "Review answers");
+    await page.getByRole("group", { name: second, exact: true }).getByText("+919876543245").waitFor();
+    assert.equal(await contacts.count(), 1);
     await webhook(event(profile, { id: "402" }));
     assert.equal((await call("list_posts", { accountId })).length, count);
   });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { call } from "./harness";
-import { comment, deliveries, eventually, message, publish } from "./webhook";
+import { comment, deliveries, eventually, message, publish, setReceipt } from "./webhook";
 
 const question = { id: "ask", type: "question", field: "email", purpose: "Send job alerts" };
 function survey(ask: typeof question & { choices?: string[] } = question) {
@@ -88,4 +88,38 @@ test("saved segments include only approved choices and remove opted-out people",
   await assert.rejects(audience({ action: "save", name: "Leak", field: "email", value: "test@example.com" }));
   const other = await publish("225", survey());
   await assert.rejects(audience({ accountId: other.accountId, action: "count", segmentId }));
+});
+
+test("a different purpose asks again and answers expire after 30 days", async t => {
+  const { accountId } = await publish("226", survey());
+  await start("226", "906");
+  await answer("226", "906", "YES expire@example.com");
+  const count = () => call("manage_audience", { accountId, action: "count", field: "email" });
+  assert.deepEqual(await count(), { count: 1 });
+  await publish("226", survey({ ...question, purpose: "Send interview tips" }));
+  assert.match(await start("226", "906"), /Send interview tips/);
+  await answer("226", "906", "SKIP");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 31 * 86400000 });
+  assert.deepEqual(await count(), { count: 0 });
+});
+
+test("STOP before the question receipt suppresses a replayed pending answer", async () => {
+  const { accountId } = await publish("227", survey());
+  const count = () => call("manage_audience", { accountId, action: "count", field: "email" });
+  const receipt = Promise.withResolvers<Response>();
+  setReceipt(d => d.message.text.includes("Optional email") ? receipt.promise : Response.json({ message_id: d.id }));
+  const early = () => message("227", "907", "early", "YES pending@example.org");
+  try {
+    await start("227", "907");
+    await Promise.all([early(), early()]);
+    assert.deepEqual(await count(), { count: 0 });
+    await message("227", "907", "stop", "STOP");
+  } finally {
+    setReceipt();
+    receipt.resolve(Response.json({ message_id: "accepted" }));
+  }
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 2);
+  await early();
+  assert.deepEqual(await count(), { count: 0 });
+  assert.equal((await call("list_posts", { accountId })).length, 2);
 });

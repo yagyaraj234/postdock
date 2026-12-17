@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { and, eq, gt, lte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
@@ -116,6 +117,8 @@ export async function reviewAnswers(accountId: string, field: Question["field"],
     return rows.map(row => ({
       value: open(row.value, binding(row, field, row.purpose)),
       purpose: row.purpose, expiresAt: row.expiresAt,
+      label: "Contact " + createHmac("sha256", process.env.ACCOUNT_KEY!)
+        .update("contact:" + accountId + ":" + row.participantId).digest("hex").slice(0, 16),
       reference: seal(row.value, "erase:" + accountId),
     }));
   });

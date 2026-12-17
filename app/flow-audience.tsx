@@ -90,10 +90,13 @@ export function PrivateAudience({ account }: { account: Account }) {
           <Button onClick={() => execute("review")}>Review answers</Button>
           <p role="status">{notice}</p>
           {!!rows.length && <Button variant="outline" onClick={() => execute("export")}>Export {field}</Button>}
-          {rows.map(row => <div className="grid gap-1 border-t pt-2 break-all" key={row.reference}>
+          {rows.map(row => <div className="grid gap-1 border-t pt-2 break-all" key={row.reference}
+            role="group" aria-label={row.label}>
+            <small>{row.label}</small>
             <strong>{row.value}</strong>
             <small>{row.purpose} · Expires {row.expiresAt.toLocaleDateString()}</small>
             {erase === row.reference ? <>
+              <strong>Erase {row.label}?</strong>
               <p>This permanently erases all this contact’s answers for this profile and stops automated conversations.</p>
               <Button variant="destructive" onClick={() => execute("erase")}>Erase and opt out</Button>
               <Button variant="outline" onClick={() => setErase("")}>Cancel</Button>

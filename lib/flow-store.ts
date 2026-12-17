@@ -15,7 +15,7 @@ export const pacingSchema = z.strictObject({
   publicHourlyLimit: z.int().min(0).max(100000),
   delaySeconds: z.int().min(0).max(86400),
   cooldownSeconds: z.int().min(0).max(86400),
-  markRead: z.literal(false),
+  markRead: z.boolean(),
 });
 export type Pacing = z.infer<typeof pacingSchema>;
 
@@ -79,7 +79,8 @@ export async function manageFlow(input: FlowCommand) {
   if (action === "pacing" || action === "setPacing") {
     if (id || requestId || name || draft || destinationId || (action === "pacing" ? pacing || revision : !pacing || !revision))
       throw new InputError("Set pacing with only the reviewed profile, revision and pacing settings.");
-    return { flows: [], ...await managePacing(accountId, revision, pacing) };
+    const result = await managePacing(accountId, revision, pacing);
+    return { flows: [], pacing: result.pacing, queue: result.queue, readSupported: result.readSupported };
   }
   if (pacing) throw new InputError("Use setPacing for reply settings.");
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };

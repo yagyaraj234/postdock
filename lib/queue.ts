@@ -97,6 +97,8 @@ async function scan() {
   let delay: number | undefined;
   try {
     delay = await recoverStaleDeliveries();
+    const expiry = await purgePacing();
+    if (expiry !== undefined) delay = Math.min(delay ?? Infinity, Math.max(0, expiry));
     const free = 4 - queue.active.size;
     if (queue.stopping) return;
     const follow = queue.follow ? undefined : await nextFollow();
@@ -173,7 +175,6 @@ export async function recover() {
   if (queue.stopping) return;
   try {
     await recoverStaleDeliveries();
-    await purgePacing();
   } finally {
     wake();
   }

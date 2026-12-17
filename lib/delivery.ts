@@ -1,7 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { advanceAfterReceipt, eligibleRun, flowRecipient } from "./flow-delivery";
-import { deferReply, directEligibility } from "./flow-pacing";
+import { deferReply, directEligibility, markHandled, retainPreviousStart } from "./flow-pacing";
 import { queueRecovery } from "./flow-public";
 import { db } from "./db";
 import { accounts, flowRuns, posts, rules, type Post } from "./schema";
@@ -140,6 +140,7 @@ export async function deliver(id: string) {
             if (deferred === true) return;
             const target = post.runId ? await flowRecipient(tx, post, preparing, now) : { participantId: undefined };
             if (target && (await markSending(tx)).length) {
+              if (post.replyStartedAt) await retainPreviousStart(tx, post);
               if (deferred) await deferred();
               return target;
             }
@@ -212,6 +213,7 @@ export async function deliver(id: string) {
   // Disconnect and creation of a rule or reply must observe each other.
   await persistOutcome(id, () => post.runId || post.automation || post.publicReplyAfterDm
     ? withAccountLock(accountId, save) : save());
+  await markHandled(post).catch(() => undefined);
 }
 
 // Recovery in another Next.js bundle must not race a known outcome waiting on Postgres.

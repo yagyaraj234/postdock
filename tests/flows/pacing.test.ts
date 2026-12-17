@@ -95,6 +95,49 @@ test("public hourly capacity holds only public replies", async t => {
   await save(accountId, { publicHourlyLimit: 1 });
   await Promise.all([comment("197", "110", "808"), comment("197", "111", "809")]);
   await eventually(async () => (await inspect(accountId)).queue.reasons.public === 1);
-  assert.equal((await call("list_posts", { accountId, status: "published" })).length, 3);
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 3);
   assert.equal(deliveries.filter(d => d.profileId === "197").length, 2);
+});
+
+test("mark read requires supported simulation, explicit opt-in and a successful reply to the same participant", async () => {
+  const { accountId } = await publish("198");
+  assert.equal((await inspect(accountId)).pacing.markRead, false);
+  delete process.env.POSTDOCK_SIMULATION;
+  try {
+    await assert.rejects(save(accountId, { markRead: true }), /unavailable/i);
+  } finally {
+    process.env.POSTDOCK_SIMULATION = "1";
+  }
+  await save(accountId, { markRead: true });
+  await comment("198", "112", "811");
+  await comment("198", "113", "812");
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 2);
+  await message("198", "813", "unrelated");
+  setReceipt(d => d.recipient.id === "811" ? new Response(null, { status: 403 }) : Response.json({ message_id: d.id }));
+  await message("198", "811", "failed-reply");
+  await eventually(async () => (await inspect(accountId)).queue.failed === 1);
+  await message("198", "812", "handled");
+  const marked = () => deliveries.filter(d => d.profileId === "198" && "sender_action" in d && d.sender_action === "mark_seen");
+  await eventually(() => marked().length > 0);
+  assert.deepEqual(marked().map(d => d.recipient), [{ id: "812" }]);
+  assert.equal((await inspect(accountId)).queue.reasons.uncertain, 0);
+  assert.equal((await inspect(accountId)).queue.reasons.rejected, 1);
+});
+
+test("a safe retry counts as another dispatch against profile capacity", async t => {
+  const { accountId } = await publish("199");
+  const other = await publish("200");
+  await save(accountId, { hourlyLimit: 2 });
+  setReceipt(() => new Response(null, { status: 429 }));
+  await comment("199", "114", "813");
+  await eventually(async () => !!(await call("list_posts", { accountId }))[0]?.retryAt);
+  setReceipt();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 31000 });
+  await comment("200", "115", "814");
+  const sent = (accountId: string) => call("list_posts", { accountId, status: "published" });
+  await eventually(async () => (await sent(accountId)).length === 1 && (await sent(other.accountId)).length === 1);
+  await comment("199", "116", "815");
+  await eventually(async () => (await inspect(accountId)).queue.reasons.hourly === 1 || (await sent(accountId)).length === 2);
+  assert.equal((await inspect(accountId)).queue.reasons.hourly, 1);
+  assert.deepEqual(deliveries.filter(d => d.profileId === "199").map(d => d.recipient.comment_id), ["114", "114"]);
 });

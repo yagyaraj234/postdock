@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Account } from "../lib/schema";
 import { media } from "./actions";
 import { insights, replyStats } from "./analytics-actions";
+import { FlowReport } from "./flow-report";
 import { accountStatus } from "./collections";
 
 export function Analytics({ accounts, connect }: { accounts: Account[]; connect: () => void }) {
@@ -45,6 +46,7 @@ export function Analytics({ accounts, connect }: { accounts: Account[]; connect:
         {accountStatus(account) === "Connected"
           ? <InstagramMetrics id={account.id} />
           : <Button className="justify-self-start" onClick={connect}>Reconnect Instagram</Button>}
+        <FlowReport accountId={account.id} />
         <ReplyPerformance id={account.id} />
       </div>
     </>

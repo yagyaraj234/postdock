@@ -5,6 +5,7 @@ import { z } from "zod";
 import { activeAccount } from "../lib/accounts";
 import { instagramInsights } from "../lib/analytics";
 import { signedIn } from "../lib/auth";
+import { flowReport, reportFilters } from "../lib/flow-report";
 import { db } from "../lib/db";
 import { accounts, posts, rules } from "../lib/schema";
 
@@ -58,4 +59,9 @@ export async function replyStats(accountId: string, page: number) {
     .limit(size + 1)
     .offset(offset);
   return { rows: rows.slice(0, size), more: rows.length > size };
+}
+
+export async function conversationStats(accountId: string, filters: z.infer<typeof reportFilters>) {
+  if (!(await signedIn())) throw Error("Session expired.");
+  return flowReport(z.uuid().parse(accountId), filters);
 }

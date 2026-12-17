@@ -12,6 +12,10 @@ const node = z.discriminatedUnion("type", [
   z.strictObject({ id, type: z.literal("follow"), strict: z.boolean() }),
   z.strictObject({ id, type: z.literal("end") }),
 ]);
+const reminder = z.strictObject({
+  delayMinutes: z.int().min(1).max(1439),
+  text: z.string().max(1000),
+});
 export const flowSchema = z.strictObject({
   version: z.literal(1),
   accountId: z.uuid().toLowerCase(),
@@ -21,6 +25,10 @@ export const flowSchema = z.strictObject({
     z.strictObject({ type: z.literal("attachment") }),
     z.strictObject({ type: z.literal("unset") }),
   ]),
+  reminders: z.strictObject({
+    incompleteFollow: reminder.optional(),
+    unclickedLink: reminder.optional(),
+  }).optional(),
   publicReplies: z.array(z.string().max(1000)).max(publicReplyLimit).optional(),
   trigger: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("keywords"), keywords: z.array(z.string().max(100)).max(20) }),
@@ -53,6 +61,14 @@ export function previewOpener(flow: Flow) {
   return { dm: entry?.type === "message" ? renderMessage(entry) : null, publicReplies: flow.publicReplies ?? [] };
 }
 
+export function validFlowLink(link: string) {
+  if (!URL.canParse(link)) return false;
+  const url = new URL(link);
+  return url.protocol === "https:" && !url.username && !url.password;
+}
+
+const containsLink = /:\/\/|[\w-]+\.[a-z]{2,}/i;
+
 export function validateFlow(flow: Flow, accountId: string) {
   const issues: { nodeId?: string; message: string }[] = [];
   if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
@@ -63,6 +79,15 @@ export function validateFlow(flow: Flow, accountId: string) {
     (!flow.trigger.keywords.length || flow.trigger.keywords.some((k) => !k.trim() || k.trim() === "*")))
     issues.push({ message: "Enter a keyword or choose any comment." });
   if (flow.publicReplies?.some((r) => !r.trim())) issues.push({ message: "Complete each public reply." });
+  const { incompleteFollow, unclickedLink } = flow.reminders ?? {};
+  if (incompleteFollow && (!incompleteFollow.text.trim() || containsLink.test(incompleteFollow.text)))
+    issues.push({ message: "Use a plain text reminder without links before follow verification." });
+  if (incompleteFollow && !flow.nodes.some(n => n.type === "follow" && n.strict))
+    issues.push({ message: "An incomplete follow reminder requires a verified follow check." });
+  if (unclickedLink && (!unclickedLink.text.trim() || !flow.nodes.some(n => n.type === "message" && n.links?.length)))
+    issues.push({ message: "An unclicked link reminder needs reminder text and a labelled link in the flow." });
+  if ((incompleteFollow || unclickedLink) && !flow.nodes.some(n => n.type === "wait"))
+    issues.push({ message: "Wait for a reply before sending a reminder." });
   const nodes = new Map<string, FlowNode>();
   for (const node of flow.nodes) {
     if (nodes.has(node.id)) issues.push({ nodeId: node.id, message: "Duplicate step ID." });
@@ -70,9 +95,7 @@ export function validateFlow(flow: Flow, accountId: string) {
     if (node.type === "message") {
       if (!node.text.trim()) issues.push({ nodeId: node.id, message: "Enter a message." });
       for (const link of node.links ?? []) {
-        let url;
-        try { url = new URL(link.url); } catch { /* Report invalid links at this step. */ }
-        if (!link.label.trim() || url?.protocol !== "https:" || url.username || url.password)
+        if (!link.label.trim() || !validFlowLink(link.url))
           issues.push({ nodeId: node.id, message: "Add a label and a public HTTPS link." });
       }
       if (renderMessage(node).length > 1000)
@@ -108,7 +131,7 @@ export function validateFlow(flow: Flow, accountId: string) {
     const no = nextNode(flow, node.id, "no");
     if (!no || no.type === "end") continue;
     const after = nextNode(flow, no.id, "next");
-    if (no.type !== "message" || no.links?.length || /:\/\/|[\w-]+\.[a-z]{2,}/i.test(no.text)
+    if (no.type !== "message" || no.links?.length || containsLink.test(no.text)
       || (after && after.type !== "end") || nextNode(flow, node.id, "yes")?.id === no.id)
       issues.push({ nodeId: node.id, message: "Use only one plain text prompt on the no exit." });
   }

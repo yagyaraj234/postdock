@@ -70,6 +70,7 @@ export async function POST(req: Request) {
   if (!equal(signature, "sha256=" + mac)) return new Response(null, { status: 403 });
   const parsed = event.safeParse(await new Response(bytes).json().catch(() => null));
   if (!parsed.success) return new Response(null, { status: 400 });
+  let retryComments = false;
   for (const entry of parsed.data.entry) {
     const comments = new Map<string, z.infer<typeof comment>>();
     for (const change of entry.changes) {
@@ -79,7 +80,7 @@ export async function POST(req: Request) {
     }
     if (!comments.size && !entry.messaging.length) continue;
     // A new Reel can receive comments before its publish response arrives.
-    // Request redelivery before claiming anything or applying a profile-wide fallback.
+    // Leave these comments unclaimed for retry. Later entries may contain opt-outs.
     const [pending] = !comments.size ? [] : await db.select({ id: posts.id }).from(posts)
       .innerJoin(accounts, eq(posts.accountId, accounts.id))
       .where(and(
@@ -128,7 +129,8 @@ export async function POST(req: Request) {
       // A replay cannot wake a committed reply once the comment has been claimed.
       if (queued) wake();
     });
-    if (pending) return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
+    if (pending) retryComments = true;
   }
+  if (retryComments) return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
   return new Response("ok");
 }

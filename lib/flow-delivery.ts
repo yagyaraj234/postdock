@@ -1,14 +1,16 @@
+import { createHash } from "node:crypto";
 import { campaignEligible } from "./flow-campaigns";
 import { trackLinks } from "./flow-clicks";
 import { eligibleReminder, reminderNode, scheduleReminder } from "./flow-reminders";
 import { and, eq, type SQL } from "drizzle-orm";
-import { supersededRerun } from "./flow-recovery";
+import { commentName, supersededRerun } from "./flow-recovery";
 import { requireAccount } from "./accounts";
 import { requireFlowCapabilities } from "./flow-store";
 import { prepareRichMessage } from "./flow-rich";
-import { nextNode } from "./flow";
+import { personalize } from "./flow-variation";
+import { nextNode, profilePrompt, renderMessage } from "./flow";
 import { consumeResponse, moveTo, optedOut, type FlowTransaction } from "./flow-inbound";
-import { flowRuns, flowVersions, posts, type Post } from "./schema";
+import { accounts, flowRuns, flowVersions, posts, type Post } from "./schema";
 
 // Neither a campaign nor a reminder can advance the conversation or mark a reply as read.
 export function standaloneReply(post: Post) {
@@ -68,7 +70,21 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   if (post.kind === "reply" && run.state.recoveryPost !== post.id) return { participantId: undefined };
   if (standaloneReply(post)) return { participantId: run.participantId };
   const node = flow.nodes.find(n => n.id === post.nodeId);
-  if (post.kind === "private" && node?.type === "message" && node.links?.length) trackLinks(post, node);
+  if (post.kind === "private" && node?.type === "message") {
+    if (node.alternate) {
+      const key = [run.accountId, run.versionId, run.participantId].join(":");
+      run.state.variant = createHash("sha256").update(key).digest()[0] < 128 ? "A" : "B";
+      if (run.state.variant === "B") node.text = node.alternate;
+    }
+    if (node.alternate || node.text.includes("{{")) {
+      const [account] = await tx.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, run.accountId));
+      const name = node.text.includes("{{name|") ? await commentName(tx, run) : undefined;
+      node.text = personalize(node.text, account.name, name);
+      if (run.state.promptFor) node.text = profilePrompt(node.text, account.name);
+      post.body = renderMessage(node);
+    }
+    if (node.links?.length) trackLinks(post, node);
+  }
   if (post.kind === "private") await prepareRichMessage(post, flow);
   await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now, sentPost: post.id } }).where(eq(flowRuns.id, run.id));
   return { participantId: post.commentId ? undefined : run.participantId };

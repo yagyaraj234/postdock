@@ -1,4 +1,4 @@
-import { nextNode, renderMessage, type Flow } from "./flow";
+import { followCheckLimit, nextNode, renderMessage, type Flow, type FlowNode } from "./flow";
 import { createHash } from "node:crypto";
 import { and, eq, gt, gte, inArray, sql } from "drizzle-orm";
 import type { db } from "./db";
@@ -43,17 +43,30 @@ export async function consumeResponse(tx: FlowTransaction, run: typeof flowRuns.
   if (!response?.expiresAt) return false;
   await tx.update(flowEvents).set({ kind: "response", data: null })
     .where(and(eq(flowEvents.accountId, run.accountId), eq(flowEvents.eventId, response.id)));
-  const next = nextNode(flow, run.nodeId, "reply");
+  const check = flow.nodes.find(n => n.id === run.nodeId && n.type === "follow");
+  if (check && Number(run.state.checks) >= followCheckLimit) return false;
+  const next = check ?? nextNode(flow, run.nodeId, "reply");
   if (!next) return false;
-  await tx.update(flowRuns).set({
-    status: next.type === "end" ? "completed" : "queued", nodeId: next.id,
-    updatedAt: new Date(), expiresAt: response.expiresAt,
-  }).where(eq(flowRuns.id, run.id));
-  if (next.type !== "message") return false;
-  await tx.insert(posts).values({
+  const moved = await moveTo(tx, check ? run : { ...run, expiresAt: response.expiresAt }, next);
+  return moved.status === "queued";
+}
+
+export type Run = typeof flowRuns.$inferSelect;
+
+export async function moveTo(tx: FlowTransaction, run: Run, next?: FlowNode, recheck = false) {
+  const status = +run.expiresAt <= Date.now() ? "expired" : recheck || next?.type === "wait" ? "waiting"
+    : !next || next.type === "end" ? "completed" : "queued";
+  const pendingFollow = next?.type === "follow" && status === "queued";
+  if (pendingFollow && run.nodeId !== next.id)
+    run.state = { ...run.state, checks: 0, prompted: false };
+  const [updated] = await tx.update(flowRuns).set({
+    status, nodeId: next?.id ?? run.nodeId, expiresAt: run.expiresAt,
+    state: { ...run.state, pendingFollow }, updatedAt: new Date(),
+  }).where(eq(flowRuns.id, run.id)).returning();
+  if (status === "queued" && next?.type === "message") await tx.insert(posts).values({
     runId: run.id, accountId: run.accountId, nodeId: next.id, channel: "instagram",
     sourceMediaId: run.mediaId, body: renderMessage(next), kind: "private",
     status: "scheduled", scheduledAt: new Date(),
   });
-  return true;
+  return updated;
 }

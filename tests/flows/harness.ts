@@ -18,6 +18,8 @@ const { connect } = await import("../../lib/accounts");
 let simulateProvider: ((url: string, init: RequestInit) => Response | Promise<Response> | undefined) | undefined;
 export function setProvider(provider: typeof simulateProvider) { simulateProvider = provider; }
 
+export const follows = new Map<string, unknown>();
+
 before(async () => {
   await resetDatabase(db.$client);
   const subscriptions = new Map<string, string[]>();
@@ -33,6 +35,11 @@ before(async () => {
         return Response.json({ success: true });
       }
       return Response.json({ data: [{ id: process.env.INSTAGRAM_APP_ID, subscribed_fields: subscriptions.get(url) }] });
+    }
+    const lookup = url.match(/\/(\d+)\?fields=is_user_follow_business$/);
+    if (lookup) {
+      const profile = new Headers(init.headers).get("Authorization")!.slice(-3);
+      return Response.json({ id: lookup[1], is_user_follow_business: follows.get(profile + ":" + lookup[1]) });
     }
     const media = url.match(/\/(\d+)77\?fields=id,owner,permalink$/);
     if (media) return Response.json({

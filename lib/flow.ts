@@ -56,6 +56,14 @@ export function renderMessage(node: Extract<FlowNode, { type: "message" }>) {
   return [node.text, ...(node.links ?? []).map(({ label, url }) => label + ": " + url)].join("\n");
 }
 
+export const followCheckLimit = 4;
+
+export function profilePrompt(text: string, handle: string) {
+  if (!/^@[a-z0-9._]{1,30}$/i.test(handle)) return text;
+  const prompt = text + "\nProfile: https://www.instagram.com/" + handle.slice(1) + "/";
+  return prompt.length <= 1000 ? prompt : text;
+}
+
 export function previewOpener(flow: Flow) {
   const entry = flow.nodes.find((node) => node.id === flow.entry);
   return { dm: entry?.type === "message" ? renderMessage(entry) : null, publicReplies: flow.publicReplies ?? [] };

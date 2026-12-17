@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
+import { outcomes } from "./flow-outcomes";
 import { copiedDraft } from "./flow-library";
 import { db } from "./db";
 import { flowSchema, validateFlow, type Flow } from "./flow";
@@ -10,7 +11,7 @@ import { InputError } from "./security";
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes"]),
   id: z.uuid().optional(),
   destinationId: z.uuid().toLowerCase().optional(),
   revision: z.int().positive().optional(),
@@ -63,6 +64,7 @@ export function requireFlowCapabilities(flow: Flow, tx: Reader) {
 
 export async function manageFlow(input: FlowCommand) {
   const { accountId, action, id, revision, requestId, name, draft, destinationId } = flowCommand.parse(input);
+  if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };
   const stale = "Stale flow revision. Reload and review.";
   if (destinationId && action !== "copy") throw new InputError("Use destinationId only for a copy.");

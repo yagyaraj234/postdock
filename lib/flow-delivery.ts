@@ -1,8 +1,8 @@
 import { and, eq, type SQL } from "drizzle-orm";
 import { requireAccount } from "./accounts";
 import { requireFlowCapabilities } from "./flow-store";
-import { nextNode, renderMessage } from "./flow";
-import { consumeResponse, optedOut, type FlowTransaction } from "./flow-inbound";
+import { nextNode } from "./flow";
+import { consumeResponse, moveTo, optedOut, type FlowTransaction } from "./flow-inbound";
 import { flowRuns, flowVersions, posts, type Post } from "./schema";
 
 async function deliveryRun(tx: FlowTransaction, post: Post) {
@@ -37,7 +37,7 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   const { run, flow } = current;
   await requireFlowCapabilities(flow, tx);
   if (post.kind === "reply") return { participantId: undefined };
-  await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now } }).where(eq(flowRuns.id, run.id));
+  await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now, sentPost: post.id } }).where(eq(flowRuns.id, run.id));
   return { participantId: run.nodeId === flow.entry ? undefined : run.participantId };
 }
 
@@ -46,19 +46,10 @@ export async function advanceAfterReceipt(tx: FlowTransaction, post: Post) {
   if (!current) return false;
   const { run, flow } = current;
   if (post.kind === "reply" && (run.status !== "queued" || run.nodeId !== post.nodeId)) return false;
-  const next = nextNode(flow, run.nodeId, "next");
-  const expired = run.expiresAt <= new Date();
-  const [updated] = await tx.update(flowRuns).set({
-    nodeId: next?.id ?? run.nodeId,
-    status: expired ? "expired" : next?.type === "wait" ? "waiting" : next?.type === "message" ? "queued" : "completed",
-    updatedAt: new Date(),
-  }).where(eq(flowRuns.id, run.id)).returning();
-  if (expired) return false;
-  if (next?.type === "message") await tx.insert(posts).values({
-    runId: run.id, accountId: run.accountId, nodeId: next.id, channel: "instagram",
-    sourceMediaId: run.mediaId, body: renderMessage(next), kind: "private",
-    status: "scheduled", scheduledAt: new Date(),
-  });
+  const check = flow.nodes.find(n => n.id === run.state.promptFor && n.type === "follow");
+  const next = check ?? nextNode(flow, run.nodeId, "next");
+  delete run.state.promptFor;
+  const updated = await moveTo(tx, run, next, !!check);
   if (updated.status === "waiting") await consumeResponse(tx, updated, flow);
-  return true;
+  return updated.status !== "expired";
 }

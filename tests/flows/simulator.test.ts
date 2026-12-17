@@ -60,7 +60,7 @@ test("clicks never unlock a message and only a fresh yes after a reply can relea
   ] } });
   const steps: { text: string; type: string; minute: number }[] = preview.steps;
   assert.deepEqual(steps.filter(s => s.type === "dm").map(s => [s.text, s.minute]), [
-    ["Reply to get the link.", 0], ["Follow first.", 5], ["Here is the link.\nOpen: https://example.com", 10],
+    ["Reply to get the link.", 0], ["Follow first.\nProfile: https://www.instagram.com/user204/", 5], ["Here is the link.\nOpen: https://example.com", 10],
   ]);
   assert.match(steps[2].text, /click.*reply/i);
   assert.equal(steps.at(-1)?.type, "click");

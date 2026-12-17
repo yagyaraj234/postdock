@@ -147,3 +147,11 @@ test("disconnect pauses starts and reconnect requires explicit approval", async 
   assert.equal((await manage(accountId, "list")).enabled, false);
   await assert.rejects(manage(accountId, "resume", { id, revision: active.revision }), /stale/i);
 });
+
+test("a draft without a published version cannot claim to be paused", async () => {
+  const { id: accountId } = await profile("109");
+  const draft = offer(accountId, "Upcoming");
+  const saved = await manage(accountId, "save", { requestId: crypto.randomUUID(), name: "Jobs", draft });
+  await assert.rejects(manage(accountId, "pause", { id: saved.id, revision: saved.revision }), /publish/i);
+  assert.deepEqual(await manage(accountId, "list"), saved);
+});

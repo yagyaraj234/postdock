@@ -93,6 +93,7 @@ export async function manageFlow(input: FlowCommand) {
         .where(target).for("update", { of: flows });
       if (!current) throw new InputError(stale);
       if (action === "pause") {
+        if (!current.active) throw new InputError("Publish a version before pausing.");
         await tx.update(flows).set({ ...changed, enabled: false }).where(target);
       } else {
         const flow = action === "publish" ? current.draft : current.active;

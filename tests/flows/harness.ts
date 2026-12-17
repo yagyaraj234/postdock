@@ -25,6 +25,10 @@ before(async () => {
     if (url.includes("/subscribed_apps")) return Response.json(init.method === "POST" ? { success: true } : {
       data: [{ id: process.env.INSTAGRAM_APP_ID, subscribed_fields: ["comments", "messages", "messaging_postbacks"] }],
     });
+    const media = url.match(/\/(\d+)77\?fields=id,owner,permalink$/);
+    if (media) return Response.json({
+      id: media[1] + "77", owner: { id: media[1] }, permalink: "https://www.instagram.com/reel/example" + media[1] + "/",
+    });
     throw Error("Unexpected provider request");
   });
 });

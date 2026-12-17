@@ -1,3 +1,4 @@
+import { invalidVariable, longestText } from "./flow-variation";
 import type { Rule } from "./schema";
 import { publicReplyLimit } from "./channels";
 import { z } from "zod";
@@ -7,7 +8,8 @@ const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 export const audienceFields = z.enum(["city", "role", "tag", "email", "phone"]);
 const node = z.discriminatedUnion("type", [
   z.strictObject({
-    id, type: z.literal("message"), text: z.string().max(1000),
+    id, type: z.literal("message"), text: z.string().max(1000).describe("DM copy. Use {{name|there}} or {{profile|us}} with a plain fallback."),
+    alternate: z.string().max(1000).optional().describe("Reviewed B copy for this message. Same A/B assignment across the version."),
     rich: z.discriminatedUnion("type", [
       z.strictObject({ type: z.literal("cards") }),
       z.strictObject({ type: z.enum(["image", "pdf", "audio", "video"]), assetId: assetId.optional() }),
@@ -86,6 +88,10 @@ export const exits: Record<FlowNode["type"], FlowExit[]> = {
 export function nextNode(flow: Flow, id: string, exit: FlowExit) {
   const edge = flow.edges.find((e) => e.from === id && e.exit === exit);
   return flow.nodes.find((n) => n.id === edge?.to);
+}
+
+export function variants(node: Extract<FlowNode, { type: "message" }>) {
+  return node.alternate === undefined ? [node.text] : [node.text, node.alternate];
 }
 
 export function renderMessage(node: Extract<FlowNode, { type: "message" }>) {
@@ -177,12 +183,15 @@ export function validateFlow(flow: Flow, accountId: string) {
         issues.push({ nodeId: node.id, message: "Wait for a qualifying reply before asking a question." });
     }
     if (node.type === "message") {
-      if (!node.text.trim()) issues.push({ nodeId: node.id, message: "Enter a message." });
+      const texts = variants(node);
+      if (texts.some(text => !text.trim())) issues.push({ nodeId: node.id, message: "Enter a message." });
+      if (texts.some(invalidVariable) || node.links?.some(link => /\{\{|\}\}/.test(link.label + " " + link.url)))
+        issues.push({ nodeId: node.id, message: "Use {{name|there}} or {{profile|us}} as separate words in message text only. Give each variable a plain fallback of 1–60 characters." });
       if (node.rich && node.id === flow.entry)
         issues.push({ nodeId: node.id, message: "Wait for a qualifying reply before sending rich messages." });
       if (node.rich && node.rich.type !== "cards" && !node.rich.assetId)
         issues.push({ nodeId: node.id, message: "Choose a private upload from this profile." });
-      if (node.rich && (containsLink.test(node.text) || node.links?.some(link => containsLink.test(link.label))))
+      if (node.rich && (texts.some(text => containsLink.test(text)) || node.links?.some(link => containsLink.test(link.label))))
         issues.push({ nodeId: node.id, message: "Place destinations only in labelled card URL fields." });
       if (node.rich && (node.rich.type === "cards") !== !!node.links?.length)
         issues.push({ nodeId: node.id, message: "Use one labelled link per card. Send file links in a separate step." });
@@ -190,7 +199,7 @@ export function validateFlow(flow: Flow, accountId: string) {
         if (!link.label.trim() || !validFlowLink(link.url))
           issues.push({ nodeId: node.id, message: "Add a label and a public HTTPS link." });
       }
-      if (renderMessage(node).length > 1000)
+      if (texts.some(text => renderMessage({ ...node, text: longestText(text) }).length > 1000))
         issues.push({ nodeId: node.id, message: "Keep the message including links within 1000 characters." });
     }
   }
@@ -227,9 +236,9 @@ export function validateFlow(flow: Flow, accountId: string) {
     if (!no || no.type === "end") continue;
     const after = nextNode(flow, no.id, "next");
     // Account handles can change between publication and delivery.
-    if (no.type === "message" && profilePrompt(no.text, "@" + "a".repeat(30)).length > 1000)
+    if (no.type === "message" && variants(no).some(text => profilePrompt(longestText(text), "@" + "a".repeat(30)).length > 1000))
       issues.push({ nodeId: no.id, message: "Keep the prompt including the profile link within 1000 characters." });
-    if (no.type !== "message" || no.rich || no.links?.length || containsLink.test(no.text)
+    if (no.type !== "message" || no.rich || no.links?.length || variants(no).some(text => containsLink.test(text))
       || (after && after.type !== "end") || nextNode(flow, node.id, "yes")?.id === no.id)
       issues.push({ nodeId: node.id, message: "Use only one plain text prompt on the no exit." });
   }

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { VariationReport } from "./flow-variation";
 import { conversationStats } from "./analytics-actions";
 
 export function FlowReport({ accountId }: { accountId: string }) {
@@ -77,6 +78,7 @@ export function FlowReport({ accountId }: { accountId: string }) {
             <p>{row.estimatedClicks} / {row.eligiblePeople} estimated clicks per eligible person</p>
             <p>{row.estimatedClickers} / {row.eligiblePeople} estimated clickers · {row.responders} / {row.eligiblePeople} responders</p>
           </div>}
+          <VariationReport row={row} />
           <p>{row.remindersSent} {row.remindersSent === 1 ? "reminder" : "reminders"} sent</p>
           {Object.entries(row.issues).map(([reason, total]) => <p key={reason}>{reason} · {total}</p>)}
         </article>

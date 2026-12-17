@@ -170,3 +170,31 @@ test("an untimed direct reply excludes only the served participant during review
   await eventually(async () => (await published()).length === 2);
   assert.deepEqual(deliveries.filter(d => d.profileId === "189").map(d => d.recipient.comment_id), ["4903", "4902"]);
 });
+
+test("owned share replies after preview suppress served and uncertain participants only", async () => {
+  const input = target(await publish("190"));
+  await publish("190", {
+    scope: { type: "share", mediaId: input.mediaId }, trigger: { type: "any_comment" },
+    nodes: [{ id: "open", type: "message", text: "Shared offer" }], edges: [],
+  });
+  const before = Date.now() - 60000;
+  for (const n of ["1", "2", "3"]) await comment("190", "500" + n, "900" + n, "link", input.mediaId, before);
+  const review = await preview(input);
+  assert.deepEqual(review.eligible.sort(), ["5001", "5002", "5003"]);
+  setReceipt(({ recipient, id }) => {
+    if (recipient.id === "9002") throw new DOMException("Timed out", "TimeoutError");
+    return Response.json({ message_id: id });
+  });
+  await webhook({ id: "190", messaging: ["9001", "9002"].map(id => ({
+    sender: { id }, recipient: { id: "190" }, timestamp: Date.now(),
+    message: { mid: "shared-" + id, attachments: [{ type: "share", payload: { id: input.mediaId } }] },
+  })) });
+  const posts = (status: string) => call("list_posts", { accountId: input.accountId, status });
+  await eventually(async () => (await posts("published")).length === 1 && (await posts("failed")).length === 1);
+  const result = await rerun(input, review.confirmation);
+  assert.deepEqual(result.queued, ["5003"]);
+  assert.deepEqual(result.excluded, { served: 1, uncertain: 1 });
+  await eventually(async () => (await posts("published")).length === 2);
+  assert.deepEqual(deliveries.filter(d => d.profileId === "190" && d.recipient.comment_id)
+    .map(d => d.recipient.comment_id), ["5003"]);
+});

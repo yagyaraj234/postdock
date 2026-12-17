@@ -50,6 +50,19 @@ function readComment(evidence: string, accountId: string, eventId: string): Comm
   return JSON.parse(open(evidence, accountId + eventId));
 }
 
+// Reuse short-lived signed evidence. Never copy contact names to planner rows or run state.
+export async function commentName(tx: FlowTransaction, run: typeof flowRuns.$inferSelect) {
+  const id = run.sourceEventId.replace(/^rerun:/, "");
+  if (!/^\d+$/.test(id)) return;
+  const eventId = "comment:" + id;
+  const [event] = await tx.select({ data: flowEvents.data }).from(flowEvents).where(and(
+    comments, eq(flowEvents.accountId, run.accountId), eq(flowEvents.eventId, eventId), gt(flowEvents.expiresAt, new Date()),
+  ));
+  if (typeof event?.data?.evidence !== "string") return;
+  const author = readComment(event.data.evidence, run.accountId, eventId).from;
+  if (author.id === run.participantId) return author.username;
+}
+
 // Direct deliveries have no run. Without signed author evidence we cannot rule out a duplicate.
 async function priorReplies(tx: FlowTransaction, accountId: string, mediaId: string, exceptRun?: string) {
   const legacy = alias(flowEvents, "legacy");
@@ -63,7 +76,8 @@ async function priorReplies(tx: FlowTransaction, accountId: string, mediaId: str
       sql`${legacy.eventId} = 'legacy:' || ${posts.commentId}`))
     .leftJoin(flowEvents, and(eq(flowEvents.accountId, accountId), gt(flowEvents.expiresAt, new Date()),
       sql`${flowEvents.eventId} = 'comment:' || ${posts.commentId}`))
-    .where(and(eq(posts.accountId, accountId), eq(posts.sourceMediaId, mediaId), isNotNull(posts.commentId),
+    .where(and(eq(posts.accountId, accountId), eq(posts.sourceMediaId, mediaId),
+      or(isNotNull(posts.commentId), isNotNull(posts.runId)),
       exceptRun ? or(isNull(posts.runId), ne(posts.runId, exceptRun)) : undefined));
   const status = new Map<string, string>();
   for (const row of prior) {

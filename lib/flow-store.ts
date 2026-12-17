@@ -1,4 +1,5 @@
 import { adConversions, listAds, verifyAd } from "./flow-ads";
+import { exportHistory } from "./flow-exports";
 import { checkTrackedLength } from "./flow-clicks";
 import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
@@ -28,7 +29,7 @@ export type Pacing = z.infer<typeof pacingSchema>;
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "ads", "stories", "pacing", "setPacing", "preview_misses", "recover_misses", "report"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "ads", "stories", "pacing", "setPacing", "preview_misses", "recover_misses", "report", "exports"]),
   pacing: pacingSchema.optional(),
   confirmation: z.string().min(1).max(32768).optional(),
   mediaId: z.string().regex(/^\d+$/).max(64).optional(),
@@ -117,6 +118,7 @@ export async function manageFlow(input: FlowCommand) {
   }
   if (mediaId || confirmation) throw new InputError("Use mediaId and confirmation only for missed comments.");
   if (action === "ads") return { flows: [], ads: await listAds(accountId), conversions: await adConversions(accountId) };
+  if (action === "exports") return { flows: [], exports: await exportHistory(accountId) };
   if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
   if (action === "save" && draft?.accountId === accountId) await checkDraftMedia(draft);
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };

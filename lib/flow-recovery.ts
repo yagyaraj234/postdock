@@ -63,7 +63,8 @@ async function priorReplies(tx: FlowTransaction, accountId: string, mediaId: str
       sql`${legacy.eventId} = 'legacy:' || ${posts.commentId}`))
     .leftJoin(flowEvents, and(eq(flowEvents.accountId, accountId), gt(flowEvents.expiresAt, new Date()),
       sql`${flowEvents.eventId} = 'comment:' || ${posts.commentId}`))
-    .where(and(eq(posts.accountId, accountId), eq(posts.sourceMediaId, mediaId), isNotNull(posts.commentId),
+    .where(and(eq(posts.accountId, accountId), eq(posts.sourceMediaId, mediaId),
+      or(isNotNull(posts.commentId), isNotNull(posts.runId)),
       exceptRun ? or(isNull(posts.runId), ne(posts.runId, exceptRun)) : undefined));
   const status = new Map<string, string>();
   for (const row of prior) {

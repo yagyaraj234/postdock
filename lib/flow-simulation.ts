@@ -105,7 +105,8 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   const winner = matchRule(candidates, mediaId, comment);
   const skipped = candidates.filter((item) => item !== winner).map((item) => ({
     id: item.id,
-    reason: item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
+    reason: item.flow.scope.type === "next" ? "Waiting for the next eligible publication."
+      : item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
       ? "Different media."
       : !matchRule([item], mediaId, comment) ? "Trigger did not match."
       : winner?.flow.scope.type === "media" && item.flow.scope.type === "profile"

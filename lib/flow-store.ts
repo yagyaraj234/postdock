@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
-import { resolvePermalink } from "./flow-target";
+import { nextMediaId, resolvePermalink } from "./flow-target";
 import { copiedDraft } from "./flow-library";
 import { db } from "./db";
 import { flowSchema, validateFlow, type Flow } from "./flow";
@@ -35,7 +35,7 @@ export function listFlows(accountId: string, tx: Reader = db, id?: string) {
       join ${flowVersions} on ${flowVersions.id} = ${flowRuns.versionId}
       where ${flowVersions.flowId} = ${flows.id}))`.mapWith(flows.updatedAt),
     copyReviewedRevision: flows.copyReviewedRevision,
-    draft: flows.draft, activeVersionId: flows.activeVersionId, active: flowVersions.flow,
+    nextMediaId, draft: flows.draft, activeVersionId: flows.activeVersionId, active: flowVersions.flow,
     enabled: flows.enabled, archivedAt: flows.archivedAt, updatedAt: flows.updatedAt,
   }).from(flows).leftJoin(flowVersions, eq(flows.activeVersionId, flowVersions.id))
     .where(and(eq(flows.accountId, accountId), id ? eq(flows.id, id) : undefined))
@@ -47,7 +47,7 @@ export type StoredFlow = Awaited<ReturnType<typeof listFlows>>[number];
 export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: Date) {
   return tx.select({
     id: flows.id, versionId: flowVersions.id, name: flows.name, flow: flowVersions.flow,
-    createdAt: flowVersions.createdAt,
+    nextMediaId, createdAt: flowVersions.createdAt,
   }).from(flows).innerJoin(flowVersions, eq(flows.activeVersionId, flowVersions.id))
     .where(and(eq(flows.accountId, accountId), eq(flows.enabled, true), isNull(flows.archivedAt),
       occurredAt ? lte(flows.enabledAt, occurredAt) : undefined))

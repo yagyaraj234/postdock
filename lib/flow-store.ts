@@ -1,9 +1,12 @@
+import { checkTrackedLength } from "./flow-clicks";
 import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
 import { managePacing } from "./flow-pacing";
+import { listStories, requireStorySupport, storyIssues, verifyStory } from "./flow-story";
 import { outcomes } from "./flow-outcomes";
+import { nextMediaId, resolvePermalink } from "./flow-target";
 import { copiedDraft } from "./flow-library";
 import { db } from "./db";
 import { flowSchema, validateFlow, type Flow } from "./flow";
@@ -21,7 +24,7 @@ export type Pacing = z.infer<typeof pacingSchema>;
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "pacing", "setPacing"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories", "pacing", "setPacing"]),
   pacing: pacingSchema.optional(),
   id: z.uuid().optional(),
   destinationId: z.uuid().toLowerCase().optional(),
@@ -46,7 +49,7 @@ export function listFlows(accountId: string, tx: Reader = db, id?: string) {
       join ${flowVersions} on ${flowVersions.id} = ${flowRuns.versionId}
       where ${flowVersions.flowId} = ${flows.id}))`.mapWith(flows.updatedAt),
     copyReviewedRevision: flows.copyReviewedRevision,
-    draft: flows.draft, activeVersionId: flows.activeVersionId, active: flowVersions.flow,
+    nextMediaId, draft: flows.draft, activeVersionId: flows.activeVersionId, active: flowVersions.flow,
     enabled: flows.enabled, archivedAt: flows.archivedAt, updatedAt: flows.updatedAt,
   }).from(flows).leftJoin(flowVersions, eq(flows.activeVersionId, flowVersions.id))
     .where(and(eq(flows.accountId, accountId), id ? eq(flows.id, id) : undefined))
@@ -58,15 +61,18 @@ export type StoredFlow = Awaited<ReturnType<typeof listFlows>>[number];
 export function publishedFlows(accountId: string, tx: Reader = db, occurredAt?: Date) {
   return tx.select({
     id: flows.id, versionId: flowVersions.id, name: flows.name, flow: flowVersions.flow,
-    createdAt: flowVersions.createdAt,
+    nextMediaId, createdAt: flowVersions.createdAt,
   }).from(flows).innerJoin(flowVersions, eq(flows.activeVersionId, flowVersions.id))
     .where(and(eq(flows.accountId, accountId), eq(flows.enabled, true), isNull(flows.archivedAt),
       occurredAt ? lte(flows.enabledAt, occurredAt) : undefined))
     .orderBy(desc(flowVersions.createdAt), desc(flows.id)).for("share", { of: flows });
 }
 
-export function requireFlowCapabilities(flow: Flow, tx: Reader) {
-  const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = ["comments", "textOpener"];
+export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
+  checkTrackedLength(flow);
+  const required: Parameters<typeof requireInstagramCapabilities>[1][number][] = flow.scope.type === "story"
+    ? ["messages", "typedReplies", "consent", "textOpener"] : ["comments", "textOpener"];
+  if (flow.scope.type === "story") requireStorySupport();
   if (flow.recovery) required.push("rejection", "typedReplies", "consent");
   if (flow.nodes.some((node) => node.type === "wait")) required.push("typedReplies", "consent");
   if (flow.nodes.some((node) => node.type === "follow")) required.push("followLookup");
@@ -83,12 +89,15 @@ export async function manageFlow(input: FlowCommand) {
     return { flows: [], pacing: result.pacing, queue: result.queue, readSupported: result.readSupported };
   }
   if (pacing) throw new InputError("Use setPacing for reply settings.");
+  if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };
+  if (draft?.scope.type === "permalink") draft.scope.permalink = draft.scope.permalink.split(/[?#]/, 1)[0];
   const stale = "Stale flow revision. Reload and review.";
   if (destinationId && action !== "copy") throw new InputError("Use destinationId only for a copy.");
   if (action !== "save" && action !== "copy" && (!id || !revision || requestId || draft || name))
     throw new InputError("Supply only the reviewed id and revision.");
+  let resolved: Flow["scope"] | undefined;
   if (action === "publish" || action === "resume" || action === "review") {
     // Keep provider I/O outside database locks. The transaction checks this revision again.
     const [current] = await listFlows(accountId, db, id);
@@ -101,6 +110,8 @@ export async function manageFlow(input: FlowCommand) {
     if (!flow) throw new InputError("Publish a version before resuming.");
     const [issue] = validateFlow(flow, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+    if (flow.scope.type === "story") await verifyStory(accountId, flow.scope.storyId);
+    if (flow.scope.type === "permalink") resolved = await resolvePermalink(accountId, flow.scope.permalink);
     if (flow.scope.type === "media") await verifyInstagramMedia(accountId, flow.scope.mediaId);
   }
   return db.transaction(async (tx) => {
@@ -168,7 +179,7 @@ export async function manageFlow(input: FlowCommand) {
         await requireFlowCapabilities(flow, tx);
         const enabled = action === "resume" || !current.active || current.enabled;
         const [version] = action === "publish" ? await tx.insert(flowVersions)
-          .values({ flowId: id, accountId, revision, flow }).returning({ id: flowVersions.id }) : [];
+          .values({ flowId: id, accountId, revision, flow: resolved ? { ...flow, scope: resolved } : flow }).returning({ id: flowVersions.id }) : [];
         await tx.update(flows).set({
           ...changed, activeVersionId: version?.id, enabled, enabledAt: enabled ? sql`clock_timestamp()` : null,
         }).where(target);

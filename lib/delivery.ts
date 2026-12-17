@@ -1,3 +1,4 @@
+import { reminderNode } from "./flow-reminders";
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { advanceAfterReceipt, eligibleRun, flowRecipient } from "./flow-delivery";
@@ -9,6 +10,7 @@ import { activeAccount, activeCredential, instagramSimulation, withAccountLock }
 import { sendAlert } from "./health-alert";
 import { preparePublication, ProviderRejectedError, RecipientRejectedError, readInstagramContainerStatus, RetryableError } from "./providers";
 import { InputError } from "./security";
+import { bindNextPost } from "./flow-target";
 import { bindAttachment } from "./flow-attachment";
 import { ruleKeyword } from "./comment-trigger";
 import { missedScheduleReason } from "./missed-schedules";
@@ -155,7 +157,7 @@ export async function deliver(id: string) {
     if (instagramContainerId && !/^\d{1,50}$/.test(remoteId))
       throw new InputError("Delivery uncertain. Check Instagram before reposting.");
   } catch (error) {
-    if (error instanceof RetryableError && post.retryCount < backoff.length) {
+    if (error instanceof RetryableError && post.nodeId !== reminderNode && post.retryCount < backoff.length) {
       const delay = Math.max(backoff[post.retryCount], error.retryAfterMs);
       const retryAt = new Date(Date.now() + delay);
       if (Number.isFinite(+retryAt)) {
@@ -211,7 +213,7 @@ export async function deliver(id: string) {
   }
   const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null });
   // Disconnect and creation of a rule or reply must observe each other.
-  await persistOutcome(id, () => post.runId || post.automation || post.publicReplyAfterDm
+  await persistOutcome(id, () => post.runId || post.automation || post.publicReplyAfterDm || instagramContainerId
     ? withAccountLock(accountId, save) : save());
   await markHandled(post).catch(() => undefined);
 }
@@ -262,11 +264,12 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
     ))
     .returning({ accountId: posts.accountId, instagramDispatchDisconnected: posts.instagramDispatchDisconnected });
   // Follow-up work is only eligible when the receipt commits.
-  const [published] = post.runId || automation || publicReplyAfterDm
+  const [published] = post.runId || automation || publicReplyAfterDm || post.instagramContainerId
     ? await db.transaction(async (tx) => {
         const rows = await publish(tx);
         const accountId = rows[0]?.accountId;
         if (accountId && post.runId && !await advanceAfterReceipt(tx, post)) return rows;
+        if (accountId && post.instagramContainerId && !automation) await bindNextPost(tx, post.id, remoteId);
         if (accountId && automation?.flowVersionId) {
           await bindAttachment(tx, post, rows[0].instagramDispatchDisconnected);
         } else if (accountId && automation) {

@@ -1,3 +1,5 @@
+import { trackLinks } from "./flow-clicks";
+import { eligibleReminder, reminderNode, scheduleReminder } from "./flow-reminders";
 import { and, eq, type SQL } from "drizzle-orm";
 import { requireAccount } from "./accounts";
 import { requireFlowCapabilities } from "./flow-store";
@@ -9,7 +11,7 @@ async function deliveryRun(tx: FlowTransaction, post: Post) {
   const [current] = await tx.select({ run: flowRuns, flow: flowVersions.flow })
     .from(flowRuns).innerJoin(flowVersions, eq(flowRuns.versionId, flowVersions.id))
     .where(and(eq(flowRuns.id, post.runId!), eq(flowRuns.accountId, post.accountId!),
-      post.kind === "reply" ? undefined : and(eq(flowRuns.status, "queued"), eq(flowRuns.nodeId, post.nodeId!))))
+      post.kind === "reply" || post.nodeId === reminderNode ? undefined : and(eq(flowRuns.status, "queued"), eq(flowRuns.nodeId, post.nodeId!))))
     .for("update", { of: flowRuns });
   // A public acknowledgment may outlive its private step. STOP still suppresses its retries.
   if (post.kind === "reply" && current) {
@@ -21,12 +23,21 @@ async function deliveryRun(tx: FlowTransaction, post: Post) {
 
 export async function eligibleRun(tx: FlowTransaction, post: Post, claim: SQL, at: Date) {
   const current = await deliveryRun(tx, post);
-  if (current && current.run.expiresAt > at) return current;
+  const reminder = post.nodeId === reminderNode;
+  const expired = current && current.run.expiresAt <= at;
+  if (current && !expired) {
+    const path = post.requestId?.startsWith("unclickedLink:") ? "unclickedLink" : "incompleteFollow";
+    if (!reminder || await eligibleReminder(tx, current.run, current.flow, path)) return current;
+  }
   const updatedAt = new Date();
-  if (current && post.kind !== "reply") await tx.update(flowRuns).set({ status: "expired", updatedAt }).where(eq(flowRuns.id, current.run.id));
+  if (expired && !reminder && post.kind !== "reply")
+    await tx.update(flowRuns).set({ status: "expired", updatedAt }).where(eq(flowRuns.id, current.run.id));
   await tx.update(posts).set({
     status: "cancelled", updatedAt, retryAt: null,
-    error: current ? "The conversation window expires before delivery." : "Conversation cancelled.",
+    // A timer superseded by an in-flight step has not spent the reminder opportunity.
+    requestId: reminder && !expired && current?.run.status === "queued" ? null : undefined,
+    error: expired ? "The conversation window expires before delivery."
+      : reminder ? "Reminder no longer eligible." : "Conversation cancelled.",
   }).where(claim);
 }
 
@@ -37,11 +48,15 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   const { run, flow } = current;
   await requireFlowCapabilities(flow, tx);
   if (post.kind === "reply" && run.state.recoveryPost !== post.id) return { participantId: undefined };
+  if (post.nodeId === reminderNode) return { participantId: run.participantId };
+  const node = flow.nodes.find(n => n.id === post.nodeId);
+  if (post.kind === "private" && node?.type === "message" && node.links?.length) trackLinks(post, node);
   await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now, sentPost: post.id } }).where(eq(flowRuns.id, run.id));
-  return { participantId: run.nodeId === flow.entry ? undefined : run.participantId };
+  return { participantId: post.commentId ? undefined : run.participantId };
 }
 
 export async function advanceAfterReceipt(tx: FlowTransaction, post: Post) {
+  if (post.nodeId === reminderNode) return false;
   const current = await deliveryRun(tx, post);
   if (!current) return false;
   const { run, flow } = current;
@@ -49,7 +64,13 @@ export async function advanceAfterReceipt(tx: FlowTransaction, post: Post) {
   const check = flow.nodes.find(n => n.id === run.state.promptFor && n.type === "follow");
   const next = check ?? nextNode(flow, run.nodeId, "next");
   delete run.state.promptFor;
+  if (post.kind === "private" && post.nodeId !== flow.entry &&
+      flow.nodes.some(n => n.id === post.nodeId && n.type === "message" && n.links?.length))
+    run.state.linkSentAt = Date.now();
   const updated = await moveTo(tx, run, next, !!check);
+  if (check) await scheduleReminder(tx, updated, flow, "incompleteFollow");
+  else if (updated.state.linkSentAt)
+    await scheduleReminder(tx, updated, flow, "unclickedLink");
   if (updated.status === "waiting") await consumeResponse(tx, updated, flow);
   return updated.status !== "expired";
 }

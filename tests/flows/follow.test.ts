@@ -3,6 +3,15 @@ import test from "node:test";
 import { call, follows, profile } from "./harness";
 import { comment, deliveries, eventually, message, publish, webhook } from "./webhook";
 
+const { GET } = await import("../../app/c/[token]/route");
+
+async function destination(text: string) {
+  const [label, url] = text.split("Hyderabad: ");
+  assert.equal(label, "Apply\n");
+  const response = await GET(new Request(url), { params: Promise.resolve({ token: new URL(url).pathname.split("/").at(-1)! }) });
+  return response.headers.get("location");
+}
+
 async function strict(id: string) {
   process.env.MCP_ACCOUNT_IDS = (await profile(id)).id;
   return publish(id, {
@@ -38,8 +47,9 @@ test("only a consenting known follower receives the correct labelled link", asyn
   await published(accountId, 2);
   await message("401", "811", "yes");
   await published(accountId, 3);
-  assert.deepEqual(deliveries.filter(d => d.profileId === "401" && d.recipient.id)
-    .map(d => [d.recipient.id, d.message.text]), [["811", "Apply\nHyderabad: https://example.org/401"]]);
+  const offers = deliveries.filter(d => d.profileId === "401" && d.recipient.id);
+  assert.deepEqual(offers.map(d => d.recipient.id), ["811"]);
+  assert.equal(await destination(offers[0].message.text), "https://example.org/401");
 });
 
 test("double taps while false release no offer and a fresh positive unlocks it once", async () => {
@@ -64,8 +74,9 @@ test("double taps while false release no offer and a fresh positive unlocks it o
   follows.set("402:813", true);
   await Promise.all([tap("c"), tap("d")]);
   await published(accountId, 3);
-  assert.deepEqual(deliveries.filter(d => d.profileId === "402").map(d => d.message.text),
-    ["Reply for jobs", prompt.body, "Apply\nHyderabad: https://example.org/402"]);
+  const sent = deliveries.filter(d => d.profileId === "402").map(d => d.message.text);
+  assert.deepEqual([...sent.slice(0, -1), await destination(sent.at(-1)!)],
+    ["Reply for jobs", prompt.body, "https://example.org/402"]);
 });
 
 async function outcome(accountId: string) {

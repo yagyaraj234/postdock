@@ -16,12 +16,16 @@ const reminder = z.strictObject({
   delayMinutes: z.int().min(1).max(1439),
   text: z.string().max(1000),
 });
+const terms = z.array(z.string().max(100)).max(20);
 export const flowSchema = z.strictObject({
   version: z.literal(1),
   accountId: z.uuid().toLowerCase(),
   scope: z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("media"), mediaId: z.string().max(100) }),
+    z.strictObject({ type: z.literal("permalink"), permalink: z.string().trim().max(2048) }),
+    z.strictObject({ type: z.literal("next") }),
     z.strictObject({ type: z.literal("profile") }),
+    z.strictObject({ type: z.literal("story"), event: z.enum(["reply", "reaction", "mention"]), storyId: z.string().regex(/^\d{1,100}$/).optional() }),
     z.strictObject({ type: z.literal("attachment") }),
     z.strictObject({ type: z.literal("unset") }),
   ]),
@@ -35,8 +39,12 @@ export const flowSchema = z.strictObject({
   includeThreads: z.boolean().optional(),
   publicReplies: z.array(z.string().max(1000)).max(publicReplyLimit).optional(),
   trigger: z.discriminatedUnion("type", [
-    z.strictObject({ type: z.literal("keywords"), keywords: z.array(z.string().max(100)).max(20) }),
-    z.strictObject({ type: z.literal("any_comment") }),
+    z.strictObject({
+      type: z.literal("keywords"), keywords: terms, exclusions: terms.optional(),
+      match: z.enum(["substring", "whole_word"]).optional(),
+      allowTypos: z.boolean().optional().describe("Opt in to one edit or adjacent swap for single-word keywords of at least three characters."),
+    }),
+    z.strictObject({ type: z.literal("any_comment"), exclusions: terms.optional() }),
   ]),
   entry: id,
   layout: z.record(id, z.strictObject({ x: z.number(), y: z.number() })).optional(),
@@ -78,17 +86,31 @@ export function validFlowLink(link: string) {
   return url.protocol === "https:" && !url.username && !url.password;
 }
 
+export function postPath(link: string) {
+  return /^https:\/\/(?:www\.)?instagram\.com\/(p\/[\w-]+|reel\/[\w-]+)\/?(?:[?#].*)?$/.exec(link.trim())?.[1];
+}
+
 const containsLink = /:\/\/|[\w-]+\.[a-z]{2,}/i;
 
 export function validateFlow(flow: Flow, accountId: string) {
   const issues: { nodeId?: string; message: string }[] = [];
   if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
+  if (flow.scope.type === "story") {
+    if (flow.publicReplies?.length || flow.includeThreads || flow.recovery || flow.publicCap || flow.oncePerPost)
+      issues.push({ message: "Remove comment settings before publishing a Story flow." });
+    if (flow.scope.event === "mention" && flow.scope.storyId)
+      issues.push({ message: "A mention comes from another profile’s Story. Remove the selected Story." });
+  }
   if (flow.scope.type === "unset") issues.push({ message: "Select an explicit target." });
+  if (flow.scope.type === "permalink" && !postPath(flow.scope.permalink))
+    issues.push({ message: "Enter an Instagram permalink for a post or Reel." });
   if (flow.scope.type === "media" && !/^\d+$/.test(flow.scope.mediaId))
     issues.push({ message: "Select a numeric media ID." });
   if (flow.trigger.type === "keywords" &&
     (!flow.trigger.keywords.length || flow.trigger.keywords.some((k) => !k.trim() || k.trim() === "*")))
     issues.push({ message: "Enter a keyword or choose any comment." });
+  if (flow.trigger.exclusions?.some(k => !k.trim()))
+    issues.push({ message: "Complete or remove blank exclusions." });
   if (flow.publicReplies?.some((r) => !r.trim())) issues.push({ message: "Complete each public reply." });
   if (flow.recovery) {
     const { keyword, text } = flow.recovery;
@@ -196,14 +218,49 @@ export function legacyFlow(rule: Rule): Flow {
   };
 }
 
+function wholeWord(text: string, keyword: string) {
+  const literal = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])${literal}(?![\\p{L}\\p{M}\\p{N}_])`, "u").test(text);
+}
+
+function oneTypo(word: string, keyword: string) {
+  const a = [...word], b = [...keyword];
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length > b.length) return a.slice(i + 1).join("") === b.slice(i).join("");
+  if (a.length < b.length) return b.slice(i + 1).join("") === a.slice(i).join("");
+  return a.slice(i + 1).join("") === b.slice(i + 1).join("") ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2).join("") === b.slice(i + 2).join(""));
+}
+
+export function triggerDecision(trigger: Flow["trigger"], comment: string) {
+  const text = comment.toLowerCase();
+  if (trigger.exclusions?.some(value => text.includes(value.trim().toLowerCase())))
+    return { matched: false, reason: "Excluded phrase matched before the trigger." };
+  if (trigger.type === "any_comment") return { matched: true, reason: "Any comment." };
+  const whole = trigger.match === "whole_word";
+  for (const value of trigger.keywords) {
+    const keyword = value.toLowerCase();
+    if (whole ? wholeWord(text, keyword.trim()) : text.includes(keyword))
+      return { matched: true, reason: whole ? "Whole word matched." : "Substring matched." };
+  }
+  if (trigger.allowTypos) {
+    const keywords = trigger.keywords.map(k => k.trim().toLowerCase()).filter(k => /^[\p{L}\p{M}\p{N}_]{3,}$/u.test(k));
+    for (const [word] of text.matchAll(/[\p{L}\p{M}\p{N}_]+/gu)) {
+      if (word.length <= 102 && keywords.some(keyword => oneTypo(word, keyword)))
+        return { matched: true, reason: "Matched with typo tolerance." };
+    }
+  }
+  return { matched: false, reason: whole ? "No whole word matched." : "Trigger did not match." };
+}
+
 // Callers supply enabled candidates for a single account in newest-first order.
 export function matchRule<T extends Rule | { flow: Flow }>(newestFirst: T[], mediaId: string, comment: string) {
-  const text = comment.toLowerCase();
   let fallback: T | undefined;
   for (const candidate of newestFirst) {
     const { scope, trigger } = "flow" in candidate ? candidate.flow : legacyFlow(candidate);
-    if (trigger.type === "keywords" && !trigger.keywords.some((value) => text.includes(value.toLowerCase())))
-      continue;
+    if (!triggerDecision(trigger, comment).matched) continue;
     if (scope.type === "media" && scope.mediaId === mediaId) return candidate;
     if (scope.type === "profile") fallback ??= candidate;
   }

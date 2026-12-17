@@ -1,16 +1,19 @@
 import { eq } from "drizzle-orm";
 import { accounts } from "./schema";
 import { z } from "zod";
-import { type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
+import { type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
+import { matchStory, verifyStory } from "./flow-story";
+import { resolvePermalink } from "./flow-target";
 import { db } from "./db";
 import { InputError } from "./security";
 
 const minute = z.number().int().nonnegative().optional();
 export const scenarioSchema = z.strictObject({
-  mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID."),
+  mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID.").optional(),
   comment: z.string().max(2200),
+  storyEvent: z.enum(["reply", "reaction", "mention"]).optional(),
   events: z.array(z.discriminatedUnion("type", [
     z.strictObject({ type: z.enum(["reply", "click", "expire"]), minute }),
     z.strictObject({ type: z.literal("follow"), state: z.enum(["yes", "no", "unknown"]), minute }),
@@ -22,9 +25,24 @@ export type Scenario = z.infer<typeof scenarioSchema>;
 function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
   const steps: { nodeId: string; type: string; text: string; minute: number; note?: string }[] = [];
   let minute = 0;
-  let expiresAt = 7 * 24 * 60;
+  let expiresAt = (flow.scope.type === "story" ? 1 : 7) * 24 * 60;
   let linkSent = false;
   let checks = 0;
+  let responded = false;
+  let clicked = false;
+  let reminded = false;
+  let pending: { nodeId: string; minute: number; text: string; path: string } | undefined;
+  function schedule(nodeId: string, path: keyof NonNullable<Flow["reminders"]>) {
+    const reminder = flow.reminders?.[path];
+    if (!reminder || !responded || reminded || pending?.path === path || clicked) return;
+    pending = { nodeId, path, minute: minute + reminder.delayMinutes, text: reminder.text };
+  }
+  function dispatch(before: number) {
+    if (!pending || pending.minute >= before || pending.minute >= expiresAt) return;
+    steps.push({ nodeId: pending.nodeId, minute: pending.minute, type: "reminder", text: pending.text });
+    pending = undefined;
+    reminded = true;
+  }
   const prompted = new Set<string>();
   function step(nodeId: string, type: string, text: string, note?: string) {
     steps.push({ nodeId, type, text, minute, note });
@@ -35,7 +53,10 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
       const { id } = node;
       if (node.type === "message") {
         step(id, "dm", renderMessage(node));
-        if (node.links?.length) linkSent = true;
+        if (node.links?.length) {
+          linkSent = true;
+          schedule(id, "unclickedLink");
+        }
       }
       if (id === flow.entry && flow.publicReplies?.length) {
         const count = flow.publicReplies.length;
@@ -55,17 +76,24 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
     if (event.minute !== undefined && event.minute < minute)
       throw new InputError("Provide sample events in chronological order.");
     minute = event.minute ?? minute;
+    dispatch(minute);
     const id = waiting?.id ?? steps.at(-1)?.nodeId ?? flow.entry;
-    if (waiting && (event.type === "expire" || minute >= expiresAt)) {
+    if ((waiting || pending) && (event.type === "expire" || minute >= expiresAt)) {
+      pending = undefined;
       step(id, "expired", "Messaging window expired.");
       break;
     }
     if (event.type === "click") {
-      if (linkSent) step(id, "click", "Link clicked. This does not open a messaging window.");
-      else step(id, "skip", "A click is not a reply or proof of following.");
+      if (linkSent) {
+        clicked = true;
+        const suppressed = !!pending;
+        if (suppressed) pending = undefined;
+        step(id, "click", "Estimated click. This does not open a messaging window." + (suppressed ? " Reminder suppressed." : ""));
+      } else step(id, "skip", "A click is not a reply or proof of following.");
     } else if (!waiting) {
       step(id, "skip", "Conversation complete.");
     } else if (waiting.type === "wait" && event.type === "reply") {
+      responded = true;
       expiresAt = minute + 24 * 60;
       step(id, "reply", "Qualifying reply received.");
       waiting = advance(nextNode(flow, id, "reply"));
@@ -80,8 +108,11 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
           step(target.id, "dm", profilePrompt(target.text, handle));
           prompted.add(id);
         }
+        if (checks < followCheckLimit) schedule(id, "incompleteFollow");
+        else pending = undefined;
         step(id, "wait", (event.state === "no" ? "Not following." : "Follow status unknown.") + " Waiting for verification.");
       } else {
+        if (pending?.path === "incompleteFollow") pending = undefined;
         step(id, "follow", "Follow check returned " + event.state + ".");
         checks = 0;
         waiting = advance(target);
@@ -90,6 +121,7 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
       step(id, "skip", waiting.type === "wait" ? "A reply is required first." : "A reply cannot verify a follow.");
     }
   }
+  dispatch(Infinity);
   return steps;
 }
 
@@ -97,8 +129,15 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   if (draft) {
     const [issue] = validateFlow(draft, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+    if (draft.scope.type === "permalink") draft = { ...draft, scope: await resolvePermalink(accountId, draft.scope.permalink) };
   }
-  const { mediaId, comment } = scenario;
+  const { comment } = scenario;
+  const story = draft?.scope.type === "story" ? draft.scope : undefined;
+  const event = scenario.storyEvent ?? story?.event;
+  const mediaId = event === "mention" ? "mention" : scenario.mediaId ?? story?.storyId ??
+    (draft?.scope.type === "media" ? draft.scope.mediaId : undefined);
+  if (!mediaId) throw new InputError("Enter a numeric sample media ID.");
+  if (event && event !== "mention") await verifyStory(accountId, mediaId);
   const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);
   if (flowId) {
     if (!draft) throw new InputError("Include an edited draft with flowId.");
@@ -108,19 +147,30 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
       throw new InputError("Flow unavailable for this account.");
   }
   if (draft) candidates.unshift({ id: "draft", flow: draft });
-  const winner = matchRule(candidates, mediaId, comment);
+  const winner = event ? matchStory(candidates, event, mediaId, comment) : matchRule(candidates, mediaId, comment);
   const skipped = candidates.filter((item) => item !== winner).map((item) => ({
     id: item.id,
-    reason: item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
+    reason: item.flow.scope.type === "story" ? (
+      item.flow.scope.event !== event ? "Different event."
+      : item.flow.scope.storyId && item.flow.scope.storyId !== mediaId ? "Different Story."
+      : !triggerDecision(item.flow.trigger, comment).matched ? triggerDecision(item.flow.trigger, comment).reason
+      : winner?.flow.scope.type === "story" && winner.flow.scope.storyId && !item.flow.scope.storyId
+      ? "Selected Story takes priority." : "Newer match takes priority."
+    ) : event ? "Different event." : item.flow.scope.type === "next" ? "Waiting for the next eligible publication."
+      : item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
       ? "Different media."
-      : !matchRule([item], mediaId, comment) ? "Trigger did not match."
+      : !matchRule([item], mediaId, comment) ? triggerDecision(item.flow.trigger, comment).reason
       : winner?.flow.scope.type === "media" && item.flow.scope.type === "profile"
       ? "Media match takes priority." : "Newer match takes priority.",
   }));
   const [account] = await db.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, accountId));
   return {
     simulated: true,
-    winner: winner ? { id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type } : null,
+    winner: winner ? {
+      id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type,
+      reason: event && winner.flow.trigger.type === "any_comment"
+        ? "Any Story " + event + "." : triggerDecision(winner.flow.trigger, comment).reason,
+    } : null,
     skipped,
     steps: winner ? trace(winner.flow, account?.name ?? "", scenario.events) : [],
   };

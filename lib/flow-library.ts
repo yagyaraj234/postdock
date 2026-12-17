@@ -10,6 +10,7 @@ export function copiedDraft(source: Flow, accountId: string): Flow {
   draft.accountId = accountId;
   draft.scope = { type: "unset" };
   if (draft.publicReplies) draft.publicReplies = draft.publicReplies.map(clearLinks);
+  if (draft.recovery) draft.recovery.text = clearLinks(draft.recovery.text);
   for (const reminder of Object.values(draft.reminders ?? {})) {
     if (reminder) reminder.text = clearLinks(reminder.text);
   }

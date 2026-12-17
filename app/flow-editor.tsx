@@ -7,11 +7,11 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { flowSchema, nextNode, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
+import { flowSchema, nextNode, postPath, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
 import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
-import { FlowTarget } from "./flow-target";
+import { FlowTarget, scopeLabel } from "./flow-target";
 import { FlowPublic } from "./flow-public";
 import { manageFlow } from "./flow-actions";
 
@@ -32,9 +32,7 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
     <section aria-label="Phone preview"
       className="mx-auto grid w-full max-w-72 min-w-0 gap-3 self-start rounded-[2rem] border-4 border-foreground/80 p-4 wrap-anywhere lg:sticky lg:top-0">
       <h3 className="border-b pb-2 text-center font-medium">{account.name}
-        <small className="block">{flow.scope.type === "profile" ? "All posts and Reels" :
-          flow.scope.type === "attachment" ? "Upcoming post" :
-          flow.scope.type === "media" ? "Post " + flow.scope.mediaId : "Choose a post"}</small>
+        <small className="block">{scopeLabel(flow.scope)}</small>
       </h3>
       {opening}
       {!!flow.publicReplies?.length && <small>
@@ -187,7 +185,8 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   const dirty = flow !== saved?.draft || name !== saved?.name;
   const invalid = flowSchema.safeParse(flow).error?.issues[0];
   const issue = invalid ? {
-    message: invalid.path[0] === "trigger" ? "Enter up to 20 keywords of at most 100 characters each." :
+    message: invalid.path[1] === "exclusions" ? "Enter up to 20 phrases of at most 100 characters each." :
+      invalid.path[0] === "trigger" ? "Enter up to 20 keywords of at most 100 characters each." :
       invalid.path[2] === "delayMinutes" ? "Choose a whole number from 1 to 1439 minutes." : invalid.message,
     nodeId: undefined,
   } : validateFlow(flow, account.id)[0];
@@ -204,6 +203,8 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   }, [dirty]);
 
   function check() {
+    if (invalid?.path[1] === "exclusions" || flow.trigger.exclusions?.some(k => !k.trim()))
+      return document.getElementById("flow-exclusions")?.focus();
     if (invalid?.path[0] === "trigger") return document.getElementById("flow-keywords")?.focus();
     if (invalid?.path[2] === "delayMinutes")
       return document.getElementById("delay-" + String(invalid.path[1]))?.focus();
@@ -218,6 +219,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
     const field = node?.type === "message" && typeof link === "number" && node.links?.[link]?.label.trim() ? "url-" : "label-";
     const target = typeof link === "number" && link >= 0 ? field + node?.id + "-" + link :
       node ? "message-" + node.id :
+      (flow.scope.type === "permalink" && !postPath(flow.scope.permalink)) ||
       flow.scope.type === "unset" || (flow.scope.type === "media" && !/^\d+$/.test(flow.scope.mediaId)) ? "flow-media" :
       flow.trigger.type === "keywords" && (!flow.trigger.keywords.length || flow.trigger.keywords.some(k => !k.trim() || k.trim() === "*"))
         ? "flow-keywords" : "reply-" + flow.publicReplies?.findIndex(r => !r.trim());
@@ -264,8 +266,9 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
           </div>
           <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
             <div className="grid min-w-0 content-start gap-3">
-              <PublicReplies flow={flow} update={update} />
-              <FlowPublic account={account} flow={flow} update={update} />
+              {(flow.scope.type !== "story" || !!flow.publicReplies?.length) && <PublicReplies flow={flow} update={update} />}
+              {(flow.scope.type !== "story" || flow.includeThreads || flow.oncePerPost || flow.publicCap || flow.recovery) &&
+                <FlowPublic account={account} flow={flow} update={update} />}
               {visual ? <FlowCanvas flow={flow} onChange={update} /> : <Guided flow={flow} update={update} showVisual={() => setVisual(true)} />}
               <Reminders flow={flow} update={update} />
             </div>
@@ -274,6 +277,9 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
         </fieldset>
         <div className="grid gap-1">
           <strong>{!saved?.active ? "Private draft" : saved.enabled ?
+            saved.active.scope.type === "story" ? "Active for new Story events" :
+            saved.active.scope.type === "next" ? saved.nextMediaId ? "Active for new comments on post " + saved.nextMediaId :
+              "Waiting for the next eligible publication." :
             saved.active.scope.type === "attachment" ? "Available for attachment" : "Active for new comments" :
             "Paused · existing conversations continue"}</strong>
           <small>Publishing updates the offer for new conversations. Resume uses the published version.</small>

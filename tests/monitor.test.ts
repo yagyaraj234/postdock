@@ -14,6 +14,7 @@ test("scheduler probe tracks deadlines and stalled work without polling the data
   let outage = false;
   t.mock.method(db, "select", (fields: object) => ({
     from() { return this; },
+    innerJoin() { return this; },
     where() { return this; },
     orderBy() { return this; },
     limit(n: number) {

@@ -1,9 +1,11 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { pendingNextPost } from "../../../lib/flow-target";
+import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
 import { startComment } from "../../../lib/flow-public";
 import { activeCandidates } from "../../../lib/flow-candidates";
+import { storyCatalog } from "../../../lib/flow-story";
 import { receive } from "../../../lib/flow-events";
 import { equal } from "../../../lib/security";
 import { accounts, instagramComments, posts } from "../../../lib/schema";
@@ -79,9 +81,10 @@ export async function POST(req: Request) {
       .innerJoin(accounts, eq(posts.accountId, accounts.id))
       .where(and(
         eq(accounts.externalId, entry.id), eq(accounts.channel, "instagram"),
-        eq(posts.status, "sending"), isNotNull(posts.automation),
+        eq(posts.status, "sending"), or(isNotNull(posts.automation), pendingNextPost),
       )).limit(1);
 
+    const stories = await storyCatalog(entry.id, entry.messaging);
     let queued = false;
     await db.transaction(async (tx) => {
       // Claim even when nothing matches. A replay must never apply a later rule.
@@ -102,7 +105,7 @@ export async function POST(req: Request) {
         )
         .for("no key update");
       if (!profile) return;
-      for (const event of entry.messaging) if (await receive(tx, profile.id, entry.id, event)) queued = true;
+      for (const event of entry.messaging) if (await receive(tx, profile.id, entry.id, event, stories)) queued = true;
       if (!profile.active || !claimed.length) return;
       const time = entry.time ?? Date.now();
       const occurredAt = new Date(time < 1e12 ? time * 1000 : time);

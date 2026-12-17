@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { betaCodeHash, betaEmail, betaInviteEmail, betaSecret, sessionToken } from "../lib/beta-credentials";
 import { betaCodes, betaUsers } from "../lib/schema";
 
@@ -16,7 +16,8 @@ async function run() {
   const { db } = await import("../lib/db");
   try {
     if (option === "--revoke") {
-      await db.delete(betaCodes).where(eq(betaCodes.email, email));
+      const deleted = await db.delete(betaCodes).where(eq(betaCodes.email, email));
+      console.log(deleted.count ? "Revoked 1 pending code." : "Revoked 0 pending codes.");
       return;
     }
 
@@ -32,7 +33,9 @@ async function run() {
     const record = {
       email, purpose, userId: user?.id ?? null,
       codeHash: betaCodeHash(secret, purpose, email, code),
-      expiresAt: new Date(Date.now() + (purpose === "reset" ? 15 : 48 * 60) * 60_000),
+      expiresAt: purpose === "reset"
+        ? sql`clock_timestamp() + interval '15 minutes'`
+        : sql`clock_timestamp() + interval '48 hours'`,
     } as const;
     await db.insert(betaCodes).values(record).onConflictDoUpdate({ target: betaCodes.email, set: record });
     console.log(code);

@@ -1,0 +1,106 @@
+import { z } from "zod";
+import { type Flow, type FlowNode, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
+import { activeCandidates } from "./flow-candidates";
+import { InputError } from "./security";
+
+const minute = z.number().int().nonnegative().optional();
+export const scenarioSchema = z.strictObject({
+  mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID."),
+  comment: z.string().max(2200),
+  events: z.array(z.discriminatedUnion("type", [
+    z.strictObject({ type: z.enum(["reply", "click", "expire"]), minute }),
+    z.strictObject({ type: z.literal("follow"), state: z.enum(["yes", "no", "unknown"]), minute }),
+  ])).max(100).optional(),
+});
+
+export type Scenario = z.infer<typeof scenarioSchema>;
+
+function trace(flow: Flow, events: Scenario["events"] = []) {
+  const steps: { nodeId: string; type: string; text: string; minute: number }[] = [];
+  let minute = 0;
+  let expiresAt = 7 * 24 * 60;
+  let linkSent = false;
+  const prompted = new Set<string>();
+  function step(nodeId: string, type: string, text: string) {
+    steps.push({ nodeId, type, text, minute });
+  }
+
+  function advance(node: FlowNode | undefined) {
+    while (node) {
+      const { id } = node;
+      if (node.type === "message") {
+        step(id, "dm", renderMessage(node));
+        if (node.links?.length) linkSent = true;
+      }
+      if (id === flow.entry && flow.publicReplies?.length) step(id, "public", flow.publicReplies[0]);
+      if (node.type === "end") break;
+      if (node.type !== "message") {
+        step(id, "wait", node.type === "wait" ? "Waiting for a reply." : "Waiting for a follow check.");
+        return node;
+      }
+      node = nextNode(flow, id, "next");
+    }
+  }
+
+  let waiting = advance(flow.nodes.find((n) => n.id === flow.entry));
+  for (const event of events) {
+    if (event.minute !== undefined && event.minute < minute)
+      throw new InputError("Provide sample events in chronological order.");
+    minute = event.minute ?? minute;
+    const id = waiting?.id ?? steps.at(-1)?.nodeId ?? flow.entry;
+    if (waiting && (event.type === "expire" || minute >= expiresAt)) {
+      step(id, "expired", "Messaging window expired.");
+      break;
+    }
+    if (event.type === "click") {
+      if (linkSent) step(id, "click", "Link clicked. This does not open a messaging window.");
+      else step(id, "skip", "A click is not a reply or proof of following.");
+    } else if (!waiting) {
+      step(id, "skip", "Conversation complete.");
+    } else if (waiting.type === "wait" && event.type === "reply") {
+      expiresAt = minute + 24 * 60;
+      step(id, "reply", "Qualifying reply received.");
+      waiting = advance(nextNode(flow, id, "reply"));
+    } else if (waiting.type === "follow" && event.type === "follow") {
+      const target = nextNode(flow, id, event.state);
+      if (waiting.strict && event.state !== "yes") {
+        if (event.state === "no" && !prompted.has(id) && target?.type === "message") {
+          step(target.id, "dm", renderMessage(target));
+          prompted.add(id);
+        }
+        step(id, "wait", (event.state === "no" ? "Not following." : "Follow status unknown.") + " Waiting for verification.");
+      } else {
+        step(id, "follow", "Follow check returned " + event.state + ".");
+        waiting = advance(target);
+      }
+    } else {
+      step(id, "skip", waiting.type === "wait" ? "A reply is required first." : "A reply cannot verify a follow.");
+    }
+  }
+  return steps;
+}
+
+export async function simulateFlow(accountId: string, scenario: Scenario, draft?: Flow) {
+  if (draft) {
+    const [issue] = validateFlow(draft, accountId);
+    if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+  }
+  const { mediaId, comment } = scenario;
+  const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);
+  if (draft) candidates.unshift({ id: "draft", flow: draft });
+  const winner = matchRule(candidates, mediaId, comment);
+  const skipped = candidates.filter((item) => item !== winner).map((item) => ({
+    id: item.id,
+    reason: item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
+      ? "Different media."
+      : !matchRule([item], mediaId, comment) ? "Trigger did not match."
+      : winner?.flow.scope.type === "media" && item.flow.scope.type === "profile"
+      ? "Media match takes priority." : "Newer match takes priority.",
+  }));
+  return {
+    simulated: true,
+    winner: winner ? { id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type } : null,
+    skipped,
+    steps: winner ? trace(winner.flow, scenario.events) : [],
+  };
+}

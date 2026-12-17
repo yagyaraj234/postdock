@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { scenarioSchema, simulateFlow } from "../../lib/flow-simulation";
 import { flowSchema, legacyFlow, previewOpener, sampleFlow, validateFlow } from "../../lib/flow";
 import { db } from "../../lib/db";
 import { z } from "zod";
@@ -108,13 +109,18 @@ export async function POST(req: Request) {
   );
   if (manageReplies) tool(
     "preview_flow",
-    "Validate an Instagram conversation without sending anything.",
+    "Validate an Instagram conversation or simulate a scenario against active rules without sending anything.",
     z.strictObject({
       accountId, flow: flowSchema.optional(), ruleId: z.uuid().optional(),
+      scenario: scenarioSchema.optional(),
       sample: z.enum(["direct", "conversation"]).optional(),
     }),
-    async ({ accountId, flow, ruleId, sample }) => {
+    async ({ accountId, flow, ruleId, sample, scenario }) => {
       await requireAccount(accountId, "instagram", db);
+      if (scenario) {
+        if (ruleId || sample) throw new InputError("Use a scenario alone or with a draft flow.");
+        return simulateFlow(accountId, scenario, flow);
+      }
       if ([sample, ruleId, flow].filter(Boolean).length !== 1)
         throw new InputError("Choose one flow, ruleId or sample.");
       if (sample) return sampleFlow(accountId, sample);

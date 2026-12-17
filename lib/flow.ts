@@ -30,6 +30,8 @@ export const flowSchema = z.strictObject({
     z.strictObject({ type: z.literal("permalink"), permalink: z.string().trim().max(2048) }),
     z.strictObject({ type: z.literal("next") }),
     z.strictObject({ type: z.literal("profile") }),
+    z.strictObject({ type: z.literal("share"), mediaId: z.string().max(100) }),
+    z.strictObject({ type: z.literal("dm"), cooldownSeconds: z.int().positive().max(86400).optional() }),
     z.strictObject({ type: z.literal("story"), event: z.enum(["reply", "reaction", "mention"]), storyId: z.string().regex(/^\d{1,100}$/).optional() }),
     z.strictObject({ type: z.literal("attachment") }),
     z.strictObject({ type: z.literal("unset") }),
@@ -105,19 +107,23 @@ export function postPath(link: string) {
 
 const containsLink = /:\/\/|[\w-]+\.[a-z]{2,}/i;
 
+export function inboxTarget(scope: Flow["scope"]) {
+  return scope.type === "story" || scope.type === "dm" || scope.type === "share";
+}
+
 export function validateFlow(flow: Flow, accountId: string) {
   const issues: { nodeId?: string; message: string }[] = [];
   if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
-  if (flow.scope.type === "story") {
+  if (inboxTarget(flow.scope)) {
     if (flow.publicReplies?.length || flow.includeThreads || flow.recovery || flow.publicCap || flow.oncePerPost)
-      issues.push({ message: "Remove comment settings before publishing a Story flow." });
-    if (flow.scope.event === "mention" && flow.scope.storyId)
+      issues.push({ message: "Remove comment settings before publishing a Story, DM or share flow." });
+    if (flow.scope.type === "story" && flow.scope.event === "mention" && flow.scope.storyId)
       issues.push({ message: "A mention comes from another profile’s Story. Remove the selected Story." });
   }
   if (flow.scope.type === "unset") issues.push({ message: "Select an explicit target." });
   if (flow.scope.type === "permalink" && !postPath(flow.scope.permalink))
     issues.push({ message: "Enter an Instagram permalink for a post or Reel." });
-  if (flow.scope.type === "media" && !/^\d+$/.test(flow.scope.mediaId))
+  if ((flow.scope.type === "media" || flow.scope.type === "share") && !/^\d+$/.test(flow.scope.mediaId))
     issues.push({ message: "Select a numeric media ID." });
   if (flow.trigger.type === "keywords" &&
     (!flow.trigger.keywords.length || flow.trigger.keywords.some((k) => !k.trim() || k.trim() === "*")))

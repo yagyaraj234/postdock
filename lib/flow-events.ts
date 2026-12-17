@@ -4,8 +4,9 @@ import { requireInstagramCapabilities } from "./accounts";
 import { stageAnswer } from "./flow-audience";
 import { nextNode } from "./flow";
 import { matchStory, readStory } from "./flow-story";
-import { publishedFlows, requireFlowCapabilities } from "./flow-store";
-import { moveTo, optedOut, consumeResponse, responseWindow, stopParticipant, type FlowTransaction } from "./flow-inbound";
+import { directShare, startDM, startInbound } from "./flow-dm";
+import { publishedFlows } from "./flow-store";
+import { optedOut, consumeResponse, responseWindow, stopParticipant, type FlowTransaction } from "./flow-inbound";
 import { flowEvents, flowRuns, flowVersions, posts } from "./schema";
 import { InputError } from "./security";
 
@@ -14,8 +15,8 @@ const mid = z.string().min(1).max(512);
 const incoming = z.object({
   sender: actor, recipient: actor, timestamp: z.int().positive(),
   message: z.object({
-    mid, text: z.string().trim(), is_echo: z.boolean().optional(), reply_to: z.object({ mid }).optional(),
-    quick_reply: z.unknown().optional(),
+    mid, text: z.string().trim().default(""), attachments: z.unknown().optional(), is_echo: z.boolean().optional(), reply_to: z.object({ mid }).optional(),
+    quick_reply: z.unknown().optional(), is_unsupported: z.boolean().optional(), is_deleted: z.boolean().optional(),
   }).optional(),
   postback: z.object({ mid, payload: z.string() }).optional(),
 });
@@ -28,7 +29,7 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
   if (message && /^(stop|unsubscribe|opt out)$/i.test(message.text))
     return stopParticipant(tx, accountId, sender.id);
   if (message?.quick_reply !== undefined) return;
-  if (postback ? !!message : !message?.text && !story) return;
+  if (postback ? !!message : !message?.text && !story && message?.attachments === undefined) return;
   const expired = timestamp > Date.now() || timestamp + responseWindow <= Date.now();
   if (!story && expired) return;
   const issue = story?.event === "unsupported" ? "story_unsupported" : expired ? "story_expired"
@@ -38,40 +39,35 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
   const [claimed] = await tx.insert(flowEvents).values({
     accountId, eventId, kind: issue ?? "ignored", expiresAt: new Date((issue ? Date.now() : timestamp) + responseWindow),
   }).onConflictDoNothing().returning();
-  if (!claimed || issue || story?.event === "unsupported") return;
+  if (!claimed || issue || story?.event === "unsupported" || message?.is_unsupported || message?.is_deleted) return;
   try {
     await requireInstagramCapabilities(accountId, [postback ? "buttonOpener" : "typedReplies", "consent"], tx);
   } catch (error) {
     if (error instanceof InputError) return;
     throw error;
   }
+  const input = { accountId, eventId, participantId: sender.id, timestamp };
   if (story && message) {
     const mediaId = story.storyId;
     if (await optedOut(tx, accountId, sender.id)) return;
     const winner = matchStory(await publishedFlows(accountId, tx, new Date(timestamp)), story.event, mediaId, message.text);
     if (!winner) return;
-    try {
-      await requireFlowCapabilities(winner.flow, tx);
-    } catch (error) {
-      if (error instanceof InputError) return;
-      throw error;
-    }
-    const [run] = await tx.insert(flowRuns).values({
-      accountId, versionId: winner.versionId, sourceEventId: eventId, participantId: sender.id, mediaId,
-      nodeId: winner.flow.entry, status: "queued", expiresAt: new Date(timestamp + responseWindow),
-    }).returning();
-    await tx.update(flowEvents).set({ kind: "story_" + story.event, runId: run.id })
-      .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, eventId)));
-    await moveTo(tx, run, winner.flow.nodes.find(n => n.id === run.nodeId));
-    return true;
+    return startInbound(tx, input, winner, "story_" + story.event, mediaId);
   }
+  const shared = directShare.safeParse(message?.attachments).data?.[0].payload.id;
+  if (message?.attachments !== undefined && !shared) return;
   // Lock the run before reading post status. A concurrent receipt can move it from sending to waiting.
   const candidates = await tx.select({ run: flowRuns, flow: flowVersions.flow })
     .from(flowRuns).innerJoin(flowVersions, eq(flowRuns.versionId, flowVersions.id))
     .where(and(eq(flowRuns.accountId, accountId), eq(flowRuns.participantId, sender.id),
       inArray(flowRuns.status, ["waiting", "queued"]), gt(flowRuns.expiresAt, new Date())))
     .for("update", { of: flowRuns });
-  if (!candidates.length) return;
+  if (!candidates.length) {
+    if (message && !message.reply_to) return startDM(tx, input, message.text, shared);
+    return;
+  }
+  // A shared post and its caption cannot answer a private prompt.
+  if (shared) return;
   const sent = await tx.select({ id: posts.id, remoteId: posts.remoteId, runId: posts.runId, nodeId: posts.nodeId, status: posts.status, kind: posts.kind })
     .from(posts).where(and(inArray(posts.runId, candidates.map(c => c.run.id)),
       inArray(posts.status, ["sending", "published"])));

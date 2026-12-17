@@ -51,6 +51,7 @@ const envelope = z.object({
     story: z.unknown().optional() }).nullable().catch(null).optional(),
   message: z.object({
     mid: z.unknown(), text: z.unknown().optional(), is_echo: z.unknown().optional(), quick_reply: z.unknown().optional(),
+    is_unsupported: z.unknown().optional(), is_deleted: z.unknown().optional(),
     reply_to: z.object({ story: z.unknown().optional(), mid: z.unknown().optional() }).nullable().catch(null).optional(),
     attachments: z.array(z.object({ type: z.string(), payload: z.unknown().optional() })).nullable().catch(null).optional(),
   }).optional(),

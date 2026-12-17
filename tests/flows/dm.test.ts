@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { call } from "./harness";
-import { comment, deliveries, eventually, message, publish, webhook } from "./webhook";
+import { comment, deliveries, eventually, message, publish, setReceipt, webhook } from "./webhook";
 
 function offer(text: string, scope: object = { type: "dm" }, trigger: object = { type: "keywords", keywords: ["HYD"] }) {
   return { scope, trigger, nodes: [{ id: "open", type: "message", text }], edges: [] };
@@ -126,4 +126,50 @@ test("DM and share previews apply inbox precedence without sending or crossing p
   assert.equal((await preview("stop")).winner, null);
   assert.equal((await preview("skip")).winner, null);
   assert.equal((await call("list_posts", { accountId })).length, 0);
+});
+
+test("an in-flight one-step send does not swallow an unrelated keyword", async () => {
+  const { accountId } = await publish("310", offer("First", { type: "profile" }, { type: "any_comment" }));
+  await publish("310", offer("Specific"));
+  const receipt = Promise.withResolvers<Response>();
+  setReceipt(d => d.recipient.comment_id ? receipt.promise : Response.json({ message_id: d.id }));
+  try {
+    await comment("310", "612", "822");
+    await eventually(() => deliveries.some(d => d.profileId === "310"));
+    await message("310", "822", "unrelated", "HYD");
+    assert.equal((await call("list_posts", { accountId })).length, 2);
+  } finally {
+    receipt.resolve(Response.json({ message_id: "accepted" }));
+    setReceipt();
+  }
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 2);
+});
+
+test("flagged Story messages stay suppressed during inbox routing", async () => {
+  const { accountId } = await publish("311", offer("Reply", { type: "story", event: "reply" }));
+  await publish("311", offer("Mention", { type: "story", event: "mention" }));
+  await publish("311", offer("DM"));
+  await webhook({ id: "311", messaging: [
+    { mid: "deleted", text: "HYD", is_deleted: true, reply_to: { story: { id: "31101" } } },
+    { mid: "bad", text: "HYD", is_unsupported: true, attachments: [{ type: "story_mention", payload: { id: "82301" } }] },
+  ].map(message => ({ sender: { id: "823" }, recipient: { id: "311" }, timestamp: Date.now(), message })) });
+  assert.equal((await call("list_posts", { accountId })).length, 0);
+});
+
+test("opt-in read receipts identify only successfully handled inbox entries", async () => {
+  const { accountId } = await publish("312", offer("DM"));
+  await publish("312", offer("Shared", { type: "share", mediaId: "31277" }, { type: "any_comment" }));
+  await publish("312", offer("Story", { type: "story", event: "reply" }));
+  await call("manage_flow", { accountId, action: "setPacing", revision: 1, pacing: {
+    hourlyLimit: 0, publicHourlyLimit: 0, delaySeconds: 0, cooldownSeconds: 0, markRead: true,
+  } });
+  await webhook({ id: "312", messaging: [
+    { mid: "direct", text: "HYD" }, { mid: "unmatched", text: "other" },
+    { mid: "shared", attachments: [{ type: "share", payload: { id: "31277" } }] },
+    { mid: "story", text: "HYD", reply_to: { story: { id: "31201" } } },
+  ].map(message => ({ sender: { id: "824" }, recipient: { id: "312" }, timestamp: Date.now(), message })) });
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 3);
+  const seen = () => deliveries.flatMap(d => d.profileId === "312" && "message_id" in d ? [d.message_id] : []);
+  await eventually(() => seen().length >= 3);
+  assert.deepEqual(seen().sort(), ["direct", "shared", "story"]);
 });

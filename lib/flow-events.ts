@@ -62,7 +62,9 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     .where(and(eq(flowRuns.accountId, accountId), eq(flowRuns.participantId, sender.id),
       inArray(flowRuns.status, ["waiting", "queued"]), gt(flowRuns.expiresAt, new Date())))
     .for("update", { of: flowRuns });
-  if (!candidates.length) {
+  const expectsReply = candidates.some(({ run, flow }) => run.status === "waiting" ||
+    run.state.promptFor || nextNode(flow, run.nodeId, "next")?.type === "wait");
+  if (!expectsReply) {
     if (message && !message.reply_to) return startDM(tx, input, message.text, shared);
     return;
   }

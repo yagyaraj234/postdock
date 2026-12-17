@@ -148,3 +148,25 @@ test("keyword review suggests safe, common terms without exposing comment text o
   await comment("188", "4802", "882", "jobs");
   assert.deepEqual(await call("list_posts", { accountId: input.accountId }), []);
 });
+
+test("an untimed direct reply excludes only the served participant during review and dispatch", async () => {
+  const input = target(await publish("189"));
+  await call("save_rule", {
+    accountId: input.accountId, mediaId: input.mediaId, requestId: crypto.randomUUID(),
+    enabled: true, keyword: "direct", dm: "Direct response",
+  });
+  const before = Date.now() - 60000;
+  await comment("189", "4901", "891", "link", input.mediaId, before);
+  await comment("189", "4902", "892", "link", input.mediaId, before);
+  await webhook({ id: "189", changes: [{ field: "comments", value: {
+    id: "4903", from: { id: "891" }, media: { id: input.mediaId }, text: "direct",
+  } }] });
+  const published = () => call("list_posts", { accountId: input.accountId, status: "published" });
+  await eventually(async () => (await published()).length === 1);
+  const result = await preview(input);
+  assert.deepEqual(result.eligible, ["4902"]);
+  assert.deepEqual(result.excluded, { served: 1, unknown_age: 1 });
+  assert.deepEqual((await rerun(input, result.confirmation)).queued, ["4902"]);
+  await eventually(async () => (await published()).length === 2);
+  assert.deepEqual(deliveries.filter(d => d.profileId === "189").map(d => d.recipient.comment_id), ["4903", "4902"]);
+});

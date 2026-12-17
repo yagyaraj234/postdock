@@ -1,10 +1,11 @@
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { activeCredential, instagramSimulation } from "./accounts";
 import { db } from "./db";
 import { activeCandidates } from "./flow-candidates";
 import { requireFlowCapabilities } from "./flow-store";
 import { matchRule, previewOpener } from "./flow";
-import { optedOut, type FlowTransaction } from "./flow-inbound";
+import { optedOut, suppressionId, type FlowTransaction } from "./flow-inbound";
 import { wake } from "./queue";
 import { commentWinner, publicCapReached, startComment, type Comment } from "./flow-public";
 import { accounts, flowEvents, flowRuns, flows, posts } from "./schema";
@@ -51,10 +52,15 @@ function readComment(evidence: string, accountId: string, eventId: string): Comm
 
 // Direct deliveries have no run. Without signed author evidence we cannot rule out a duplicate.
 async function priorReplies(tx: FlowTransaction, accountId: string, mediaId: string, exceptRun?: string) {
+  const legacy = alias(flowEvents, "legacy");
   const prior = await tx.select({
+    subject: sql<string | null>`${legacy.data}->>'subject'`,
     status: posts.status, participant: flowRuns.participantId, eventId: flowEvents.eventId,
     evidence: sql<string | null>`case when ${posts.runId} is null then ${flowEvents.data}->>'evidence' end`,
   }).from(posts).leftJoin(flowRuns, eq(flowRuns.id, posts.runId))
+    .leftJoin(legacy, and(isNull(posts.runId), eq(legacy.accountId, accountId), eq(legacy.kind, "legacy"),
+      gt(legacy.expiresAt, new Date()), sql`${legacy.data}->>'mediaId' = ${mediaId}`,
+      sql`${legacy.eventId} = 'legacy:' || ${posts.commentId}`))
     .leftJoin(flowEvents, and(eq(flowEvents.accountId, accountId), gt(flowEvents.expiresAt, new Date()),
       sql`${flowEvents.eventId} = 'comment:' || ${posts.commentId}`))
     .where(and(eq(posts.accountId, accountId), eq(posts.sourceMediaId, mediaId), isNotNull(posts.commentId),
@@ -62,15 +68,16 @@ async function priorReplies(tx: FlowTransaction, accountId: string, mediaId: str
   const status = new Map<string, string>();
   for (const row of prior) {
     const participant = row.participant ?? (row.evidence && row.eventId && readComment(row.evidence, accountId, row.eventId).from.id);
-    if (!participant) status.set("unknown", "uncertain");
-    else if (status.get(participant) !== "served") status.set(participant, row.status === "published" ? "served" : "uncertain");
+    const subject = participant ? suppressionId(accountId, participant) : row.subject;
+    if (!subject || !/^stop:[a-f0-9]{64}$/.test(subject)) status.set("unknown", "uncertain");
+    else if (status.get(subject) !== "served") status.set(subject, row.status === "published" ? "served" : "uncertain");
   }
-  return status;
+  return (participant: string) => status.get(suppressionId(accountId, participant)) ?? status.get("unknown");
 }
 
 export async function supersededRerun(tx: FlowTransaction, run: typeof flowRuns.$inferSelect, preparing: SQL) {
   const prior = await priorReplies(tx, run.accountId, run.mediaId!, run.id);
-  if (!prior.has(run.participantId) && !prior.has("unknown")) return false;
+  if (!prior(run.participantId)) return false;
   const updatedAt = new Date();
   await tx.update(posts).set({ status: "cancelled", updatedAt, error: "A previous delivery to this participant cannot be ruled out." })
     .where(preparing);
@@ -115,7 +122,7 @@ export async function recoverComments(accountId: string, id: string, revision: n
       let reason = data?.reason;
       if (typeof data?.evidence === "string") {
         const c = readComment(data.evidence, accountId, eventId);
-        const previous = prior.get(c.from.id) ?? prior.get("unknown");
+        const previous = prior(c.from.id);
         if (previous) reason = previous;
         else if (c.parent_id && !target.flow.includeThreads) reason = "thread";
         else if (await optedOut(tx, accountId, c.from.id)) reason = "opted_out";

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -8,6 +8,35 @@ type Message = Extract<FlowNode, { type: "message" }>;
 
 type Asset = Exclude<NonNullable<Message["rich"]>, { type: "cards" }>;
 const labels = { image: "Image", video: "Video", audio: "Audio", pdf: "PDF" };
+
+function FilePreview({ node, assetId, url }: { node: Message; assetId: string; url: string }) {
+  const [src, setSrc] = useState("");
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!show) return;
+    const controller = new AbortController();
+    let href: string;
+    fetch(url, { headers: { "x-postdock-asset": assetId }, signal: controller.signal }).then(async response => {
+      if (!response.ok) throw Error();
+      const blob = await response.blob();
+      if (!controller.signal.aborted) {
+        href = URL.createObjectURL(blob);
+        setSrc(href);
+      }
+    }).catch(() => { if (!controller.signal.aborted) setSrc("failed"); });
+    return () => {
+      controller.abort();
+      if (href) URL.revokeObjectURL(href);
+    };
+  }, [show, assetId, url]);
+  if (!show) return <Button type="button" variant="outline" onClick={() => setShow(true)}>Preview {node.id}</Button>;
+  if (!src) return <small role="status">Loading…</small>;
+  if (src === "failed") return <small role="alert">File unavailable. Check the upload and expiry.</small>;
+  if (node.rich?.type === "image") return <img alt={node.text} src={src} className="max-h-60 object-contain" />;
+  if (node.rich?.type === "audio") return <audio controls aria-label={node.text} src={src} className="max-w-full" />;
+  if (node.rich?.type === "video") return <video controls aria-label={node.text} src={src} className="max-h-60" />;
+  return <a href={src} download={node.id + ".pdf"} className="underline">Download PDF</a>;
+}
 
 export function RichMessage({ accountId, node, patch }: {
   accountId: string; node: Message; patch: (changes: Partial<Message>) => void;
@@ -81,6 +110,8 @@ export function RichMessage({ accountId, node, patch }: {
           </SelectItem>)}
         </SelectContent>
       </Select>}
+      {node.rich && node.rich.type !== "cards" && node.rich.assetId &&
+        <FilePreview key={node.rich.assetId} node={node} assetId={node.rich.assetId} url={url} />}
       {status && <small role="status">{status}</small>}
       <small>Rich delivery is simulated only. Use one link per card. Private JPEG, PNG, WAV, MP4 and PDF uploads expire in 30 days. Maximum 8 MiB. Choose Text to send only the reviewed text and links.</small>
     </div>

@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { truncate, utimes, writeFile } from "node:fs/promises";
+import { readFile, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const png = {
   name: "map.png", mimeType: "image/png",
-  buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iZV8AAAAASUVORK5CYII=", "base64"),
+  buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z/AfAAQAAf93FxdGAAAAAElFTkSuQmCC", "base64"),
 };
 const pdf = {
   name: "jobs.pdf", mimeType: "application/pdf",
-  buffer: Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"),
+  buffer: Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources <<>> >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer\n<< /Root 1 0 R /Size 4 >>\nstartxref\n202\n%%EOF\n'),
 };
 const links = [
   { label: "Design", url: "https://jobs.example.test/design" },
@@ -144,7 +144,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
     });
     assert.equal((await upload("audio/wav", png.buffer)).status(), 415);
     const wav = Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex");
-    const mp4 = Buffer.from("\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp42\x00\x00\x00\x08moov\x00\x00\x00\x09mdatx");
+    const mp4 = await readFile(new URL("./fixtures/red-frame.mp4", import.meta.url));
     for (const [mime, data] of [["audio/wav", wav], ["video/mp4", mp4]])
       assert.equal((await upload(mime, data)).status(), 201);
     const uploads = await (await page.request.get(library)).json();
@@ -173,5 +173,56 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
     assert.deepEqual(deliveries().filter(d => d.recipient?.id).map(d => d.message.attachment), [
       { type: "video", bytes: mp4.length }, { type: "audio", bytes: wav.length },
     ]);
+  });
+
+  test("A16 only the signed-in owner previews actual image bytes and downloads the PDF", async t => {
+    const profile = await connect("instagram");
+    const { draft } = await sequence(t, profile.id);
+    const other = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+    const page = await open(t);
+    const read = account => page.request.get(base + "/api/flow-media?accountId=" + account.id, {
+      headers: { "x-postdock-asset": draft.nodes[2].rich.assetId },
+    });
+    assert.equal((await read(profile)).status(), 401);
+    await login(page);
+    await navigate(page, "Automations");
+    await click(page, "Edit Careers");
+    await click(page, "Preview map");
+    const image = page.getByRole("img", { name: "Our office" });
+    await image.waitFor();
+    assert.match(await image.getAttribute("src"), /^blob:/);
+    await eventually(() => image.evaluate(el => el.naturalWidth === 1));
+    await click(page, "Preview guide");
+    const download = page.getByRole("link", { name: "Download PDF" });
+    assert.equal(await download.getAttribute("download"), "guide.pdf");
+    assert.equal(await page.locator("object, embed, iframe").count(), 0);
+    assert.equal((await read(other)).status(), 404);
+    const response = await read(profile);
+    assert.match(response.headers()["cache-control"], /private, no-store/);
+    assert.equal(response.headers()["x-content-type-options"], "nosniff");
+    assert.deepEqual(await response.body(), png.buffer);
+  });
+
+  test("A16 spoofed same-format files fail before attachment", async t => {
+    const profile = await connect("instagram");
+    const page = await open(t);
+    await login(page);
+    const library = base + "/api/flow-media?accountId=" + profile.id;
+    const corrupt = [
+      ["application/pdf", "%PDF-1.4\nnot a PDF\n%%EOF"],
+      ["image/png", "\x89PNG\r\n\x1a\nIHDRIEND"],
+      ["image/jpeg", "\xff\xd8\xffnot a real image\xff\xd9"],
+      ["video/mp4", "\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp42\x00\x00\x00\x08moov\x00\x00\x00\x09mdatx"],
+      ["audio/wav", "RIFF&\x00\x00\x00WAVEfmt " + "X".repeat(26) + "data"],
+    ];
+    const statuses = [];
+    for (const [mime, file] of corrupt) {
+      const response = await page.request.post(library, {
+        data: Buffer.from(file, "latin1"), headers: { "content-type": mime, origin: base },
+      });
+      statuses.push(response.status());
+    }
+    assert.deepEqual(statuses, [415, 415, 415, 415, 415]);
+    assert.deepEqual(await (await page.request.get(library)).json(), []);
   });
 }

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { requireAccount } from "@/lib/accounts";
 import { signedIn } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { listAssets, uploadAsset } from "@/lib/flow-rich";
+import { listAssets, previewAsset, uploadAsset } from "@/lib/flow-rich";
 import { pilotMode } from "@/lib/pilot";
 
 async function media(req: Request) {
@@ -14,7 +14,9 @@ async function media(req: Request) {
   if (!accountId) return new Response("Choose an Instagram profile.", { status: 400 });
   try {
     await requireAccount(accountId, "instagram", db);
-    return req.method === "POST" ? await uploadAsset(req, accountId) : await listAssets(accountId);
+    if (req.method === "POST") return await uploadAsset(req, accountId);
+    const asset = req.headers.get("x-postdock-asset");
+    return asset ? await previewAsset(accountId, asset) : await listAssets(accountId);
   } catch {
     return new Response("Upload failed. Check the profile and storage.", { status: 400 });
   }

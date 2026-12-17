@@ -45,3 +45,17 @@ test("raw URLs in rich message copy cannot bypass the card link limit", async ()
   offer.links = ["Design", "Sales", "Support"].map(label => ({ label, url: "https://example.test/" + label }));
   await assert.rejects(call("preview_flow", { accountId, flow }), /offer.*label/i);
 });
+
+test("a profile without messaging approval identifies the first unsupported rich step", async () => {
+  process.env.POSTDOCK_SIMULATION = "0";
+  const { id: accountId } = await profile("119").finally(() => { process.env.POSTDOCK_SIMULATION = "1"; });
+  const draft = await call("preview_flow", { accountId, sample: "conversation" });
+  draft.scope = { type: "profile" };
+  draft.nodes[2].rich = { type: "cards" };
+  const { flows: [saved] } = await call("manage_flow", {
+    action: "save", name: "Unavailable", draft, accountId, requestId: crypto.randomUUID(),
+  });
+  await assert.rejects(call("manage_flow", {
+    action: "publish", accountId, id: saved.id, revision: saved.revision,
+  }), /offer.*media.*unavailable/i);
+});

@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,14 +20,41 @@ const lifetime = 30 * 86400000;
 const maxBytes = 8 * 1024 * 1024;
 const directory = (accountId: string) => join(/* turbopackIgnore: true */ process.env.MEDIA_DIR || ".postdock-media", "flows", accountId);
 
+function video(file: Buffer) {
+  function box(data: Buffer, name: string): Buffer | undefined {
+    for (let i = 0; i + 8 <= data.length;) {
+      const size = data.readUInt32BE(i);
+      if (size < 8 || i + size > data.length) return;
+      if (data.toString("latin1", i + 4, i + 8) === name) return data.subarray(i + 8, i + size);
+      i += size;
+    }
+  }
+  const movie = box(file, "moov");
+  const track = movie && box(movie, "trak");
+  const media = track && box(track, "mdia");
+  return media && box(media, "hdlr")?.toString("latin1", 8, 12) === "vide" &&
+    box(media, "minf")?.includes("stsd") && box(file, "mdat")?.length;
+}
+
 function format(file: Buffer) {
   if (file.length < 16) return;
-  if (matchesMediaHeader(file, "image/png") && file.includes("IHDR") && file.includes("IEND")) return "image/png";
-  if (matchesMediaHeader(file, "image/jpeg") && file.readUInt16BE(file.length - 2) === 0xffd9) return "image/jpeg";
-  if (file.toString("latin1", 0, 5) === "%PDF-" && file.subarray(-1024).includes("%%EOF")) return "application/pdf";
-  if (matchesMediaHeader(file, "video/mp4") && file.includes("mdat") && file.includes("moov")) return "video/mp4";
+  if (matchesMediaHeader(file, "image/png")) return "image/png";
+  if (matchesMediaHeader(file, "image/jpeg")) return "image/jpeg";
+  if (file.toString("latin1", 0, 5) === "%PDF-") {
+    const pdf = file.toString("latin1");
+    const offset = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(pdf.slice(-1024))?.[1];
+    if (offset && pdf.startsWith("xref", Number(offset)) && /\/Type\s*\/Catalog\b/.test(pdf)
+      && /\/Type\s*\/Page\b/.test(pdf) && /\/Root\s+\d+\s+\d+\s+R/.test(pdf.slice(Number(offset)))) return "application/pdf";
+  }
+  if (matchesMediaHeader(file, "video/mp4") && video(file)) return "video/mp4";
   if (file.length > 44 && file.toString("latin1", 0, 4) === "RIFF" && file.readUInt32LE(4) === file.length - 8 &&
-      file.toString("latin1", 8, 16) === "WAVEfmt " && file.includes("data")) return "audio/wav";
+      file.toString("latin1", 8, 16) === "WAVEfmt " && file.readUInt32LE(16) === 16 && file.readUInt16LE(20) === 1) {
+    const frame = file.readUInt16LE(22) * file.readUInt16LE(34) / 8;
+    const rate = file.readUInt32LE(24);
+    if (frame && rate && file.readUInt16LE(32) === frame && file.readUInt32LE(28) === rate * frame &&
+        file.toString("latin1", 36, 40) === "data" && file.readUInt32LE(40) === file.length - 44 &&
+        (file.length - 44) % frame === 0) return "audio/wav";
+  }
 }
 
 const kind = (mime: string) => mime === "application/pdf" ? "pdf" : mime.split("/")[0];
@@ -77,7 +105,8 @@ export async function uploadAsset(req: Request, accountId: string) {
   }
   const file = Buffer.concat(chunks);
   const mime = format(file);
-  if (!mime || mime !== req.headers.get("content-type"))
+  if (!mime || mime !== req.headers.get("content-type") ||
+      (mime.startsWith("image/") && !await sharp(file, { limitInputPixels: 25000000 }).resize(1).toBuffer().catch(() => null)))
     return new Response("Choose a valid JPEG, PNG, WAV, MP4 or PDF.", { status: 415 });
   const type = kind(mime);
   const assetId = Date.now() + "-" + digest(accountId, file) + "." + type;
@@ -101,6 +130,21 @@ async function loadAsset(accountId: string, nodeId: string, asset: Asset) {
   return file;
 }
 
+export async function previewAsset(accountId: string, assetId: string) {
+  if (!assetSchema.safeParse(assetId).success) return new Response(null, { status: 404 });
+  const type = assetId.split(".")[1] as Asset["type"];
+  const file = await loadAsset(accountId, "Preview", { assetId, type }).catch(() => null);
+  if (!file) return new Response(null, { status: 404 });
+  return new Response(file, { headers: {
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Content-Disposition": "attachment",
+    "Content-Type": type === "pdf" ? "application/octet-stream" : format(file)!,
+  } });
+}
+
 export async function checkDraftMedia(flow: Flow) {
   for (const node of flow.nodes) {
     if (node.type !== "message" || !node.rich || node.rich.type === "cards" || !node.rich.assetId) continue;
@@ -113,7 +157,12 @@ export async function requireRichMedia(flow: Flow, tx: Pick<typeof db, "select">
   const rich = flow.nodes.filter((n): n is Message => n.type === "message" && !!n.rich);
   if (!rich.length) return;
   if (!instagramSimulation()) throw new InputError(rich[0].id + " — Rich delivery is simulation only.");
-  await requireInstagramCapabilities(flow.accountId, ["media"], tx);
+  try {
+    await requireInstagramCapabilities(flow.accountId, ["media"], tx);
+  } catch (error) {
+    if (error instanceof InputError) throw new InputError(rich[0].id + " — " + error.message);
+    throw error;
+  }
   for (const { id, rich: asset } of rich)
     if (asset && asset.type !== "cards") await loadAsset(flow.accountId, id, asset);
 }

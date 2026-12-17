@@ -69,9 +69,7 @@ const recovery = { keyword: "JOBS", text: "Please DM JOBS for the offer." };
 test("only a confirmed recipient rejection offers recovery and the sender can redeem it once", async t => {
   const replies = await scope(t, "125");
   const { accountId } = await publish("125", { recovery, publicReplies: ["Sent!"] });
-  setReceipt(({ recipient, id }) => recipient.comment_id
-    ? Response.json({ error: { code: "SIMULATED_RECIPIENT_REJECTION" } }, { status: 400 })
-    : Response.json({ message_id: id }));
+  rejectOpener();
   await Promise.all([comment("125", "406", "776"), comment("125", "406", "776")]);
   const read = () => call("list_posts", { accountId });
   await eventually(async () => (await read()).some((p: { status: string }) => p.status === "failed"));
@@ -119,4 +117,88 @@ test("a recovery-only reply respects the public cap and ignores ambiguous or unr
   assert.equal((await call("list_posts", { accountId })).length, 5);
   await eventually(() => replies.length === 1);
   assert.equal(replies[0].text, recovery.text);
+});
+
+function rejectOpener() {
+  setReceipt(({ recipient, id }) => recipient.comment_id
+    ? Response.json({ error: { code: "SIMULATED_RECIPIENT_REJECTION" } }, { status: 400 })
+    : Response.json({ message_id: id }));
+}
+
+test("a failed fallback does not block a later recovery and repeat rejections share one open offer", async t => {
+  const replies = await scope(t, "128");
+  const { accountId } = await publish("128", { recovery });
+  const provider = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) =>
+    url.endsWith("/411/replies") ? new Response(null, { status: 400 }) : provider(url, init));
+  rejectOpener();
+  const failed = () => call("list_posts", { accountId, status: "failed" });
+  await comment("128", "411", "782");
+  await eventually(async () => (await failed()).length === 2);
+  await comment("128", "412", "782");
+  const published = () => call("list_posts", { accountId, status: "published" });
+  await eventually(async () => (await published()).length === 1);
+  await comment("128", "413", "782");
+  await eventually(async () => (await failed()).length === 4);
+  assert.equal((await call("list_posts", { accountId })).length, 5);
+  await message("128", "782", "redeem", "JOBS");
+  await eventually(async () => (await published()).length === 2);
+  assert.deepEqual(replies, [{ id: "412", text: recovery.text }]);
+  assert.deepEqual((await published()).map((p: { body: string }) => p.body).sort(), ["Offer 128", recovery.text]);
+});
+
+test("an exact recovery keyword cannot route to a competing private wait, but a quoted DM stays bound", async t => {
+  await scope(t, "129");
+  const { accountId } = await publish("129");
+  const published = () => call("list_posts", { accountId, status: "published" });
+  await comment("129", "414", "783");
+  await eventually(async () => (await published()).length === 1);
+  const [original] = await published();
+  await publish("129", { recovery, trigger: { type: "keywords", keywords: ["other"] } });
+  rejectOpener();
+  await comment("129", "415", "783", "other");
+  await eventually(async () => (await published()).length === 2);
+  await message("129", "783", "ambiguous", "JOBS");
+  assert.equal((await call("list_posts", { accountId })).length, 3);
+  await webhook({ id: "129", messaging: [{
+    sender: { id: "783" }, recipient: { id: "129" }, timestamp: Date.now(),
+    message: { mid: "quoted", text: "JOBS", reply_to: { mid: original.remoteId } },
+  }] });
+  await eventually(async () => (await published()).length === 3);
+  assert.equal((await published()).find((p: { body: string }) => p.body === "Offer 129").runId, original.runId);
+});
+
+test("only a successful fallback receipt releases a response sent during dispatch", async t => {
+  await scope(t, "130");
+  const { accountId } = await publish("130", { recovery });
+  rejectOpener();
+  const provider = globalThis.fetch;
+  const release = Promise.withResolvers<void>();
+  const dispatches = new Set<string>();
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const match = url.match(/\/(416|417|418|419)\/replies$/);
+    if (!match) return provider(url, init);
+    dispatches.add(match[1]);
+    await release.promise;
+    if (match[1] === "417") return new Response(null, { status: 403 });
+    if (match[1] === "418") throw new DOMException("Timeout", "TimeoutError");
+    return Response.json({ id: "fallback-" + match[1] });
+  });
+  const ids = ["416", "417", "418", "419"];
+  const read = () => call("list_posts", { accountId });
+  try {
+    const before = Date.now() - 1000;
+    await Promise.all(ids.map(id => comment("130", id, "7" + id)));
+    await eventually(() => dispatches.size === 4);
+    await Promise.all(ids.map(id => message("130", "7" + id, "early-" + id, "JOBS", id === "419" ? before : Date.now())));
+    assert.equal((await read()).length, 8);
+  } finally {
+    release.resolve();
+  }
+  await eventually(async () => (await read()).filter((p: { status: string }) => ["failed", "published"].includes(p.status)).length >= 8);
+  assert.equal((await read()).length, 9);
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 3);
+  const result = await read();
+  assert.equal(result.find((p: { body: string }) => p.body === "Offer 130").runId,
+    result.find((p: { commentId: string }) => p.commentId === "416").runId);
 });

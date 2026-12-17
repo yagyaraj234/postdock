@@ -1,10 +1,10 @@
 import { randomInt } from "node:crypto";
-import { and, count, eq, inArray, isNotNull, or } from "drizzle-orm";
-import { matchRule, nextNode, previewOpener, type Flow } from "./flow";
+import { and, count, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { matchRule, nextNode, previewOpener } from "./flow";
 import type { activeCandidates } from "./flow-candidates";
-import { consumeResponse, optedOut, type FlowTransaction } from "./flow-inbound";
+import { optedOut, type FlowTransaction } from "./flow-inbound";
 import { requireFlowCapabilities } from "./flow-store";
-import { accounts, flowEvents, flowRuns, flowVersions, posts, type Post } from "./schema";
+import { accounts, flowRuns, flowVersions, posts, type Post } from "./schema";
 import { InputError } from "./security";
 
 type Comment = { id: string; text: string; media: { id: string }; from: { id: string }; parent_id?: string | null };
@@ -84,6 +84,14 @@ export async function queueRecovery(tx: FlowTransaction, post: Post) {
   const wait = nextNode(flow, flow.entry, "next");
   if (!flow.recovery || wait?.type !== "wait" || run.nodeId !== flow.entry || run.expiresAt <= new Date()) return false;
   if (await publicCapReached(tx, run.accountId, post.sourceMediaId, flow.publicCap)) return false;
+  const [open] = await tx.select({ id: flowRuns.id }).from(flowRuns).where(and(
+    eq(flowRuns.accountId, run.accountId), eq(flowRuns.participantId, run.participantId),
+    eq(flowRuns.versionId, run.versionId), gt(flowRuns.expiresAt, new Date()),
+    sql`${flowRuns.state}->>'recoveryPost' is not null`,
+    or(and(eq(flowRuns.status, "queued"), eq(flowRuns.nodeId, flow.entry)),
+      and(eq(flowRuns.status, "waiting"), eq(flowRuns.nodeId, wait.id))),
+  )).limit(1);
+  if (open) return false;
   const [reply] = await tx.insert(posts).values({
     accountId: run.accountId, channel: "instagram", kind: "reply", body: flow.recovery.text,
     runId: run.id, nodeId: flow.entry, commentId: post.commentId, ruleId: post.ruleId, sourceMediaId: run.mediaId,
@@ -91,26 +99,8 @@ export async function queueRecovery(tx: FlowTransaction, post: Post) {
   }).onConflictDoNothing().returning({ id: posts.id });
   if (!reply) return false;
   await tx.update(flowRuns).set({
-    status: "waiting", nodeId: wait.id, updatedAt: new Date(),
+    updatedAt: new Date(),
     state: { ...run.state, recoveryPost: reply.id, sentPost: reply.id },
   }).where(eq(flowRuns.id, run.id));
   return true;
-}
-
-export async function recoverRejected(
-  tx: FlowTransaction, candidates: { run: typeof flowRuns.$inferSelect; flow: Flow }[],
-  eventId: string, text: string, timestamp: number,
-) {
-  const matches = candidates.filter(({ run, flow }) => run.status === "waiting" && run.state.recoveryPost &&
-    run.nodeId === nextNode(flow, flow.entry, "next")?.id && flow.recovery?.keyword.toLowerCase() === text.toLowerCase());
-  if (matches.length !== 1) return;
-  const { run, flow } = matches[0];
-  const [receipt] = await tx.select({ id: posts.id, at: posts.updatedAt }).from(posts).where(and(
-    eq(posts.runId, run.id), eq(posts.kind, "reply"), eq(posts.status, "published"),
-    eq(posts.id, String(run.state.recoveryPost)),
-  ));
-  if (!receipt || +receipt.at > timestamp) return;
-  await tx.update(flowEvents).set({ kind: "pending", runId: run.id, nodeId: run.nodeId, data: { postId: receipt.id } })
-    .where(and(eq(flowEvents.accountId, run.accountId), eq(flowEvents.eventId, eventId)));
-  return consumeResponse(tx, run, flow);
 }

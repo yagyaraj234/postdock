@@ -1,7 +1,7 @@
 import { and, eq, gt, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import { z } from "zod";
-import { accounts, accountFields, rules, flows, posts } from "./schema";
+import { accounts, accountFields, rules, flows, flowRuns, posts } from "./schema";
 import { db } from "./db";
 import { credentialIdentity, InputError, seal, open } from "./security";
 import { api, cancelPreparations, facebookGraph, instagram, threads, telegram, json } from "./providers";
@@ -272,6 +272,8 @@ async function cancelAccount(id: string) {
     await tx.update(flows)
       .set({ enabled: false, enabledAt: null, revision: sql`${flows.revision} + 1`, updatedAt: new Date() })
       .where(eq(flows.accountId, id));
+    await tx.update(flowRuns).set({ status: "canceled", updatedAt: new Date() })
+      .where(and(eq(flowRuns.accountId, id), inArray(flowRuns.status, ["queued", "waiting"])));
     const dispatchedInstagram = and(
       eq(posts.channel, "instagram"), inArray(posts.kind, ["image", "video", "carousel"]),
       eq(posts.status, "sending"), isNotNull(posts.instagramContainerId), isNotNull(posts.instagramPublishStartedAt),
@@ -293,10 +295,11 @@ async function cancelAccount(id: string) {
   });
 }
 
-export async function recentMedia(accountId: string) {
+export async function recentMedia(accountId: string, thumbnails = false) {
   const account = await activeAccount(accountId, "instagram");
   const response = await api(
-    account.graph + "/" + account.externalId + "/media?fields=id,caption,permalink,timestamp&limit=25",
+    account.graph + "/" + account.externalId + "/media?fields=id,caption,permalink,timestamp" +
+      (thumbnails ? ",media_type,thumbnail_url,media_url" : "") + "&limit=25",
     account.token,
   );
   return z
@@ -306,9 +309,16 @@ export async function recentMedia(accountId: string) {
         caption: z.string().optional(),
         permalink: z.string(),
         timestamp: z.string(),
+        media_type: z.string().optional(),
+        thumbnail_url: z.string().optional(),
+        media_url: z.string().optional(),
       }),
     )
-    .parse(response.data);
+    .parse(response.data)
+    .map(({ media_type, thumbnail_url, media_url, ...item }) => ({
+      ...item,
+      thumbnail: thumbnails ? thumbnail_url ?? (media_type !== "VIDEO" ? media_url : undefined) : undefined,
+    }));
 }
 
 export async function verifyInstagramMedia(accountId: string, mediaId: string) {

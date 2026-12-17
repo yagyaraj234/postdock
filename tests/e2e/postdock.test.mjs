@@ -17,6 +17,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import registerA04 from "./A04.mjs";
 import registerA05 from "./A05.mjs";
 import registerA06 from "./A06.mjs";
+import registerA09 from "./A09.mjs";
+import registerA07 from "./A07.mjs";
+import registerA13 from "./A13.mjs";
 import { resetDatabase, testDatabaseUrl } from "../database.mjs";
 
 const target = testDatabaseUrl(process.env.TEST_DATABASE_URL);
@@ -292,7 +295,37 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const replies = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(replies), ["cancel_post", "discard_media_upload", ...reads, "reconcile_instagram_publish", "recover_post_media", "save_post"]);
+  assert.deepEqual(await toolNames(replies), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "reconcile_instagram_publish", "recover_post_media", "save_post"]);
+  const flowAccount = { accountId: instagram.id };
+  const { flows: [offer] } = await call("manage_flow", {
+    ...flowAccount, action: "save", name: "Jobs", requestId: randomUUID(),
+    draft: {
+      version: 1, ...flowAccount, scope: { type: "attachment" },
+      trigger: { type: "any_comment" }, entry: "open",
+      nodes: [{ id: "open", type: "message", text: "Jobs" }], edges: [],
+    },
+  });
+  const { flows: [active] } = await call("manage_flow", {
+    ...flowAccount, action: "publish", id: offer.id, revision: offer.revision,
+  });
+  await call("manage_flow", {
+    ...flowAccount, action: "save", id: active.id, revision: active.revision, name: "Private rename",
+    draft: { ...active.active, nodes: [{ id: "open", type: "message", text: "Private replacement" }] },
+  });
+  const [choice] = await codexCall(replies, "list_flow_attachments", flowAccount);
+  assert.deepEqual(Object.keys(choice).sort(), ["flow", "flowVersionId"]);
+  assert.equal(choice.flowVersionId, active.activeVersionId);
+  assert.equal(choice.flow.nodes[0].text, "Jobs");
+  assert.ok(!("draft" in choice));
+  const attached = { ...reel, requestId: randomUUID(), automation: { enabled: true, flowVersionId: choice.flowVersionId } };
+  await assert.rejects(codexCall(codex, "save_post", attached), /Unrecognized/i);
+  await assert.rejects(codexCall(replies, "manage_flow", { ...flowAccount, action: "pause", id: active.id, revision: active.revision }), /not found/i);
+  const pending = await codexCall(replies, "save_post", attached);
+  assert.equal(pending.automation.state, "pending");
+  assert.equal((await codexCall(replies, "save_post", attached)).id, pending.id);
+  await assert.rejects(codexCall(replies, "save_post", {
+    ...attached, automation: { enabled: true, flowVersionId: randomUUID() },
+  }), /different post/i);
   const withReplies = { ...carousel, requestId: randomUUID(), automation };
   const scheduledWithReplies = await codexCall(replies, "save_post", withReplies);
   assert.deepEqual(scheduledWithReplies.automation, automation);
@@ -331,7 +364,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", ...reads, "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -373,6 +406,8 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await stop();
   try {
     await start({ MCP_SCOPE: "full", MCP_ACCOUNT_IDS: account.id });
+    await assert.rejects(codexCall(replies, "list_flow_attachments", flowAccount), /outside MCP access/i);
+    await assert.rejects(codexCall(replies, "save_post", attached), /outside MCP access/i);
     await assert.rejects(codexCall(manage, setDm, publishedRule), /outside MCP access/i);
     assert.deepEqual(await codexCall(manage, "list_rules"), []);
     await stop();
@@ -3348,6 +3383,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "discard_media_upload",
     "disconnect_account",
     "list_accounts",
+    "list_flow_attachments",
     "list_instagram_media",
     "list_posts",
     "list_rules",
@@ -4124,3 +4160,6 @@ const flowFixtures = {
 registerA04(flowFixtures);
 registerA05(flowFixtures);
 registerA06(flowFixtures);
+registerA09(flowFixtures);
+registerA07(flowFixtures);
+registerA13(flowFixtures);

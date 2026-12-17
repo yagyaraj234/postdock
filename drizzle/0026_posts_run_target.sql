@@ -1,0 +1,1 @@
+ALTER TABLE "posts" ADD CONSTRAINT "posts_run_target" CHECK ("posts"."run_id" is null or ("posts"."account_id" is not null and "posts"."node_id" is not null));

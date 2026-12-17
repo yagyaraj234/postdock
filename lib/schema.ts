@@ -64,6 +64,7 @@ export const flows = pgTable("flows", {
   name: text().notNull(),
   revision: integer().default(1).notNull(),
   draft: jsonb().$type<Flow>().notNull(),
+  copyReviewedRevision: integer("copy_reviewed_revision"),
   activeVersionId: uuid("active_version_id"),
   enabled: boolean().default(false).notNull(),
   enabledAt: time("enabled_at"),
@@ -164,6 +165,9 @@ export const posts = pgTable(
     runId: uuid("run_id"),
     nodeId: text("node_id"),
     automation: jsonb().$type<{
+      flowVersionId?: string;
+      enabledAt?: string;
+      state?: "pending" | "bound" | "blocked";
       keyword?: string;
       trigger?: CommentTrigger;
       reply?: string;
@@ -177,6 +181,7 @@ export const posts = pgTable(
   },
   (t) => [
     unique().on(t.runId, t.nodeId, t.kind),
+    check("posts_run_target", sql`${t.runId} is null or (${t.accountId} is not null and ${t.nodeId} is not null)`),
     foreignKey({ name: "posts_run", columns: [t.accountId, t.runId], foreignColumns: [flowRuns.accountId, flowRuns.id] }),
     index("due_posts").on(t.status, t.scheduledAt),
     index("due_r2_cleanup").on(t.r2CleanupAt).where(sql`${t.r2CleanupAt} is not null`),

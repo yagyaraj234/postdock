@@ -16,6 +16,7 @@ const item = postInput
     mediaUrl: true,
     coverUrl: true,
     scheduledAt: true,
+    automation: true,
   })
   .strict()
   .required({ requestId: true, accountId: true, scheduledAt: true });

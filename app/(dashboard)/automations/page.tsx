@@ -1,6 +1,6 @@
 "use client";
 
-import { FlowLauncher } from "../../flow-launcher";
+import { FlowLibrary } from "../../flow-library";
 import { Automations } from "../../collections";
 import { useDashboard } from "../../workspace";
 
@@ -9,7 +9,7 @@ export default function AutomationsPage() {
   const profiles = accounts?.filter((account) => account.channel === "instagram");
   return (
     <>
-      {!!profiles?.length && <FlowLauncher accounts={profiles} />}
+      {!!profiles?.length && <FlowLibrary accounts={profiles} />}
       {rules && (
         <Automations
           accounts={accounts ?? []}

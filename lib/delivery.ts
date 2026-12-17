@@ -1,11 +1,13 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
+import { advanceAfterReceipt, eligibleRun, flowRecipient } from "./flow-delivery";
 import { db } from "./db";
-import { accounts, posts, rules, type Post } from "./schema";
+import { accounts, flowRuns, posts, rules, type Post } from "./schema";
 import { activeAccount, activeCredential, withAccountLock } from "./accounts";
 import { sendAlert } from "./health-alert";
 import { preparePublication, ProviderRejectedError, readInstagramContainerStatus, RetryableError } from "./providers";
 import { InputError } from "./security";
+import { bindAttachment } from "./flow-attachment";
 import { ruleKeyword } from "./comment-trigger";
 import { missedScheduleReason } from "./missed-schedules";
 
@@ -17,9 +19,9 @@ const backoff = [30_000, 120_000, 600_000];
 const reconciliationInterval = 60_000;
 const reconciliationWindow = 5 * reconciliationInterval;
 
-async function failDelivery(condition: SQL, error: string, instagramOutcome?: "uncertain" | "rejected") {
+async function failDelivery(condition: SQL, error: string, instagramOutcome?: "uncertain" | "rejected", mayIncludeRuns = true) {
   const now = new Date();
-  const failed = await db
+  const markFailed = (tx: Pick<typeof db, "update">) => tx
     .update(posts)
     .set({
       status: "failed", error, updatedAt: now,
@@ -40,7 +42,19 @@ async function failDelivery(condition: SQL, error: string, instagramOutcome?: "u
       channel: posts.channel,
       kind: posts.kind,
       retryCount: posts.retryCount,
+      runId: posts.runId,
+      nodeId: posts.nodeId,
     });
+  const failed = !mayIncludeRuns ? await markFailed(db) : await db.transaction(async tx => {
+    const rows = await markFailed(tx);
+    for (const { runId, nodeId } of rows) {
+      if (!runId || !nodeId) continue;
+      await tx.update(flowRuns).set({
+        status: instagramOutcome === "uncertain" ? "uncertain" : "failed", updatedAt: now,
+      }).where(and(eq(flowRuns.id, runId), eq(flowRuns.nodeId, nodeId), eq(flowRuns.status, "queued")));
+    }
+    return rows;
+  });
   for (const post of failed) {
     const text = [
       "Postdock delivery failed · " + post.channel + " · " + post.kind,
@@ -95,7 +109,7 @@ export async function deliver(id: string) {
     const detail = error instanceof InputError
       ? error.message
       : "Could not load account credentials. Check the database and ACCOUNT_KEY or reconnect.";
-    return persistOutcome(id, () => failDelivery(preparing, detail));
+    return persistOutcome(id, () => failDelivery(preparing, detail, undefined, !!post.runId));
   }
   let dispatched = false;
   let instagramContainerId: string | undefined;
@@ -106,7 +120,7 @@ export async function deliver(id: string) {
     instagramContainerId = send.instagramContainerId;
     const started = await withAccountLock(accountId, async () => {
       const now = new Date();
-      const [current] = await db
+      const markSending = (tx: Pick<typeof db, "update">) => tx
         .update(posts)
         .set({
           status: "sending", updatedAt: now,
@@ -116,8 +130,14 @@ export async function deliver(id: string) {
         })
         .where(preparing)
         .returning({ id: posts.id });
+      const current = post.runId
+        ? await db.transaction(async (tx) => {
+            const target = await flowRecipient(tx, post, preparing, now);
+            if (target && (await markSending(tx)).length) return target;
+          })
+        : (await markSending(db)).length ? { participantId: undefined } : undefined;
       // Start the request inside the lock, release it before waiting for the provider.
-      if (current) return { response: send() };
+      if (current) return { response: send(current.participantId) };
     });
     if (!started) return;
     dispatched = true;
@@ -130,7 +150,7 @@ export async function deliver(id: string) {
       const retryAt = new Date(Date.now() + delay);
       if (Number.isFinite(+retryAt)) {
         const instagramDispatched = dispatched && !!instagramContainerId;
-        const retry = () => db
+        const retry = (tx: Pick<typeof db, "update"> = db) => tx
           .update(posts)
           .set({
             status: "scheduled",
@@ -148,6 +168,9 @@ export async function deliver(id: string) {
             exists(db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), activeCredential()))),
           ) : undefined))
           .returning({ id: posts.id });
+        if (post.runId) return persistOutcome(id, () => withAccountLock(accountId, () => db.transaction(async (tx) => {
+          if (await eligibleRun(tx, post, claim, retryAt)) await retry(tx);
+        })));
         return persistOutcome(id, () => instagramDispatched
           ? withAccountLock(accountId, async () => {
               if ((await retry()).length) return;
@@ -160,20 +183,22 @@ export async function deliver(id: string) {
           : retry());
       }
     }
+    const uncertainFlow = post.runId && dispatched &&
+      !(error instanceof ProviderRejectedError || error instanceof RetryableError);
     const detail =
-      error instanceof InputError
+      error instanceof InputError && !uncertainFlow
         ? error.message
         : dispatched
           ? "Delivery uncertain. Check the platform before reposting."
           : "Could not prepare delivery. Check the database and media before retrying.";
-    const instagramOutcome = dispatched && instagramContainerId
+    const instagramOutcome = uncertainFlow ? "uncertain" : dispatched && instagramContainerId
       ? error instanceof ProviderRejectedError || error instanceof RetryableError ? "rejected" : "uncertain"
       : undefined;
-    return persistOutcome(id, () => failDelivery(claim, detail, instagramOutcome));
+    return persistOutcome(id, () => failDelivery(claim, detail, instagramOutcome, !!post.runId));
   }
   const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null });
   // Disconnect and creation of a rule or reply must observe each other.
-  await persistOutcome(id, () => post.automation || post.publicReplyAfterDm
+  await persistOutcome(id, () => post.runId || post.automation || post.publicReplyAfterDm
     ? withAccountLock(accountId, save) : save());
 }
 
@@ -223,11 +248,14 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
     ))
     .returning({ accountId: posts.accountId, instagramDispatchDisconnected: posts.instagramDispatchDisconnected });
   // Follow-up work is only eligible when the receipt commits.
-  const [published] = automation || publicReplyAfterDm
+  const [published] = post.runId || automation || publicReplyAfterDm
     ? await db.transaction(async (tx) => {
         const rows = await publish(tx);
         const accountId = rows[0]?.accountId;
-        if (accountId && automation) {
+        if (accountId && post.runId && !await advanceAfterReceipt(tx, post)) return rows;
+        if (accountId && automation?.flowVersionId) {
+          await bindAttachment(tx, post, rows[0].instagramDispatchDisconnected);
+        } else if (accountId && automation) {
           const { keyword, trigger, reply, publicReplies, dm } = automation;
           const [active] = await tx.select({ id: accounts.id }).from(accounts)
             .where(and(eq(accounts.id, accountId), activeCredential()));
@@ -248,6 +276,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
             channel: "instagram",
             kind: "reply",
             body: publicReplyAfterDm,
+            runId: post.runId, nodeId: post.nodeId,
             commentId,
             ruleId,
             sourceMediaId,
@@ -284,8 +313,14 @@ export async function recoverStaleDeliveries() {
   if (!oldest) return;
   const cutoff = new Date(Date.now() - recoveryWindow);
   if (oldest.updatedAt > cutoff) return +oldest.updatedAt - +cutoff;
+  const stale = and(eq(posts.status, oldest.status), lte(posts.updatedAt, cutoff), notInArray(posts.id, [...pendingWrites]))!;
+  // A flow request starts only after sending commits. Reclaim abandoned preparation with a new revision.
+  if (oldest.status === "preparing") {
+    await db.update(posts).set({ status: "scheduled", updatedAt: new Date() })
+      .where(and(stale, isNotNull(posts.runId)));
+  }
   await failDelivery(
-    and(eq(posts.status, oldest.status), lte(posts.updatedAt, cutoff), notInArray(posts.id, [...pendingWrites]))!,
+    stale,
     oldest.status === "preparing"
       ? "Preparation stopped before publishing. Review the account and media before retrying."
       : "Delivery interrupted. Check the platform before reposting.",

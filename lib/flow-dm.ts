@@ -11,6 +11,7 @@ export const directShare = z.tuple([z.object({
 })]);
 
 export function matchDM<T extends { flow: Flow }>(candidates: T[], text: string, mediaId?: string) {
+  if (/^(stop|unsubscribe|opt out)$/i.test(text.trim()) || (!mediaId && !text.trim())) return;
   // Only the exact media ID verified at publication can match a signed share.
   let fallback: T | undefined;
   for (const candidate of candidates) {
@@ -60,4 +61,15 @@ export async function startInbound(tx: FlowTransaction, input: Inbound,
     .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, eventId)));
   await moveTo(tx, run, winner.flow.nodes.find(n => n.id === run.nodeId));
   return true;
+}
+
+export function skippedDM(flow: Flow, event: "dm" | "share", text: string, mediaId: string, winner?: Flow) {
+  if (event !== flow.scope.type) return "Different event.";
+  if (flow.scope.type === "share" && flow.scope.mediaId !== mediaId) return "Different media.";
+  if (!text.trim() && event === "dm") return "Empty message.";
+  if (/^(stop|unsubscribe|opt out)$/i.test(text.trim())) return "Opt-out takes priority.";
+  const decision = triggerDecision(flow.trigger, text);
+  if (!decision.matched) return decision.reason;
+  if (winner?.trigger.type === "keywords" && flow.trigger.type === "any_comment") return "Keyword takes priority.";
+  return "Newer match takes priority.";
 }

@@ -19,14 +19,15 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
   const current = last?.flow === flow ? last : undefined;
   const result = current?.result;
   const story = flow.scope.type === "story" ? flow.scope : undefined;
-  const media = mediaId ?? story?.storyId ?? (flow.scope.type === "media" ? flow.scope.mediaId : "");
+  const dm = flow.scope.type === "dm" ? "DM" : flow.scope.type === "share" ? "share" : undefined;
+  const media = mediaId ?? story?.storyId ?? (flow.scope.type === "media" || flow.scope.type === "share" ? flow.scope.mediaId : "");
 
   async function run(event?: Events[number]) {
     if (!event) setMinute("");
     const events = event ? [...(current?.events ?? []), { ...event, minute: minute ? Number(minute) : undefined }] : [];
     setBusy(true);
     try {
-      const result = await simulateDraft(flow, { mediaId: media || undefined, comment, events }, flowId);
+      const result = await simulateDraft(flow, { mediaId: dm === "DM" ? undefined : media || undefined, comment, events }, flowId);
       setLast({ flow, events, result });
     } catch {
       setLast({ flow, events, result: { error: "Could not simulate. Try again." } });
@@ -40,17 +41,17 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
       <h3 className="font-medium">Conversation simulator</h3>
       <p className="text-muted-foreground">Compare this draft as the newest rule with active offers. No messages are sent.</p>
       <fieldset disabled={busy} className="grid min-w-0 gap-2 sm:grid-cols-2">
-        {story?.event !== "mention" && <label>{story ? "Sample Story ID" : "Sample media ID"}
+        {dm !== "DM" && story?.event !== "mention" && <label>{story ? "Sample Story ID" : "Sample media ID"}
           <Input inputMode="numeric" maxLength={100} value={media}
             placeholder={flow.scope.type === "permalink" ? "Use post link" : undefined}
             onChange={e => { setMediaId(e.target.value); setLast(undefined); }} />
         </label>}
-        <label>{story ? "Sample Story " + story.event : "Sample comment"}
+        <label>{dm ? "Sample " + dm : story ? "Sample Story " + story.event : "Sample comment"}
           <Input maxLength={2200} value={comment}
             onChange={e => { setComment(e.target.value); setLast(undefined); }} />
         </label>
       </fieldset>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => run()}>{story ? "Simulate Story" : "Simulate comment"}</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => run()}>{dm ? "Simulate " + dm : story ? "Simulate Story" : "Simulate comment"}</Button>
       <div aria-live="polite" className="min-w-0 break-words">
         {result && ("error" in result ? <p role="alert">{result.error}</p> : <>
           <p className="font-medium">{result.winner
@@ -70,7 +71,7 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
       {result && !("error" in result) && result.winner && result.steps.at(-1)?.type !== "expired" && (
         <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-2">
           <legend className="mb-2">Add a sample event</legend>
-          <label className="w-full">{story ? "Minute after Story event" : "Minute after comment"}
+          <label className="w-full">{dm ? "Minute after " + dm : story ? "Minute after Story event" : "Minute after comment"}
             <Input type="number" min="0" placeholder="0" value={minute} onChange={e => setMinute(e.target.value)} />
           </label>
           {(["reply", "click", "expire"] as const).map(type =>

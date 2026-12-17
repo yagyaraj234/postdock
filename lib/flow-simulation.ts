@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
 import { accounts } from "./schema";
 import { z } from "zod";
-import { questionPrompt, type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
+import { matchDM, skippedDM } from "./flow-dm";
+import { instagramSimulation, verifyInstagramMedia } from "./accounts";
+import { inboxTarget, questionPrompt, type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
 import { matchStory, verifyStory } from "./flow-story";
@@ -13,6 +15,7 @@ const minute = z.number().int().nonnegative().optional();
 export const scenarioSchema = z.strictObject({
   mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID.").optional(),
   comment: z.string().max(2200),
+  dmEvent: z.enum(["dm", "share"]).optional(),
   storyEvent: z.enum(["reply", "reaction", "mention"]).optional(),
   events: z.array(z.discriminatedUnion("type", [
     z.strictObject({ type: z.enum(["reply", "click", "expire", "answered", "skip"]), minute }),
@@ -25,7 +28,7 @@ export type Scenario = z.infer<typeof scenarioSchema>;
 function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
   const steps: { nodeId: string; type: string; text: string; minute: number; note?: string }[] = [];
   let minute = 0;
-  let expiresAt = (flow.scope.type === "story" ? 1 : 7) * 24 * 60;
+  let expiresAt = (inboxTarget(flow.scope) ? 1 : 7) * 24 * 60;
   let linkSent = false;
   let checks = 0;
   let responded = false;
@@ -146,9 +149,15 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   const { comment } = scenario;
   const story = draft?.scope.type === "story" ? draft.scope : undefined;
   const event = scenario.storyEvent ?? story?.event;
-  const mediaId = event === "mention" ? "mention" : scenario.mediaId ?? story?.storyId ??
-    (draft?.scope.type === "media" ? draft.scope.mediaId : undefined);
+  const dm = scenario.dmEvent ?? (draft?.scope.type === "share" || draft?.scope.type === "dm" ? draft.scope.type : undefined);
+  if (dm && event) throw new InputError("Choose one incoming event.");
+  const mediaId = dm === "dm" ? "dm" : event === "mention" ? "mention" : scenario.mediaId ?? story?.storyId ??
+    (draft?.scope.type === "media" || draft?.scope.type === "share" ? draft.scope.mediaId : undefined);
   if (!mediaId) throw new InputError("Enter a numeric sample media ID.");
+  if (dm === "share") {
+    if (!instagramSimulation()) throw new InputError("Share verification is only available in simulation.");
+    await verifyInstagramMedia(accountId, mediaId);
+  }
   if (event && event !== "mention") await verifyStory(accountId, mediaId);
   const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);
   if (flowId) {
@@ -159,10 +168,13 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
       throw new InputError("Flow unavailable for this account.");
   }
   if (draft) candidates.unshift({ id: "draft", flow: draft });
-  const winner = event ? matchStory(candidates, event, mediaId, comment) : matchRule(candidates, mediaId, comment);
+  const winner = dm ? matchDM(candidates, comment.trim(), dm === "share" ? mediaId : undefined) :
+    event ? matchStory(candidates, event, mediaId, comment) : matchRule(candidates, mediaId, comment);
   const skipped = candidates.filter((item) => item !== winner).map((item) => ({
     id: item.id,
-    reason: item.flow.scope.type === "story" ? (
+    reason: dm ? skippedDM(item.flow, dm, comment.trim(), mediaId, winner?.flow)
+      : item.flow.scope.type === "share" || item.flow.scope.type === "dm" ? "Different event."
+      : item.flow.scope.type === "story" ? (
       item.flow.scope.event !== event ? "Different event."
       : item.flow.scope.storyId && item.flow.scope.storyId !== mediaId ? "Different Story."
       : !triggerDecision(item.flow.trigger, comment).matched ? triggerDecision(item.flow.trigger, comment).reason
@@ -180,7 +192,8 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
     simulated: true,
     winner: winner ? {
       id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type,
-      reason: event && winner.flow.trigger.type === "any_comment"
+      reason: dm && winner.flow.trigger.type === "any_comment" ? dm === "share" ? "Matching share." : "Any incoming DM."
+        : event && winner.flow.trigger.type === "any_comment"
         ? "Any Story " + event + "." : triggerDecision(winner.flow.trigger, comment).reason,
     } : null,
     skipped,

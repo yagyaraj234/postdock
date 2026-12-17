@@ -108,3 +108,22 @@ test("private inbound targets reject comment actions and unverified activation",
     }
   }
 });
+
+test("DM and share previews apply inbox precedence without sending or crossing profiles", async () => {
+  const { accountId, id } = await publish("309", offer("Specific"));
+  const share = await publish("309", offer("Shared", { type: "share", mediaId: "30977" }, { type: "any_comment" }));
+  await publish("309", offer("Fallback", { type: "dm" }, { type: "any_comment", exclusions: ["skip"] }));
+  await publish("309", offer("Comment", { type: "profile" }));
+  const preview = (comment: string, mediaId?: string) => call("preview_flow", { accountId, scenario: {
+    dmEvent: mediaId ? "share" : "dm", comment, mediaId,
+  } });
+  const result = await preview("HYD");
+  assert.equal(result.winner.id, id);
+  assert.deepEqual(result.skipped.map((s: { reason: string }) => s.reason).sort(),
+    ["Different event.", "Different event.", "Keyword takes priority."]);
+  assert.equal((await preview("HYD", "30977")).winner.id, share.id);
+  await assert.rejects(preview("HYD", "31077"), /media ownership/);
+  assert.equal((await preview("stop")).winner, null);
+  assert.equal((await preview("skip")).winner, null);
+  assert.equal((await call("list_posts", { accountId })).length, 0);
+});

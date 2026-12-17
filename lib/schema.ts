@@ -330,3 +330,30 @@ export const audienceSegments = pgTable("audience_segments", {
   field: text().notNull(),
   value: text(),
 }, (t) => [unique().on(t.accountId, t.name)]);
+
+// Mappings are immutable. Choosing a different destination requires fresh approval.
+export const exportMappings = pgTable("export_mappings", {
+  id: uuid().defaultRandom().primaryKey(),
+  accountId: uuid("account_id").notNull().references(() => accounts.id),
+  kind: text({ enum: ["sheet", "webhook"] }).notNull(),
+  target: text().notNull(),
+  field: text().notNull(),
+  column: text().notNull(),
+  purpose: text().notNull(),
+}, t => [unique().on(t.accountId, t.id)]);
+
+export const formExports = pgTable("form_exports", {
+  accountId: uuid("account_id").notNull(),
+  submissionId: uuid("submission_id").notNull(),
+  mappingId: uuid("mapping_id").notNull(),
+  digest: text().notNull(),
+  status: text().notNull(),
+  attempts: integer().notNull(),
+  pending: text(),
+  due: time("due"),
+  createdAt: time("created_at").defaultNow().notNull(),
+}, t => [
+  primaryKey({ columns: [t.accountId, t.submissionId] }),
+  foreignKey({ name: "export_mapping", columns: [t.accountId, t.mappingId], foreignColumns: [exportMappings.accountId, exportMappings.id] }),
+  index("export_due").on(t.due).where(sql`${t.due} is not null`),
+]);

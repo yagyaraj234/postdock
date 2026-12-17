@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createBetaAuthLimiter } from "../lib/beta-auth-limit";
-import { betaEmail } from "../lib/beta-credentials";
+import { betaEmail, sessionToken } from "../lib/beta-credentials";
 
 const a = "a@example.test";
 const b = "b@example.test";
 const allow = async () => true;
 const unexpected = async () => assert.fail("Throttled work must not start");
+const newBrowser = async () => sessionToken();
 
 test("beta attempts are isolated by normalized email and action until expiry", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
-  const limit = createBetaAuthLimiter();
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  const limit = createBetaAuthLimiter(newBrowser);
   let calls = 0;
   for (let i = 0; i < 40; i++) {
     await limit("login", a, async () => { calls++; return false; });
@@ -20,30 +22,58 @@ test("beta attempts are isolated by normalized email and action until expiry", a
   assert.ok(await limit("login", b, allow));
   assert.ok(await limit("signup", b, allow));
   assert.ok(await limit("signup", a, allow));
-  t.mock.timers.tick(59_999);
+  now += 59_999;
   assert.equal(await limit("login", a, unexpected), false);
-  t.mock.timers.tick(1);
+  now++;
   assert.ok(await limit("login", a, allow));
 });
 
-test("beta shares two slots across actions, reserves at most one per email and releases on errors", async () => {
-  const limit = createBetaAuthLimiter();
+test("one browser cannot occupy both slots or spray across addresses", async () => {
+  let browser = sessionToken();
+  const limit = createBetaAuthLimiter(async () => browser);
+  const pending = Promise.withResolvers<boolean>();
+  const first = limit("login", a, () => pending.promise);
+  assert.equal(await limit("login", b, unexpected), false);
+  pending.resolve(false);
+  await first;
+  for (let i = 1; i < 15; i++) assert.ok(await limit("login", `${i}@example.test`, allow));
+  assert.equal(await limit("login", b, unexpected), false);
+  assert.ok(await limit("signup", b, allow));
+  browser = sessionToken();
+  assert.ok(await limit("login", b, allow));
+});
+
+test("beta shares two slots, bounds waits per action and releases on errors", async () => {
+  const limit = createBetaAuthLimiter(newBrowser);
   const pending = Promise.withResolvers<boolean>();
   const first = limit("login", a, () => pending.promise);
   assert.equal(await limit("signup", a, unexpected), false);
-  const second = limit("signup", b, () => pending.promise);
-  assert.equal(await limit("login", "third@example.test", unexpected), false);
-  pending.resolve(true);
-  assert.deepEqual(await Promise.all([first, second]), [true, true]);
-  await assert.rejects(limit("login", a, async () => { throw Error("test failure"); }), /test failure/);
+  const second = limit("login", b, () => pending.promise);
+  const starts: string[] = [];
+  const wait = (email: string, action: "login" | "signup") => limit(action, email, async () => {
+    starts.push(email);
+    return true;
+  });
+  const waiting = [wait("c", "login"), wait("d", "login"), wait("e", "signup")];
+  assert.equal(await limit("login", "f", unexpected), false);
+  assert.equal(await limit("signup", "d", unexpected), false);
+  assert.deepEqual(starts, []);
+  pending.reject(Error("test failure"));
+  await Promise.all([assert.rejects(first, /test failure/), assert.rejects(second, /test failure/)]);
+  assert.deepEqual(await Promise.all(waiting), [true, true, true]);
+  assert.deepEqual(starts, ["c", "d", "e"]);
   assert.ok(await limit("login", a, allow));
 });
 
-test("beta evicts the oldest window at capacity without blocking a new address", async () => {
-  const limit = createBetaAuthLimiter();
-  for (let i = 0; i < 40; i++) await limit("login", a, allow);
-  for (let i = 0; i < 1023; i++) assert.ok(await limit("login", `${i}@example.test`, allow));
+test("a full beta action bucket preserves live limits and leaves signup available", async (t) => {
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  const limit = createBetaAuthLimiter(newBrowser);
+  for (let i = 0; i < 40; i++) assert.ok(await limit("login", a, allow));
+  for (let i = 0; i < 1003; i++) assert.ok(await limit("login", `${i}@example.test`, allow));
+  assert.equal(await limit("login", b, unexpected), false);
   assert.equal(await limit("login", a, unexpected), false);
+  assert.ok(await limit("signup", b, allow));
+  now += 60_000;
   assert.ok(await limit("login", b, allow));
-  assert.ok(await limit("login", a, allow));
 });

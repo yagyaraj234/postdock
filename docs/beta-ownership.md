@@ -8,7 +8,7 @@ Only private caption drafts belong to creators in this milestone. A workspace st
 
 1. The server reads the opaque cookie scoped to `/beta`. It checks the beta configuration and resolves the token hash through an unexpired `beta_sessions` row, its `beta_users` membership and the referenced `beta_workspaces` row.
 2. [Migration 0021](../drizzle/0021_saas_beta_workspaces.sql) requires one workspace per user and a unique user per workspace. Every draft requires a valid workspace. Deleting a workspace cascades to its drafts, user and sessions. Disabling the beta must preserve these rows.
-3. [The workspace helper](../lib/beta.ts) holds locks on the user and session until the operation finishes. Draft reads filter by that workspace before ordering and limiting to 50. Inserts use that workspace. Deletes require both the draft ID and the current workspace. An old form's workspace ID can veto a save or sign-out after an account switch. It cannot select the acting workspace.
+3. [The workspace helper](../lib/beta.ts) holds shared locks on the user and session during draft changes. Sign-out locks only the current session for removal. The planner reads membership and drafts in one read-only snapshot, filtering by workspace before ordering and limiting to 50. Inserts use that workspace. Deletes require both the draft ID and the current workspace. An old form's workspace ID can veto a save or sign-out after an account switch. It cannot select the acting workspace.
 
 ## Resource boundaries
 

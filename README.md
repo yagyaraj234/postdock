@@ -239,8 +239,9 @@ The end-to-end suite starts its own production server, signs in with a temporary
 
 The owner dashboard remains single-owner and public signup stays off. This
 first SaaS slice adds a separate private preview at `/beta`: invited creators
-can sign up, sign in and save or remove their own caption drafts. These drafts
-are separate from the owner queue and cannot publish. The beta session cannot
+can sign up, sign in and save up to 50 private caption drafts per workspace.
+Delete a draft to free a slot. Drafts stay separate from the owner queue
+and cannot publish. The beta session cannot
 open the owner dashboard, connect social accounts, use MCP or manage replies.
 
 1. Use a **separate test instance and database**. Apply migration 0021 and set

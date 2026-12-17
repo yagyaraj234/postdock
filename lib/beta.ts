@@ -8,17 +8,27 @@ import { betaDrafts, betaSessions, betaUsers, betaWorkspaces } from "./schema";
 
 const cookie = "postdock_beta";
 const life = 7 * 86400;
-// Next.js can load multiple server bundles in one process.
+export const draftLimit = 50;
 const runtime = globalThis as typeof globalThis & {
   postdockBetaAuthLimit?: ReturnType<typeof createBetaAuthLimiter>;
 };
-const limited = (runtime.postdockBetaAuthLimit ??= createBetaAuthLimiter());
+const limited = (runtime.postdockBetaAuthLimit ??= createBetaAuthLimiter(async () => {
+  const jar = await cookies();
+  const previous = jar.get("postdock_beta_attempt")?.value;
+  const id = validToken(previous) ? previous : sessionToken();
+  jar.set("postdock_beta_attempt", id, {
+    httpOnly: true, sameSite: "lax",
+    secure: appOrigin(process.env.APP_URL ?? "")?.protocol !== "http:",
+    path: "/beta", maxAge: 60,
+  });
+  return id;
+}));
 
 async function startSession(userId: string) {
   const token = sessionToken();
-  const expiresAt = new Date(Date.now() + life * 1000);
+  const expiresAt = sql`clock_timestamp() + ${life} * interval '1 second'`;
   await db.transaction(async (tx) => {
-    await tx.delete(betaSessions).where(and(eq(betaSessions.userId, userId), lt(betaSessions.expiresAt, new Date())));
+    await tx.delete(betaSessions).where(and(eq(betaSessions.userId, userId), lt(betaSessions.expiresAt, sql`clock_timestamp()`)));
     await tx.insert(betaSessions).values({ tokenHash: tokenHash(token), userId, expiresAt });
   });
   (await cookies()).set(cookie, token, {
@@ -61,25 +71,26 @@ export async function betaLogin(rawEmail: string, password: string) {
   });
 }
 
-// Resolve membership and use it in one short transaction. Take locks in the
-// same order as a password reset so revocation cannot race the draft operation.
+// Draft changes hold membership and session locks. Reads share a single snapshot without blocking revocation.
 async function withBetaWorkspace<T>(
-  work: (tx: Pick<typeof db, "select" | "insert" | "delete">, workspace: typeof betaWorkspaces.$inferSelect, hash: string) => Promise<T>,
-  lock: "share" | "update" = "share",
+  work: (tx: Pick<typeof db, "select" | "insert" | "delete" | "$count">, workspace: typeof betaWorkspaces.$inferSelect, hash: string) => Promise<T>,
+  mode: "draft" | "logout" | "read" = "draft",
 ) {
   if (!betaSecret()) return;
   const token = (await cookies()).get(cookie)?.value;
   if (!validToken(token)) return;
   const hash = tokenHash(token);
   return db.transaction(async (tx) => {
-    const [workspace] = await tx.select({ id: betaWorkspaces.id, name: betaWorkspaces.name })
+    const membership = tx.select({ id: betaWorkspaces.id, name: betaWorkspaces.name })
       .from(betaUsers)
       .innerJoin(betaSessions, eq(betaSessions.userId, betaUsers.id))
       .innerJoin(betaWorkspaces, eq(betaWorkspaces.id, betaUsers.workspaceId))
-      .where(and(eq(betaSessions.tokenHash, hash), gt(betaSessions.expiresAt, sql`clock_timestamp()`)))
-      .for(lock, { of: [betaUsers, betaSessions] });
+      .where(and(eq(betaSessions.tokenHash, hash), gt(betaSessions.expiresAt, sql`clock_timestamp()`)));
+    if (mode === "draft") membership.for("share", { of: [betaUsers, betaSessions] });
+    if (mode === "logout") membership.for("update", { of: betaSessions });
+    const [workspace] = await membership;
     if (workspace) return work(tx, workspace, hash);
-  });
+  }, mode === "read" ? { isolationLevel: "repeatable read", accessMode: "read only" } : undefined);
 }
 
 export async function betaLogout(expectedWorkspaceId: string) {
@@ -87,8 +98,8 @@ export async function betaLogout(expectedWorkspaceId: string) {
     if (workspace.id !== expectedWorkspaceId) return false;
     await tx.delete(betaSessions).where(eq(betaSessions.tokenHash, hash));
     return true;
-  }, "update");
-  if (!ended) return false;
+  }, "logout");
+  if (ended === false) return false;
   (await cookies()).set(cookie, "", { path: "/beta", maxAge: 0 });
   return true;
 }
@@ -97,15 +108,19 @@ export async function betaPlanner() {
   return withBetaWorkspace(async (tx, workspace) => {
     const drafts = await tx.select({ id: betaDrafts.id, caption: betaDrafts.caption })
       .from(betaDrafts).where(eq(betaDrafts.workspaceId, workspace.id))
-      .orderBy(desc(betaDrafts.createdAt), desc(betaDrafts.id)).limit(50);
+      .orderBy(desc(betaDrafts.createdAt), desc(betaDrafts.id)).limit(draftLimit);
     return { id: workspace.id, name: workspace.name, drafts };
-  });
+  }, "read");
 }
 
 export async function saveBetaDraft(expectedWorkspaceId: string, caption: string) {
   const result = await withBetaWorkspace(async (tx, workspace) => {
     if (workspace.id !== expectedWorkspaceId) return "workspace";
     if (!caption || caption.length > 2200) return "draft";
+    // Serialize the quota check with other saves in this workspace.
+    await tx.select({ id: betaWorkspaces.id }).from(betaWorkspaces)
+      .where(eq(betaWorkspaces.id, workspace.id)).for("no key update");
+    if (await tx.$count(betaDrafts, eq(betaDrafts.workspaceId, workspace.id)) >= draftLimit) return "full";
     await tx.insert(betaDrafts).values({ workspaceId: workspace.id, caption });
     return "saved";
   });

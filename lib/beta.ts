@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, lt } from "drizzle-orm";
+import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { betaEmail, betaInviteEmail, betaSecret, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "./beta-credentials";
 import { createBetaAuthLimiter } from "./beta-auth-limit";
@@ -61,49 +61,63 @@ export async function betaLogin(rawEmail: string, password: string) {
   });
 }
 
-export async function betaLogout(expectedWorkspaceId: string) {
-  const workspace = await betaWorkspace();
-  if (!workspace || workspace.id !== expectedWorkspaceId) return false;
-  const jar = await cookies();
-  const token = jar.get(cookie)?.value;
-  if (validToken(token)) await db.delete(betaSessions).where(eq(betaSessions.tokenHash, tokenHash(token)));
-  jar.set(cookie, "", { path: "/beta", maxAge: 0 });
-  return true;
-}
-
-async function betaWorkspace() {
+// Resolve membership and use it in one short transaction. Take locks in the
+// same order as a password reset so revocation cannot race the draft operation.
+async function withBetaWorkspace<T>(
+  work: (tx: Pick<typeof db, "select" | "insert" | "delete">, workspace: typeof betaWorkspaces.$inferSelect, hash: string) => Promise<T>,
+  lock: "share" | "update" = "share",
+) {
   if (!betaSecret()) return;
   const token = (await cookies()).get(cookie)?.value;
   if (!validToken(token)) return;
-  const [workspace] = await db.select({ id: betaWorkspaces.id, name: betaWorkspaces.name })
-    .from(betaSessions)
-    .innerJoin(betaUsers, eq(betaUsers.id, betaSessions.userId))
-    .innerJoin(betaWorkspaces, eq(betaWorkspaces.id, betaUsers.workspaceId))
-    .where(and(eq(betaSessions.tokenHash, tokenHash(token)), gt(betaSessions.expiresAt, new Date())));
-  return workspace;
+  const hash = tokenHash(token);
+  return db.transaction(async (tx) => {
+    const [workspace] = await tx.select({ id: betaWorkspaces.id, name: betaWorkspaces.name })
+      .from(betaUsers)
+      .innerJoin(betaSessions, eq(betaSessions.userId, betaUsers.id))
+      .innerJoin(betaWorkspaces, eq(betaWorkspaces.id, betaUsers.workspaceId))
+      .where(and(eq(betaSessions.tokenHash, hash), gt(betaSessions.expiresAt, sql`clock_timestamp()`)))
+      .for(lock, { of: [betaUsers, betaSessions] });
+    if (workspace) return work(tx, workspace, hash);
+  });
+}
+
+export async function betaLogout(expectedWorkspaceId: string) {
+  const ended = await withBetaWorkspace(async (tx, workspace, hash) => {
+    if (workspace.id !== expectedWorkspaceId) return false;
+    await tx.delete(betaSessions).where(eq(betaSessions.tokenHash, hash));
+    return true;
+  }, "update");
+  if (!ended) return false;
+  (await cookies()).set(cookie, "", { path: "/beta", maxAge: 0 });
+  return true;
 }
 
 export async function betaPlanner() {
-  const workspace = await betaWorkspace();
-  if (!workspace) return;
-  const drafts = await db.select({ id: betaDrafts.id, caption: betaDrafts.caption })
-    .from(betaDrafts).where(eq(betaDrafts.workspaceId, workspace.id))
-    .orderBy(desc(betaDrafts.createdAt), desc(betaDrafts.id)).limit(50);
-  return { id: workspace.id, name: workspace.name, drafts };
+  return withBetaWorkspace(async (tx, workspace) => {
+    const drafts = await tx.select({ id: betaDrafts.id, caption: betaDrafts.caption })
+      .from(betaDrafts).where(eq(betaDrafts.workspaceId, workspace.id))
+      .orderBy(desc(betaDrafts.createdAt), desc(betaDrafts.id)).limit(50);
+    return { id: workspace.id, name: workspace.name, drafts };
+  });
 }
 
 export async function saveBetaDraft(expectedWorkspaceId: string, caption: string) {
-  const workspace = await betaWorkspace();
-  if (!workspace || workspace.id !== expectedWorkspaceId) return "workspace";
-  if (!caption || caption.length > 2200) return "draft";
-  await db.insert(betaDrafts).values({ workspaceId: workspace.id, caption });
+  const result = await withBetaWorkspace(async (tx, workspace) => {
+    if (workspace.id !== expectedWorkspaceId) return "workspace";
+    if (!caption || caption.length > 2200) return "draft";
+    await tx.insert(betaDrafts).values({ workspaceId: workspace.id, caption });
+    return "saved";
+  });
+  if (result !== "saved") return result ?? "workspace";
 }
 
 export async function deleteBetaDraft(id: string) {
-  const workspace = await betaWorkspace();
-  if (!workspace || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return false;
-  const [draft] = await db.delete(betaDrafts)
-    .where(and(eq(betaDrafts.workspaceId, workspace.id), eq(betaDrafts.id, id)))
-    .returning({ id: betaDrafts.id });
-  return Boolean(draft);
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return false;
+  return await withBetaWorkspace(async (tx, workspace) => {
+    const [draft] = await tx.delete(betaDrafts)
+      .where(and(eq(betaDrafts.workspaceId, workspace.id), eq(betaDrafts.id, id)))
+      .returning({ id: betaDrafts.id });
+    return Boolean(draft);
+  }) ?? false;
 }

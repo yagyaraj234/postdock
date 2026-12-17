@@ -3727,6 +3727,9 @@ test("an Instagram edit that expires waiting for the post lock preserves the dra
 
 test("invited beta creators get separate drafts and no owner privileges", async (t) => {
   const { inviteCode } = await tsImport("../../lib/beta-credentials.ts", import.meta.url);
+  const ownerDraft = await call("save_post", {
+    requestId: randomUUID(), channel: "linkedin", kind: "text", body: "Owner-only draft", action: "draft",
+  });
   const b = await open(t);
   const context = await browser.newContext();
   const errors = [];
@@ -3768,6 +3771,13 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   assert.equal(cli.status, 0);
   await signup(b, "b@example.test", "Bangalore workspace", cli.stdout.trim());
   await b.getByRole("heading", { name: "Bangalore workspace" }).waitFor();
+  for (const creator of [a, b]) {
+    await creator.getByText("No drafts yet.").waitFor();
+    assert.equal((await creator.request.get(base + "/api/media?kind=image")).status(), 401);
+    assert.equal((await creator.request.post(base + "/api/media", { headers: { Origin: base } })).status(), 401);
+    assert.equal((await creator.request.get(base + "/api/connect/instagram", { maxRedirects: 0 })).status(), 401);
+    assert.equal((await creator.request.post(base + "/mcp")).status(), 401);
+  }
 
   await a.getByLabel("Caption").fill("Hyderabad test draft");
   await a.getByRole("button", { name: "Save draft" }).click();
@@ -3782,7 +3792,6 @@ test("invited beta creators get separate drafts and no owner privileges", async 
 
   await a.goto(base);
   await a.getByRole("button", { name: "Open workspace", exact: true }).waitFor();
-  assert.equal((await a.request.post(base + "/mcp")).status(), 401);
   await a.goto(base + "/beta");
   const cookie = (await a.context().cookies()).find((entry) => entry.name === "postdock_beta");
   assert.ok(cookie?.httpOnly);
@@ -3831,6 +3840,12 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await b.getByRole("listitem").nth(1).waitFor();
   await b.reload();
   assert.equal(await b.locator("li p").first().textContent(), multiline);
+
+  // The owner's MCP listing includes the queue. Creator saves and deletes must leave it untouched.
+  assert.deepEqual(await call("list_posts"), [ownerDraft]);
+  assert.deepEqual(await call("list_accounts"), []);
+  assert.deepEqual(await call("list_rules"), []);
+  assert.deepEqual(deliveries(), []);
 });
 
 test("beta route is unavailable when the invite secret is unset", async () => {

@@ -262,3 +262,20 @@ test("simulating an opener click suppresses a follow reminder before or after sc
     assert.equal(steps.some((s: { type: string }) => s.type === "reminder"), false);
   }
 });
+
+test("lost delivery receipt preserves the pinned link without confirming or retrying the send", async t => {
+  const accountId = await linkedOpener("514");
+  setReceipt(() => { throw new DOMException("Receipt lost", "TimeoutError"); });
+  t.after(() => setReceipt());
+  await comment("514", "934", "834");
+  await eventually(async () => (await call("list_posts", { accountId, status: "failed" })).length === 1);
+  const redirect = await clickOpener("514");
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get("location"), "https://example.test/details");
+  await comment("514", "934", "834");
+  assert.equal((await call("manage_flow", { action: "outcomes", accountId })).outcomes[0].status, "uncertain");
+  const [row] = await call("list_posts", { accountId });
+  assert.equal(row.status, "failed");
+  assert.equal(row.retryAt, null);
+  assert.equal(deliveries.filter(d => d.profileId === "514").length, 1);
+});

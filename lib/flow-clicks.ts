@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "./db";
 import { renderMessage, validFlowLink, type Flow, type FlowNode } from "./flow";
 import { flowEvents, flowRuns, flowVersions, posts, type Post } from "./schema";
@@ -44,7 +44,10 @@ export async function resolveOffer(token: string, clicked: boolean) {
       accountId: flowRuns.accountId, runId: flowRuns.id, nodeId: posts.nodeId, flow: flowVersions.flow,
     }).from(posts).innerJoin(flowRuns, eq(posts.runId, flowRuns.id))
       .innerJoin(flowVersions, eq(flowRuns.versionId, flowVersions.id))
-      .where(and(eq(posts.id, postId), inArray(posts.status, ["sending", "published"])))
+      .where(and(eq(posts.id, postId), or(
+        inArray(posts.status, ["sending", "published"]),
+        and(eq(posts.status, "failed"), eq(flowRuns.status, "uncertain")),
+      )))
       .for("update", { of: flowRuns });
     if (!match) return;
     const { accountId, runId, nodeId, flow } = match;

@@ -74,6 +74,8 @@ export function validateFlow(flow: Flow, accountId: string) {
         if (!link.label.trim() || url?.protocol !== "https:" || url.username || url.password)
           issues.push({ nodeId: node.id, message: "Add a label and a public HTTPS link." });
       }
+      if (renderMessage(node).length > 1000)
+        issues.push({ nodeId: node.id, message: "Keep the message including links within 1000 characters." });
     }
   }
   if (!nodes.has(flow.entry)) issues.push({ nodeId: flow.entry, message: "Missing entry step." });

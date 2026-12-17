@@ -183,3 +183,14 @@ test("opener preview renders the reviewed labels and links without URL.parse", a
     URL.parse = parse;
   }
 });
+
+test("message length includes the label and URL at the affected step", async () => {
+  const { id: accountId } = await profile();
+  const flow = direct(accountId);
+  const links = [{ label: "Apply", url: "https://example.test/job" }];
+  const preview = (text: string) => call("preview_flow", { accountId, flow: {
+    ...flow, nodes: [{ ...flow.nodes[0], text, links }],
+  } });
+  await assert.rejects(preview("x".repeat(969)), /open.*1000/);
+  assert.equal((await preview("x".repeat(968))).dm.length, 1000);
+});

@@ -64,6 +64,7 @@ export const flows = pgTable("flows", {
   name: text().notNull(),
   revision: integer().default(1).notNull(),
   draft: jsonb().$type<Flow>().notNull(),
+  copyReviewedRevision: integer("copy_reviewed_revision"),
   activeVersionId: uuid("active_version_id"),
   enabled: boolean().default(false).notNull(),
   enabledAt: time("enabled_at"),
@@ -164,6 +165,9 @@ export const posts = pgTable(
     runId: uuid("run_id"),
     nodeId: text("node_id"),
     automation: jsonb().$type<{
+      flowVersionId?: string;
+      enabledAt?: string;
+      state?: "pending" | "bound" | "blocked";
       keyword?: string;
       trigger?: CommentTrigger;
       reply?: string;

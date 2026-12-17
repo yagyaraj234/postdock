@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { eq, and, desc, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
+import { reviewAttachment } from "./flow-attachment";
 import { postPage } from "./planner";
 import { posts, r2MediaDiscards, rules, ruleRequests, type Post } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
@@ -83,7 +84,7 @@ export const postInput = z.object({
     enabled: z.literal(true),
     trigger: commentTrigger.optional(),
     publicReplies: publicRepliesInput,
-  }).nullable().optional(),
+  }).or(z.strictObject({ enabled: z.literal(true), flowVersionId: z.uuid().toLowerCase() })).nullable().optional(),
   mediaUrl: mediaLink.nullable().optional(),
   coverUrl: mediaLink.nullable().optional()
     .describe("Instagram Reel only. Public HTTPS JPEG cover. Pass null to remove any cover, or omit both cover fields to keep it."),
@@ -99,7 +100,7 @@ export const postInput = z.object({
   action: z.enum(["draft", "schedule", "publish"]).optional(),
   scheduledAt: z.iso.datetime({ offset: true }).optional(),
 });
-export async function savePost(input: z.infer<typeof postInput>, expectedAccountId?: string) {
+export async function savePost(input: z.infer<typeof postInput>, expectedAccountId?: string, canAttach = true) {
   const parsed = postInput.parse(input);
   const { id, revision, requestId, mediaUploadToken, mediaUploadTokens, coverUploadToken } = parsed;
   const edit = editTarget(id, revision, "list_posts");
@@ -127,8 +128,12 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const sameAccount = !!previous && (previous.accountId ?? undefined) === accountId && previous.channel === channel;
   const sameMedia = sameAccount && previous.kind === kind;
   const isAiGenerated = parsed.isAiGenerated ?? (sameAccount && channel === "instagram" && kind !== "text" && previous.isAiGenerated);
-  const automation = parsed.automation === undefined && sameAccount
+  const automation: Post["automation"] | undefined = parsed.automation === undefined && sameAccount
     ? previous.automation : parsed.automation;
+  if (previous?.automation?.flowVersionId && !sameAccount && parsed.automation === undefined)
+    throw new InputError("Review a flow for the new account or clear automation explicitly.");
+  if (automation?.flowVersionId && !canAttach && !draft && previous?.status !== "scheduled")
+    throw new InputError("Rescheduling an attached flow requires comment reply approval.");
   const tokens = mediaUploadTokens ?? (mediaUploadToken ? [mediaUploadToken] : []);
   const keepMedia = sameMedia && parsed.mediaUrl === undefined && parsed.mediaUrls === undefined && !tokens.length;
   const mediaUrl = keepMedia ? previous.mediaUrl ?? undefined : parsed.mediaUrl ?? undefined;
@@ -165,7 +170,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const mediaIds = uploads.map((media) => media.id);
   if (new Set(mediaIds).size !== mediaIds.length)
     throw new InputError("Upload a separate copy for each carousel slide.");
-  if (automation && (channel !== "instagram" || (draft && parsed.automation)))
+  if (automation && (channel !== "instagram" || (draft && parsed.automation && !automation.flowVersionId)))
     throw new InputError("Only scheduled or immediate Instagram posts can enable replies.");
   if (kind === "carousel") {
     if (channel !== "instagram" || mediaUrl)
@@ -239,7 +244,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const existing = await existingRequest();
   if (existing) return existing;
   if (coverUrl) await checkReelCover(coverUrl);
-  if (automation) {
+  if (automation && !automation.flowVersionId) {
     ruleKeyword(automation.keyword, automation.trigger);
     checkMessages(automation, true);
   }
@@ -254,6 +259,12 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   }
   const [post] = await db.transaction(async (tx) => {
     if (accountId) await requireAccount(accountId, channel, tx);
+    if (automation?.flowVersionId) {
+      if (!accountId) throw new InputError("Select an Instagram account.");
+      data.automation = await reviewAttachment(tx, accountId, automation.flowVersionId);
+      if (!parsed.automation && automation.enabledAt !== data.automation.enabledAt)
+        throw new InputError("Review and attach this flow again. Its activation changed.");
+    }
     const r2Media = assets.length ? assets : null;
     const retainedExpiry = retained.length ? previous?.r2UploadExpiresAt : null;
     const r2UploadExpiresAt = uploads.length

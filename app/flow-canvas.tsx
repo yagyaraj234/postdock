@@ -40,8 +40,12 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
   const viewport = useRef<HTMLElement>(null);
   const [scale, setScale] = useState(1);
   const points = positions(flow);
-  const w = Math.max(0, ...Array.from(points.values(), (p) => p.x)) + width + 16;
-  const h = Math.max(0, ...Array.from(points.values(), (p) => p.y)) + height + 16;
+  const xs = Array.from(points.values(), (p) => p.x);
+  const ys = Array.from(points.values(), (p) => p.y);
+  const left = Math.min(0, ...xs);
+  const top = Math.min(0, ...ys);
+  const w = Math.max(left, ...xs) - left + width + 16;
+  const h = Math.max(top, ...ys) - top + height + 16;
 
   function update(step: FlowNode) {
     onChange({ ...flow, nodes: flow.nodes.map((n) => n === node ? step : n) });
@@ -49,7 +53,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
 
   const drag = useRef<{ x: number; y: number } | null>(null);
   function move(id: string, x: number, y: number) {
-    const point = { x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) };
+    const point = { x: Math.max(left, Math.round(x)), y: Math.max(top, Math.round(y)) };
     onChange({ ...flow, layout: { ...flow.layout, [id]: point } });
   }
 
@@ -110,7 +114,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
       ) : (
         <section ref={viewport} aria-label="Flow diagram" className="h-96 min-w-0 overflow-auto rounded-xl border bg-muted/40">
           <div className="relative" style={{ width: w, height: h, zoom: scale }}>
-            <svg width={w} height={h} aria-hidden className="absolute text-muted-foreground">
+            <svg width={w} height={h} viewBox={`${left} ${top} ${w} ${h}`} aria-hidden className="absolute text-muted-foreground">
               <defs>
                 <marker id="target" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto">
                   <path fill="currentColor" d="M0 0L6 3L0 6Z" />
@@ -133,7 +137,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
               const { x, y } = points.get(n.id)!;
               return (
                 <Button key={index} type="button" aria-invalid={issues.some((issue) => issue.nodeId === n.id)} aria-label={label(n)} aria-pressed={node === n}
-                  variant="outline" style={{ left: x, top: y, width, height }}
+                  variant="outline" style={{ left: x - left, top: y - top, width, height }}
                   id={"step-" + n.id}
                   className="absolute grid cursor-grab touch-none transition-none gap-1 p-0 py-2 text-xs shadow-sm aria-pressed:z-10 aria-pressed:ring-2 aria-pressed:ring-primary"
                   onClick={() => select(n.id)}

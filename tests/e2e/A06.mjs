@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
-export default function ({ open, login, navigate, connect, click, pick, eventually }) {
+export default function ({ open, login, navigate, connect, click, pick, eventually, call }) {
   async function editor(t) {
     await connect("instagram");
     const page = await open(t);
@@ -144,5 +145,30 @@ export default function ({ open, login, navigate, connect, click, pick, eventual
     await page.getByRole("switch", { name: "Require verified follow" }).click();
     const step = page.getByRole("group", { name: "Follow check · follow" });
     await step.getByText("The unknown exit must wait for a verified follow.").waitFor();
+  });
+
+  test("A06 fitting a reopened diagram shows negative coordinates without changing the draft", async (t) => {
+    const { id: accountId } = await connect("instagram");
+    const draft = await call("preview_flow", { accountId, sample: "conversation" });
+    draft.layout = { open: { x: -300, y: -200 }, offer: { x: 350, y: 450 } };
+    await call("manage_flow", { action: "save", accountId, requestId: randomUUID(), name: "Offset", draft });
+    const page = await open(t);
+    await login(page);
+    await navigate(page, "Automations");
+    await click(page, "Edit Offset");
+    await click(page, "Visual");
+    await click(page, "Fit diagram");
+    const diagram = page.getByLabel("Flow diagram");
+    const view = await diagram.boundingBox();
+    for (const name of ["Message · open", "Wait for reply · response", "Message · offer"]) {
+      const rect = await diagram.getByRole("button", { name, exact: true }).boundingBox();
+      assert.ok(rect.x >= view.x && rect.y >= view.y &&
+        rect.x + rect.width <= view.x + view.width && rect.y + rect.height <= view.y + view.height, name);
+    }
+    await page.getByLabel("Message text").fill("Reply for a new link");
+    await click(page, "Save draft");
+    await page.getByText("Saved · revision 2", { exact: true }).waitFor();
+    const { flows: [saved] } = await call("manage_flow", { accountId, action: "list" });
+    assert.deepEqual(saved.draft.layout, draft.layout);
   });
 }

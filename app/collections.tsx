@@ -258,6 +258,35 @@ export function Accounts({
                         {status === "Expired" ? "Expired" : "Expires"} {a.expiresAt.toLocaleString()}
                       </small>
                     )}
+                    {a.instagramCapabilities && (
+                      <details className="mt-1 text-sm whitespace-normal">
+                        <summary className="cursor-pointer">Messaging capabilities</summary>
+                        <p>{a.instagramCapabilities.login}</p>
+                        <small>{a.instagramCapabilities.checkedAt
+                          ? "Checked " + a.instagramCapabilities.checkedAt.slice(0, 10) + " UTC"
+                          : "Subscriptions not checked."}</small>
+                        <dl className="grid grid-cols-[auto_auto] gap-x-3">
+                          {Object.entries({
+                            "Comment subscription": a.instagramCapabilities.comments,
+                            "Message subscription": a.instagramCapabilities.messages,
+                            "Postback subscription": a.instagramCapabilities.postbacks,
+                            "Text opener": a.instagramCapabilities.textOpener,
+                            "Button opener": a.instagramCapabilities.buttonOpener,
+                            "Typed replies": a.instagramCapabilities.typedReplies,
+                            "Consent": a.instagramCapabilities.consent,
+                            "Follow lookup": a.instagramCapabilities.followLookup,
+                            "Required follow policy": a.instagramCapabilities.strictPolicy,
+                            "Rich media": a.instagramCapabilities.media,
+                            "Rejection detection": a.instagramCapabilities.rejection,
+                          }).map(([label, value]) => (
+                            <div key={label} className="contents"><dt>{label}</dt><dd>{value}</dd></div>
+                          ))}
+                        </dl>
+                        <p className="mt-1 max-w-72 text-muted-foreground">
+                          {a.instagramCapabilities.recovery} Only verified actions can go live. A required follow check also needs policy clearance.
+                        </p>
+                      </details>
+                    )}
                     {a.refreshFailedAt && (
                       <small className="block text-destructive">
                         Renewal failed {a.refreshFailedAt.toLocaleString()}

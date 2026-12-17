@@ -11,6 +11,8 @@ test(
   { skip: !target },
   async (t) => {
     process.env.DATABASE_URL = testDatabaseUrl(target).href;
+    process.env.APP_URL = "http://127.0.0.1:3467";
+    process.env.POSTDOCK_SIMULATION = "1";
     process.env.ACCOUNT_KEY = "1".repeat(64);
     process.env.INSTAGRAM_APP_SECRET = "test";
     process.env.INSTAGRAM_VERIFY_TOKEN = "verify";
@@ -69,8 +71,9 @@ test(
     const listed = await listAccounts();
     assert.equal(listed.length, 6);
     const publicFields = ["channel", "connected", "expiresAt", "externalId", "id", "name", "refreshFailedAt"];
-    for (const profile of [...profiles, ...listed])
-      assert.deepEqual(Object.keys(profile).sort(), publicFields);
+    for (const profile of profiles) assert.deepEqual(Object.keys(profile).sort(), publicFields);
+    for (const profile of listed)
+      assert.deepEqual(Object.keys(profile).sort(), [...publicFields, "instagramCapabilities"].sort());
     const image = {
       accountId: a.id,
       channel: "instagram",

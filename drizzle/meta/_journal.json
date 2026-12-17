@@ -169,6 +169,13 @@
       "when": 1797495281272,
       "tag": "0023_beta_session_user",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797515882372,
+      "tag": "0024_instagram_capability_evidence",
+      "breakpoints": true
     }
   ]
 }

@@ -27,6 +27,8 @@ const environment = {
   NEXT_TELEMETRY_DISABLED: "1",
   NEXT_MANUAL_SIG_HANDLE: "true",
   DATABASE_URL: target.href,
+  POSTDOCK_SIMULATION: "1",
+  POSTDOCK_SIMULATE_STRICT_POLICY: "1",
   DIRECT_URL: target.href,
   APP_URL: base,
   OWNER_EMAIL: "owner@example.test",
@@ -138,6 +140,7 @@ async function call(name, args = {}) {
         "expiresAt",
         "externalId",
         "id",
+        ...(name === "list_accounts" && account.channel === "instagram" ? ["instagramCapabilities"] : []),
         "name",
         "refreshFailedAt",
       ]);
@@ -1430,6 +1433,87 @@ test("the composer retains a changed destination when account reads recover", as
   assert.equal((await status(draft.id, "draft")).accountId, second.id);
 });
 
+test("Instagram capabilities reflect each profile’s own subscriptions", async (t) => {
+  const a = await connect("instagram", { token: secret() + "-404", externalId: "404" });
+  const b = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+  const page = await open(t);
+  await login(page);
+  await navigate(page, "Connected accounts");
+  for (const [profile, expected] of [[a, "Missing"], [b, "Simulated"]]) {
+    const account = row(page, profile.name);
+    await account.waitFor();
+    assert.equal(await account.getByText("Messaging capabilities").count(), 1);
+    await account.getByText("Messaging capabilities").click();
+    assert.match(await account.innerText(), new RegExp("Message subscription\\s+" + expected));
+  }
+});
+
+test("Instagram capabilities report missing comments after a successful subscription request", async () => {
+  const { instagramCapabilities } = await connect("instagram", { token: secret() + "-missing-comments" });
+  assert.equal(instagramCapabilities.comments, "Missing");
+  assert.equal(instagramCapabilities.messages, "Simulated");
+  assert.match(instagramCapabilities.recovery, /reconnect/);
+});
+
+test("Instagram capabilities keep strict and technical clearance separate without direct fallback", async () => {
+  const account = await connect("instagram", { token: secret() + "-404", externalId: "404" });
+  await assert.rejects(call("save_rule", {
+    requestId: randomUUID(), accountId: account.id, keyword: "city", dm: "Offer",
+    mediaId: "40477", enabled: true, strict: true,
+  }), /strict/);
+  assert.deepEqual(await call("list_rules"), []);
+  assert.deepEqual(deliveries(), []);
+  assert.equal(account.instagramCapabilities.followLookup, "Unavailable");
+  assert.equal(account.instagramCapabilities.strictPolicy, "Unverified");
+});
+
+test("Instagram capabilities keep technical follow support without granting strict policy clearance", async () => {
+  const { instagramCapabilities: initial } = await connect("instagram");
+  assert.equal(initial.strictPolicy, "Simulated");
+  await stop();
+  try {
+    await start({ POSTDOCK_SIMULATE_STRICT_POLICY: "" });
+    const [{ instagramCapabilities: saved }] = await call("list_accounts");
+    assert.equal(saved.followLookup, "Simulated");
+    assert.equal(saved.strictPolicy, "Unverified");
+  } finally {
+    await stop();
+    await start();
+  }
+});
+
+test("Instagram capabilities keep dated simulated evidence after a restart", async () => {
+  const { instagramCapabilities: initial } = await connect("instagram");
+  await stop();
+  try {
+    await start({ POSTDOCK_SIMULATION: "" });
+    const [{ instagramCapabilities: saved }] = await call("list_accounts");
+    assert.equal(saved.login, "Instagram Login");
+    assert.match(saved.checkedAt ?? "", /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal(saved.checkedAt, initial.checkedAt);
+    assert.equal(saved.messages, "Simulated");
+    assert.equal(saved.strictPolicy, "Unverified");
+  } finally {
+    await stop();
+    await start();
+  }
+});
+
+test("Instagram capabilities explain recovery after disconnect without affecting another profile", async () => {
+  const account = await connect("instagram");
+  const other = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+  await call("disconnect_account", { id: account.id });
+  const [a, b] = await call("list_accounts");
+  assert.equal(a.instagramCapabilities.textOpener, "Unavailable");
+  assert.match(a.instagramCapabilities.recovery, /reconnect.*Connected accounts/i);
+  assert.deepEqual(other.instagramCapabilities, b.instagramCapabilities);
+  const rule = await call("save_rule", {
+    requestId: randomUUID(), accountId: b.id, mediaId: "20277",
+    enabled: true, dm: "Direct offer", keyword: "city",
+  });
+  assert.equal(rule.enabled, true);
+});
+
 test("Connected accounts lists profiles and chats, with filters and separate history", async (t) => {
   const page = await open(t);
   const profile = await connect("instagram");
@@ -1438,8 +1522,8 @@ test("Connected accounts lists profiles and chats, with filters and separate his
   await login(page);
   await navigate(page, "Connected accounts");
   const rows = page.locator("main tbody tr");
-  assert.equal(await rows.count(), 3);
   await row(page, profile.name).getByText("Instagram", { exact: true }).waitFor();
+  assert.equal(await rows.count(), 3);
   await pick(page, "Filter by platform", "Telegram");
   assert.equal(await rows.count(), 2);
   const search = page.getByLabel("Search accounts");

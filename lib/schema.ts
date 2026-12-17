@@ -181,7 +181,7 @@ export const betaSessions = pgTable("beta_sessions", {
   tokenHash: text("token_hash").primaryKey(),
   userId: uuid("user_id").notNull().references(() => betaUsers.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-});
+}, (t) => [index().on(t.userId)]);
 export const betaDrafts = pgTable(
   "beta_drafts",
   {

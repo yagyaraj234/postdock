@@ -162,6 +162,13 @@
       "when": 1797481578591,
       "tag": "0022_beta_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797495281272,
+      "tag": "0023_beta_session_user",
+      "breakpoints": true
     }
   ]
 }

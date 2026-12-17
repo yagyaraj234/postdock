@@ -239,11 +239,12 @@ The end-to-end suite starts its own production server, signs in with a temporary
 
 The owner dashboard remains single-owner and public signup stays off. This
 first SaaS slice adds a separate private preview at `/beta`: invited creators
-can sign up, sign in and save or remove their own caption drafts. These drafts
-are separate from the owner queue and cannot publish. The beta session cannot
+can sign up, sign in and save up to 50 private caption drafts per workspace.
+Delete a draft to free a slot. Drafts stay separate from the owner queue
+and cannot publish. The beta session cannot
 open the owner dashboard, connect social accounts, use MCP or manage replies.
 
-Use a **separate instance and database** with migrations through 0022. Set
+Use a **separate instance and database** with migrations through 0023. Set
 `OWNER_EMAIL` to the reserved owner address and `POSTDOCK_BETA_INVITE_SECRET`
 to an independent lowercase 32-byte hex secret generated with
 `openssl rand -hex 32`. Leave the secret unset on the owner instance.
@@ -290,7 +291,9 @@ node --import tsx scripts/beta-invite.ts creator@example.com --reset
 
 Each code works once and only for its address and purpose. Reissuing
 replaces the pending code. Rotation of the beta secret invalidates all
-pending codes. Reissue any outstanding codes from before migration 0022.
+pending codes. After upgrading to migration 0022, reissue all outstanding
+invites. The form now accepts only the new 64-character codes. The old
+78-character invites no longer work.
 None of these operations signs out existing users. A completed password
 reset signs out all of that creator's devices and keeps their private drafts.
 Use **Reset your password** on the signed-out beta page and then sign in
@@ -301,6 +304,9 @@ drafts after a reload. Sign out and back in, then check that the owner
 dashboard and MCP still require independent credentials. See the
 [ownership map](docs/beta-ownership.md) for resource boundaries.
 
-Keep public registration closed. Attempt limits are local to one server
-process. Multiple replicas would need coordinated abuse controls. Social
+Keep public registration closed. Each action allows 15 attempts per browser
+and 40 per email per minute in one server process. Clearing cookies resets
+the browser count. Apply per-client limits at the trusted reverse proxy to
+prevent clients that discard cookies from filling the shared queue or
+exhausting the per-action limit on tracked identities. Social
 connections, uploads, publishing and automation remain out of scope.

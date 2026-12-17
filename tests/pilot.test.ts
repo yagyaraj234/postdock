@@ -70,6 +70,15 @@ test("only the beta, health probes and static assets are available in pilot mode
     assert.equal(proxy(request(path))?.status, 404);
     assert.equal(proxy(request(path, "POST"))?.status, 404);
   }
+  const { GET: ready } = await import("../app/api/ready/route");
+  for (const flag of ["", "0", "true"]) {
+    process.env.POSTDOCK_PILOT = flag;
+    assert.equal(proxy(request("/beta"))?.status, 404);
+    assert.equal((await GET(request("/api/media"))).status, 404);
+    assert.equal((await POST(request("/api/media", "POST"))).status, 404);
+    assert.equal((await ready()).status, 503);
+    assert.equal("postdockQueue" in globalThis, false);
+  }
   delete process.env.POSTDOCK_PILOT;
   assert.equal(proxy(request("/")), undefined);
   assert.equal(proxy(request("/mcp", "POST")), undefined);

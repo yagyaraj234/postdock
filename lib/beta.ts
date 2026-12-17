@@ -1,29 +1,18 @@
 import { and, desc, eq, gt, lt } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { betaEmail, betaInviteEmail, betaSecret, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "./beta-credentials";
+import { createBetaAuthLimiter } from "./beta-auth-limit";
 import { db } from "./db";
 import { appOrigin } from "./origin";
 import { betaDrafts, betaSessions, betaUsers, betaWorkspaces } from "./schema";
 
 const cookie = "postdock_beta";
 const life = 7 * 86400;
+// Next.js can load multiple server bundles in one process.
 const runtime = globalThis as typeof globalThis & {
-  postdockBetaAuth?: { reset: number; attempts: number; active: number };
+  postdockBetaAuthLimit?: ReturnType<typeof createBetaAuthLimiter>;
 };
-const auth = (runtime.postdockBetaAuth ??= { reset: 0, attempts: 0, active: 0 });
-
-async function limited(work: () => Promise<boolean>) {
-  const now = Date.now();
-  if (now >= auth.reset) {
-    auth.reset = now + 60_000;
-    auth.attempts = 0;
-  }
-  if (auth.attempts >= 40 || auth.active >= 2) return false;
-  auth.attempts++;
-  auth.active++;
-  try { return await work(); }
-  finally { auth.active--; }
-}
+const limited = (runtime.postdockBetaAuthLimit ??= createBetaAuthLimiter());
 
 async function startSession(userId: string) {
   const token = sessionToken();
@@ -45,7 +34,7 @@ export async function betaSignup(rawEmail: string, password: string, name: strin
   if (!secret || !email ||
       !validPassword(password) || !name || name.length > 80 ||
       !validInvite(secret, email, code)) return false;
-  return limited(async () => {
+  return limited("signup", email, async () => {
     const hash = await passwordHash(password);
     const user = await db.transaction(async (tx) => {
       const [workspace] = await tx.insert(betaWorkspaces).values({ name }).returning({ id: betaWorkspaces.id });
@@ -63,7 +52,7 @@ export async function betaSignup(rawEmail: string, password: string, name: strin
 export async function betaLogin(rawEmail: string, password: string) {
   const email = betaEmail(rawEmail);
   if (!betaSecret() || !email || !validPassword(password)) return false;
-  return limited(async () => {
+  return limited("login", email, async () => {
     const [user] = await db.select({ id: betaUsers.id, hash: betaUsers.passwordHash })
       .from(betaUsers).where(eq(betaUsers.email, email));
     if (!(await verifyPassword(password, user?.hash)) || !user) return false;
@@ -72,12 +61,14 @@ export async function betaLogin(rawEmail: string, password: string) {
   });
 }
 
-export async function betaLogout() {
-  if (!betaSecret()) return;
+export async function betaLogout(expectedWorkspaceId: string) {
+  const workspace = await betaWorkspace();
+  if (!workspace || workspace.id !== expectedWorkspaceId) return false;
   const jar = await cookies();
   const token = jar.get(cookie)?.value;
   if (validToken(token)) await db.delete(betaSessions).where(eq(betaSessions.tokenHash, tokenHash(token)));
   jar.set(cookie, "", { path: "/beta", maxAge: 0 });
+  return true;
 }
 
 async function betaWorkspace() {

@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 
 export function betaSecret() {
   const secret = process.env.POSTDOCK_BETA_INVITE_SECRET;
@@ -12,6 +13,7 @@ export function betaEmail(value: string) {
 
 export function betaInviteEmail(value: string) {
   const email = betaEmail(value);
+  if (!email || !z.regexes.html5Email.test(email)) return;
   return email === betaEmail(process.env.OWNER_EMAIL ?? "") ? undefined : email;
 }
 

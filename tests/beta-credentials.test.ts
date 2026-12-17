@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { betaEmail, inviteCode, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "../lib/beta-credentials";
+import { betaEmail, betaInviteEmail, inviteCode, passwordHash, sessionToken, tokenHash, validInvite, validPassword, validToken, verifyPassword } from "../lib/beta-credentials";
 
 const secret = "af".repeat(32);
 const now = Date.UTC(2026, 11, 15);
@@ -16,6 +16,13 @@ test("beta invite binds normalized email, secret and expiry", () => {
   assert.ok(!validInvite(secret, email, code, now + 1000));
   assert.ok(!validInvite(secret, email, code + ".extra", now));
   assert.equal(betaEmail("not an address"), undefined);
+});
+
+test("invite addresses must be usable in the beta email input", () => {
+  assert.equal(betaInviteEmail("creator@example..test"), undefined);
+  assert.equal(betaInviteEmail("creator@-bad.test"), undefined);
+  assert.equal(betaInviteEmail("creator@localhost"), undefined);
+  assert.equal(betaInviteEmail(" Creator+beta@Example.test "), "creator+beta@example.test");
 });
 
 test("beta invite CLI rejects the normalized owner email without printing a code", () => {

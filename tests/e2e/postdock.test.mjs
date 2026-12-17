@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { randomBytes, randomUUID, createHash, createHmac } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
@@ -3741,9 +3741,9 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   context.setDefaultTimeout(5000);
   const a = await context.newPage();
   const password = "क".repeat(90);
-  async function signIn(email) {
+  async function signIn(email, value = password) {
     await a.getByLabel("Email", { exact: true }).fill(email);
-    await a.getByLabel("Password", { exact: true }).fill(password);
+    await a.getByLabel("Password", { exact: true }).fill(value);
     await a.getByRole("button", { name: "Sign in", exact: true }).click();
   }
   async function signup(page, email, workspace, code) {
@@ -3757,12 +3757,16 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await a.goto(base + "/beta");
   await b.goto(base + "/beta");
   await signup(a, "a@example.test", "Hyderabad workspace", invite("b@example.test"));
-  await a.getByRole("alert").waitFor();
+  await a.getByRole("alert").filter({ hasText: "Could not create a workspace" }).waitFor();
   // Let the error page hydrate before refilling the server-action form.
   await a.waitForLoadState("networkidle");
   await signup(a, "a@example.test", "Hyderabad workspace", invite("a@example.test"));
   await a.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
-  await signup(b, "b@example.test", "Bangalore workspace", invite("b@example.test"));
+  const cli = spawnSync(process.execPath, ["--import", "tsx", "scripts/beta-invite.ts", " B@Example.Test "], {
+    env: environment, encoding: "utf8",
+  });
+  assert.equal(cli.status, 0);
+  await signup(b, "b@example.test", "Bangalore workspace", cli.stdout.trim());
   await b.getByRole("heading", { name: "Bangalore workspace" }).waitFor();
 
   await a.getByLabel("Caption").fill("Hyderabad test draft");
@@ -3784,7 +3788,10 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   assert.ok(cookie?.httpOnly);
   assert.equal(cookie.path, "/beta");
   const stale = await context.newPage();
+  const staleLogout = await context.newPage();
   await stale.goto(base + "/beta");
+  await staleLogout.goto(base + "/beta");
+  await staleLogout.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
   await stale.getByLabel("Caption").fill("Only for Hyderabad");
   await a.getByRole("button", { name: "Sign out" }).click();
   await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
@@ -3792,6 +3799,8 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await a.context().addCookies([cookie]);
   await a.reload();
   await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
+  await signIn("A@Example.test", "incorrect password");
+  await a.getByRole("alert").filter({ hasText: "Could not sign in" }).waitFor();
   await signIn("b@example.test");
   await a.getByRole("heading", { name: "Bangalore workspace" }).waitFor();
   await stale.getByRole("heading", { name: "Hyderabad workspace" }).waitFor();
@@ -3799,15 +3808,29 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   await stale.getByRole("button", { name: "Save draft" }).click();
   await stale.getByRole("alert").filter({ hasText: "Your session changed" }).waitFor();
   assert.equal(await stale.getByLabel("Caption").inputValue(), "");
+  await click(staleLogout, "Sign out");
+  await staleLogout.getByRole("alert").filter({ hasText: "before signing out" }).waitFor();
+  await a.reload();
+  await a.getByRole("heading", { name: "Bangalore workspace" }).waitFor();
   await a.getByRole("button", { name: "Sign out" }).click();
   await a.getByRole("heading", { name: "Join with an invite" }).waitFor();
   await signIn("a@example.test");
   await a.getByText("Hyderabad test draft", { exact: true }).waitFor();
+  // The old tab now shows Bangalore, but this browser is back in Hyderabad.
+  await click(stale, "Delete draft");
+  await stale.getByRole("alert").filter({ hasText: "Could not change that draft" }).waitFor();
   await a.getByRole("button", { name: "Delete draft" }).click();
   await a.getByText("No drafts yet.").waitFor();
   await b.reload();
   await b.getByText("Bangalore test draft", { exact: true }).waitFor();
   assert.equal(await b.getByRole("listitem").count(), 1);
+
+  const multiline = "a".repeat(1099) + "\n" + "b".repeat(1100);
+  await b.getByLabel("Caption").fill(multiline);
+  await click(b, "Save draft");
+  await b.getByRole("listitem").nth(1).waitFor();
+  await b.reload();
+  assert.equal(await b.locator("li p").first().textContent(), multiline);
 });
 
 test("beta route is unavailable when the invite secret is unset", async () => {

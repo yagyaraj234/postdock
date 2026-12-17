@@ -113,7 +113,7 @@ export async function POST(req: Request) {
     "list_flow_attachments",
     "Preview enabled, published Instagram flows for attachment to an upcoming post on this account.",
     z.strictObject({ accountId }),
-    ({ accountId }) => listFlowAttachments(accountId),
+    async ({ accountId }) => (await listFlowAttachments(accountId)).map(({ flowVersionId, flow }) => ({ flowVersionId, flow })),
   );
   if (manageReplies) tool(
     "preview_flow",

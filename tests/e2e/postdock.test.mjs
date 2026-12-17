@@ -302,7 +302,12 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   const { flows: [active] } = await call("manage_flow", {
     ...flowAccount, action: "publish", id: offer.id, revision: offer.revision,
   });
+  await call("manage_flow", {
+    ...flowAccount, action: "save", id: active.id, revision: active.revision, name: "Private rename",
+    draft: { ...active.active, nodes: [{ id: "open", type: "message", text: "Private replacement" }] },
+  });
   const [choice] = await codexCall(replies, "list_flow_attachments", flowAccount);
+  assert.deepEqual(Object.keys(choice).sort(), ["flow", "flowVersionId"]);
   assert.equal(choice.flowVersionId, active.activeVersionId);
   assert.equal(choice.flow.nodes[0].text, "Jobs");
   assert.ok(!("draft" in choice));
@@ -3372,6 +3377,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "discard_media_upload",
     "disconnect_account",
     "list_accounts",
+    "list_flow_attachments",
     "list_instagram_media",
     "list_posts",
     "list_rules",

@@ -1,3 +1,4 @@
+import { scanExports } from "./flow-exports";
 import { purgeExpiredAnswers } from "./flow-audience";
 import { checkFollow, nextFollow } from "./flow-follow";
 import { asc } from "drizzle-orm";
@@ -130,6 +131,8 @@ async function scan() {
         });
       queue.cleanup = { task, startedAt: Date.now() };
     }
+    const exportDue = await scanExports();
+    if (exportDue) delay = Math.min(delay ?? Infinity, Math.max(0, +exportDue - Date.now()));
     const answerExpiry = await purgeExpiredAnswers();
     if (answerExpiry) delay = Math.min(delay ?? Infinity, 2_000_000_000, Math.max(0, +answerExpiry - Date.now()));
     const batch = await db

@@ -1,3 +1,4 @@
+import { exportHistory } from "./flow-exports";
 import { checkTrackedLength } from "./flow-clicks";
 import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
@@ -14,7 +15,7 @@ import { InputError } from "./security";
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories", "exports"]),
   id: z.uuid().optional(),
   destinationId: z.uuid().toLowerCase().optional(),
   revision: z.int().positive().optional(),
@@ -73,6 +74,7 @@ export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
 
 export async function manageFlow(input: FlowCommand) {
   const { accountId, action, id, revision, requestId, name, draft, destinationId } = flowCommand.parse(input);
+  if (action === "exports") return { flows: [], exports: await exportHistory(accountId) };
   if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };

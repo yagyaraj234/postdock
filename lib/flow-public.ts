@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { matchRule, previewOpener } from "./flow";
 import type { activeCandidates } from "./flow-candidates";
 import { optedOut, type FlowTransaction } from "./flow-inbound";
@@ -14,8 +14,8 @@ export async function startComment(
   tx: FlowTransaction, accountId: string, profileId: string, c: Comment,
   matches: Awaited<ReturnType<typeof activeCandidates>>, expiresAt: Date,
 ) {
-  if (c.from.id === profileId || c.parent_id) return false;
-  const winner = matchRule(matches, c.media.id, c.text);
+  if (c.from.id === profileId) return false;
+  const winner = matchRule(c.parent_id ? matches.filter(m => m.flow.includeThreads) : matches, c.media.id, c.text);
   if (!winner || await optedOut(tx, accountId, c.from.id)) return false;
   if ("versionId" in winner) {
     if (winner.flow.oncePerPost) {
@@ -32,7 +32,16 @@ export async function startComment(
     }
   }
   const { dm, publicReplies } = previewOpener(winner.flow);
-  const reply = publicReplies.length ? publicReplies[randomInt(publicReplies.length)] : null;
+  let reply = publicReplies.length ? publicReplies[randomInt(publicReplies.length)] : null;
+  if (reply && winner.flow.publicCap) {
+    // A pending DM reserves a place until its receipt atomically queues the public reply.
+    const [{ used }] = await tx.select({ used: count() }).from(posts).where(and(
+      eq(posts.accountId, accountId), eq(posts.sourceMediaId, c.media.id),
+      or(eq(posts.kind, "reply"), and(isNotNull(posts.publicReplyAfterDm),
+        inArray(posts.status, ["scheduled", "preparing", "sending"]))),
+    ));
+    if (used >= winner.flow.publicCap) reply = null;
+  }
   const kind = dm ? "private" : "reply";
   const body = dm ?? reply;
   if (!body) return false;

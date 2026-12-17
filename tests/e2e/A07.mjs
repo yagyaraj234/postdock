@@ -72,6 +72,24 @@ export default function ({ open, login, navigate, connect, click, pick, call, se
     assert.equal(copy.enabled, false);
   });
 
+  test("A07 copy review shows recovery instructions before confirmation", async t => {
+    const { id: accountId } = await connect("instagram");
+    const { id: destinationId } = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+    const draft = await call("preview_flow", { accountId, sample: "conversation" });
+    draft.recovery = { keyword: "JOBS", text: "DM JOBS for openings." };
+    const { flows: [{ id, revision }] } = await call("manage_flow", {
+      accountId, action: "save", requestId: randomUUID(), name: "Hyd", draft,
+    });
+    await call("manage_flow", { accountId, action: "copy", requestId: randomUUID(), name: "Blr", id, revision, destinationId });
+    const page = await open(t);
+    await login(page);
+    await navigate(page, "Automations");
+    await click(page, "Review Blr");
+    const review = page.getByRole("dialog");
+    await review.getByRole("button", { name: "Confirm target and links" }).waitFor();
+    assert.match(await review.innerText(), /Recovery · DM JOBS for openings\./);
+  });
+
   test("A07 pending attachment opens exactly the scheduled source in Planner", async t => {
     const { id: accountId } = await connect("instagram");
     const { id, revision } = await save(accountId, "Reel jobs", { type: "attachment" });

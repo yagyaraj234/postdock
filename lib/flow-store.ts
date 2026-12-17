@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { instagramSimulation, requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
+import { managePacing } from "./flow-pacing";
 import { listStories, requireStorySupport, storyIssues, verifyStory } from "./flow-story";
 import { outcomes } from "./flow-outcomes";
 import { nextMediaId, resolvePermalink } from "./flow-target";
@@ -12,9 +13,19 @@ import { flowSchema, validateFlow, type Flow } from "./flow";
 import { flowRuns, flows, flowVersions, posts } from "./schema";
 import { InputError } from "./security";
 
+export const pacingSchema = z.strictObject({
+  hourlyLimit: z.int().min(0).max(100000),
+  publicHourlyLimit: z.int().min(0).max(100000),
+  delaySeconds: z.int().min(0).max(86400),
+  cooldownSeconds: z.int().min(0).max(86400),
+  markRead: z.boolean(),
+});
+export type Pacing = z.infer<typeof pacingSchema>;
+
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "stories", "pacing", "setPacing"]),
+  pacing: pacingSchema.optional(),
   id: z.uuid().optional(),
   destinationId: z.uuid().toLowerCase().optional(),
   revision: z.int().positive().optional(),
@@ -72,7 +83,14 @@ export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
 }
 
 export async function manageFlow(input: FlowCommand) {
-  const { accountId, action, id, revision, requestId, name, draft, destinationId } = flowCommand.parse(input);
+  const { accountId, action, id, revision, requestId, name, draft, destinationId, pacing } = flowCommand.parse(input);
+  if (action === "pacing" || action === "setPacing") {
+    if (id || requestId || name || draft || destinationId || (action === "pacing" ? pacing || revision : !pacing || !revision))
+      throw new InputError("Set pacing with only the reviewed profile, revision and pacing settings.");
+    const result = await managePacing(accountId, revision, pacing);
+    return { flows: [], pacing: result.pacing, queue: result.queue, readSupported: result.readSupported };
+  }
+  if (pacing) throw new InputError("Use setPacing for reply settings.");
   if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };

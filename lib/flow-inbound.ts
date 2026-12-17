@@ -8,7 +8,7 @@ import { flowEvents, flowRuns, flowVersions, posts } from "./schema";
 export const responseWindow = 24 * 60 * 60 * 1000;
 export type FlowTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-function suppressionId(accountId: string, participantId: string) {
+export function suppressionId(accountId: string, participantId: string) {
   return "stop:" + createHash("sha256").update(accountId + ":" + participantId).digest("hex");
 }
 

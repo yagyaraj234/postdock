@@ -2,6 +2,7 @@ import { reminderNode } from "./flow-reminders";
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { advanceAfterReceipt, eligibleRun, flowRecipient } from "./flow-delivery";
+import { deferReply, directEligibility, markHandled, retainPreviousStart } from "./flow-pacing";
 import { queueRecovery } from "./flow-public";
 import { db } from "./db";
 import { accounts, flowRuns, posts, rules, type Post } from "./schema";
@@ -124,20 +125,27 @@ export async function deliver(id: string) {
     instagramContainerId = send.instagramContainerId;
     const started = await withAccountLock(accountId, async () => {
       const now = new Date();
+      const reply = post.kind === "private" || post.kind === "reply";
       const markSending = (tx: Pick<typeof db, "update">) => tx
         .update(posts)
         .set({
-          status: "sending", updatedAt: now,
+          status: "sending", updatedAt: now, replyStartedAt: reply ? now : undefined,
           instagramContainerId,
           instagramPublishStartedAt: instagramContainerId ? now : undefined,
           instagramContainerStatus: instagramContainerId ? "FINISHED" : undefined,
         })
         .where(preparing)
         .returning({ id: posts.id });
-      const current = post.runId
+      const current = reply
         ? await db.transaction(async (tx) => {
-            const target = await flowRecipient(tx, post, preparing, now);
-            if (target && (await markSending(tx)).length) return target;
+            const deferred = await deferReply(tx, post, preparing, now);
+            if (deferred === true) return;
+            const target = post.runId ? await flowRecipient(tx, post, preparing, now) : { participantId: undefined };
+            if (target && (await markSending(tx)).length) {
+              if (post.replyStartedAt) await retainPreviousStart(tx, post);
+              if (deferred) await deferred();
+              return target;
+            }
           })
         : (await markSending(db)).length ? { participantId: undefined } : undefined;
       // Start the request inside the lock, release it before waiting for the provider.
@@ -207,6 +215,7 @@ export async function deliver(id: string) {
   // Disconnect and creation of a rule or reply must observe each other.
   await persistOutcome(id, () => post.runId || post.automation || post.publicReplyAfterDm || instagramContainerId
     ? withAccountLock(accountId, save) : save());
+  await markHandled(post).catch(() => undefined);
 }
 
 // Recovery in another Next.js bundle must not race a known outcome waiting on Postgres.
@@ -279,6 +288,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
           });
         }
         if (accountId && post.kind === "private" && publicReplyAfterDm && commentId && requestId) {
+          if (!post.runId && (await directEligibility(tx, accountId, commentId)).error) return rows;
           await tx.insert(posts).values({
             accountId,
             channel: "instagram",

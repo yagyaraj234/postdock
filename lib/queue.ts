@@ -1,4 +1,5 @@
 import { purgeExpiredAnswers } from "./flow-audience";
+import { purgePacing } from "./flow-pacing";
 import { checkFollow, nextFollow } from "./flow-follow";
 import { asc } from "drizzle-orm";
 import { db } from "./db";
@@ -97,6 +98,8 @@ async function scan() {
   let delay: number | undefined;
   try {
     delay = await recoverStaleDeliveries();
+    const pacingExpiry = await purgePacing();
+    if (pacingExpiry !== undefined) delay = Math.min(delay ?? Infinity, Math.max(0, pacingExpiry));
     const free = 4 - queue.active.size;
     if (queue.stopping) return;
     const follow = queue.follow ? undefined : await nextFollow();

@@ -28,6 +28,14 @@ export const accounts = pgTable(
     token: text(),
     refreshToken: text("refresh_token"),
     instagramConfigId: text("instagram_config_id"),
+    pacing: jsonb("pacing").$type<{
+      revision: number;
+      hourlyLimit: number;
+      publicHourlyLimit: number;
+      delaySeconds: number;
+      cooldownSeconds: number;
+      markRead: boolean;
+    }>(),
     instagramEvidence: jsonb("instagram_evidence").$type<{
       checkedAt: string;
       simulated: boolean;
@@ -158,6 +166,7 @@ export const posts = pgTable(
     instagramContainerStatus: text("instagram_container_status", { enum: [...instagramContainerStates, "REJECTED"] }),
     instagramReconcileAt: time("instagram_reconcile_at"),
     commentId: text("comment_id"),
+    replyStartedAt: time("reply_started_at"),
     publicReplyAfterDm: text("public_reply_after_dm"),
     // Preserve attribution when a rule is edited or deleted.
     sourceMediaId: text("source_media_id"),
@@ -183,6 +192,7 @@ export const posts = pgTable(
     unique().on(t.runId, t.nodeId, t.kind),
     check("posts_run_target", sql`${t.runId} is null or (${t.accountId} is not null and ${t.nodeId} is not null)`),
     foreignKey({ name: "posts_run", columns: [t.accountId, t.runId], foreignColumns: [flowRuns.accountId, flowRuns.id] }),
+    index("account_reply_starts").on(t.accountId, t.replyStartedAt).where(sql`${t.replyStartedAt} is not null`),
     index("due_posts").on(t.status, t.scheduledAt),
     index("due_r2_cleanup").on(t.r2CleanupAt).where(sql`${t.r2CleanupAt} is not null`),
     index("due_instagram_reconciliation").on(t.instagramReconcileAt).where(sql`${t.instagramReconcileAt} is not null`),

@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { pendingNextPost } from "../../../lib/flow-target";
+import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
 import { startComment } from "../../../lib/flow-public";
 import { activeCandidates } from "../../../lib/flow-candidates";
@@ -79,7 +80,7 @@ export async function POST(req: Request) {
       .innerJoin(accounts, eq(posts.accountId, accounts.id))
       .where(and(
         eq(accounts.externalId, entry.id), eq(accounts.channel, "instagram"),
-        eq(posts.status, "sending"), isNotNull(posts.automation),
+        eq(posts.status, "sending"), or(isNotNull(posts.automation), pendingNextPost),
       )).limit(1);
 
     let queued = false;

@@ -25,7 +25,7 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
     const events = event ? [...(current?.events ?? []), { ...event, minute: minute ? Number(minute) : undefined }] : [];
     setBusy(true);
     try {
-      const result = await simulateDraft(flow, { mediaId: media, comment, events }, flowId);
+      const result = await simulateDraft(flow, { mediaId: media || undefined, comment, events }, flowId);
       setLast({ flow, events, result });
     } catch {
       setLast({ flow, events, result: { error: "Could not simulate. Try again." } });
@@ -41,6 +41,7 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
       <fieldset disabled={busy} className="grid min-w-0 gap-2 sm:grid-cols-2">
         <label>Sample media ID
           <Input inputMode="numeric" maxLength={100} value={media}
+            placeholder={flow.scope.type === "permalink" ? "Use post link" : undefined}
             onChange={e => { setMediaId(e.target.value); setLast(undefined); }} />
         </label>
         <label>Sample comment
@@ -54,6 +55,7 @@ export default function FlowSimulator({ flow, flowId }: { flow: Flow; flowId?: s
           <p className="font-medium">{result.winner
             ? "Winner · " + result.winner.id + " (" + result.winner.scope + ")"
             : "No matching rule"}</p>
+          {result.winner && <p>{result.winner.reason}</p>}
           {result.skipped.map(s => <p key={s.id} className="text-muted-foreground">{s.id} · {s.reason}</p>)}
           <ol className="divide-y">
             {result.steps.map((s, i) => <li key={i} className="py-2">

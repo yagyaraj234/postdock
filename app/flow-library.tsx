@@ -13,6 +13,7 @@ import type { Account } from "../lib/schema";
 import { media } from "./actions";
 import { AccountOption } from "./collections";
 import { manageFlow } from "./flow-actions";
+import { scopeLabel } from "./flow-target";
 import { FlowEditor } from "./flow-editor";
 
 function changeFilters(values: Record<string, string>, clear = false) {
@@ -23,12 +24,6 @@ function changeFilters(values: Record<string, string>, clear = false) {
     else url.searchParams.delete(key);
   }
   if (url.href !== location.href) history.pushState(null, "", url);
-}
-
-function scopeLabel(scope: Flow["scope"]) {
-  if (scope.type === "media") return "Post " + scope.mediaId;
-  if (scope.type === "profile") return "All posts and Reels";
-  return scope.type === "unset" ? "Choose a post" : "Upcoming post";
 }
 
 export function FlowLibrary({ accounts }: { accounts: Account[] }) {
@@ -81,7 +76,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
   }, [ids]);
 
   const targets = [...new Set(items.filter(item =>
-    item.draft.scope.type === "media" || item.active?.scope.type === "media").map(item => item.accountId))].join(",");
+    item.nextMediaId || item.draft.scope.type === "media" || item.active?.scope.type === "media").map(item => item.accountId))].join(",");
   useEffect(() => {
     let cancelled = false;
     if (targets) for (const id of targets.split(",")) {
@@ -100,7 +95,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
     const state = item.archivedAt ? "Archived" : item.enabled ? "Active" : item.active ? "Paused" : "Draft";
     if (status === "Pending" ? !item.pending.length : status !== "all" && state !== status) return [];
     const draft = item.draft.scope;
-    const scope = item.active?.scope ?? draft;
+    const scope: Flow["scope"] = item.nextMediaId ? { type: "media", mediaId: item.nextMediaId } : item.active?.scope ?? draft;
     const post = scope.type === "media" ? posts[owner.id + scope.mediaId] : undefined;
     const draftPost = draft.type === "media" ? posts[owner.id + draft.mediaId] : undefined;
     const target = scopeLabel(scope);
@@ -205,8 +200,8 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
             <label>Copy name<Input disabled={busy} maxLength={100} value={name} onChange={e => setName(e.target.value)} /></label>
             <Button disabled={busy || !name.trim() || !destinationId} onClick={() => change(dialog.item, "copy")}>Create disabled copy</Button>
           </> : <>
-            <strong>{dialog.item.draft.scope.type === "media" ? "Post " + dialog.item.draft.scope.mediaId :
-              ["unset", "profile"].includes(dialog.item.draft.scope.type) ? "Choose a new post in Edit" : "Upcoming post"}</strong>
+            <strong className="wrap-anywhere">{["unset", "profile"].includes(dialog.item.draft.scope.type)
+              ? "Choose a new post in Edit" : scopeLabel(dialog.item.draft.scope)}</strong>
             {dialog.item.draft.publicReplies?.map((text, i) => <p key={i}>Public · {text}</p>)}
             {dialog.item.draft.nodes.map(node => node.type === "message" &&
               <p key={node.id} className="whitespace-pre-wrap">{renderMessage(node)}</p>)}

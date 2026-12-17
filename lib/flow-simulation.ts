@@ -1,15 +1,16 @@
 import { eq } from "drizzle-orm";
 import { accounts } from "./schema";
 import { z } from "zod";
-import { type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
+import { type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
+import { resolvePermalink } from "./flow-target";
 import { db } from "./db";
 import { InputError } from "./security";
 
 const minute = z.number().int().nonnegative().optional();
 export const scenarioSchema = z.strictObject({
-  mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID."),
+  mediaId: z.string().regex(/^\d{1,100}$/, "Enter a numeric sample media ID.").optional(),
   comment: z.string().max(2200),
   events: z.array(z.discriminatedUnion("type", [
     z.strictObject({ type: z.enum(["reply", "click", "expire"]), minute }),
@@ -97,8 +98,11 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   if (draft) {
     const [issue] = validateFlow(draft, accountId);
     if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
+    if (draft.scope.type === "permalink") draft = { ...draft, scope: await resolvePermalink(accountId, draft.scope.permalink) };
   }
-  const { mediaId, comment } = scenario;
+  const { comment } = scenario;
+  const mediaId = scenario.mediaId ?? (draft?.scope.type === "media" ? draft.scope.mediaId : undefined);
+  if (!mediaId) throw new InputError("Enter a numeric sample media ID.");
   const candidates: { id: string; versionId?: string; flow: Flow }[] = await activeCandidates(accountId);
   if (flowId) {
     if (!draft) throw new InputError("Include an edited draft with flowId.");
@@ -111,16 +115,20 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
   const winner = matchRule(candidates, mediaId, comment);
   const skipped = candidates.filter((item) => item !== winner).map((item) => ({
     id: item.id,
-    reason: item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
+    reason: item.flow.scope.type === "next" ? "Waiting for the next eligible publication."
+      : item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
       ? "Different media."
-      : !matchRule([item], mediaId, comment) ? "Trigger did not match."
+      : !matchRule([item], mediaId, comment) ? triggerDecision(item.flow.trigger, comment).reason
       : winner?.flow.scope.type === "media" && item.flow.scope.type === "profile"
       ? "Media match takes priority." : "Newer match takes priority.",
   }));
   const [account] = await db.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, accountId));
   return {
     simulated: true,
-    winner: winner ? { id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type } : null,
+    winner: winner ? {
+      id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type,
+      reason: triggerDecision(winner.flow.trigger, comment).reason,
+    } : null,
     skipped,
     steps: winner ? trace(winner.flow, account?.name ?? "", scenario.events) : [],
   };

@@ -216,11 +216,13 @@ Apply migrations `0015` through `0020` before starting this build. Older workers
 
 Run `npm run typecheck`, `npm test` and `npm run build`. After schema edits run `npm run db:generate` and review the SQL before migrating.
 
-The delivery test uses fake provider responses and **clears the instagram_comments, posts, rule_requests, rules and accounts tables in its test database**. Use a disposable local database named `postdock_test`. Set `TEST_DATABASE_URL` to its local Postgres URL, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
+**Both the delivery and end-to-end tests erase data in the disposable local `postdock_test` database.** They clear all beta codes, users, workspaces, sessions and drafts, along with accounts, posts, comments, rules, rule requests, MCP grants, refresh tokens and media discard records. Keep the beta instance on a separate database.
+
+The delivery test uses fake provider responses. Set `TEST_DATABASE_URL` to the local Postgres URL for `postdock_test`, run `DIRECT_URL="$TEST_DATABASE_URL" npm run db:migrate`, then run `npm test` with that variable exported. Without it the delivery test skips.
 
 ### End-to-end tests
 
-Both database suites clear all comment IDs, accounts, posts, rule request IDs and rules in the disposable local `postdock_test` database. Run them sequentially. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
+Run the two database suites sequentially because they reset the same tables. Use a separate checkout or unpack the source archive in a fresh directory if another Postdock process is using the current build.
 
 With Chrome installed and port 3487 free, run the following from the project root. Set `TEST_DATABASE_URL` to a local Postgres URL for `postdock_test` without query parameters before running these commands.
 
@@ -232,3 +234,81 @@ npm run typecheck && npm test && npm run build && npm run test:e2e
 ```
 
 The end-to-end suite starts its own production server, signs in with a temporary owner, exercises the UI in headless Chrome and calls the MCP endpoint with the SDK. It stops and restarts that server to test delivery recovery. Provider responses and OAuth consent are simulated. No real account credentials or live publications are needed.
+
+## Draft-only SaaS beta
+
+The owner dashboard remains single-owner and public signup stays off. This
+first SaaS slice adds a separate private preview at `/beta`: invited creators
+can sign up, sign in and save up to 50 private caption drafts per workspace.
+Delete a draft to free a slot. Drafts stay separate from the owner queue
+and cannot publish. The beta session cannot
+open the owner dashboard, connect social accounts, use MCP or manage replies.
+
+Use a **separate instance and database** with migrations through 0023. Set
+`OWNER_EMAIL` to the reserved owner address and `POSTDOCK_BETA_INVITE_SECRET`
+to an independent lowercase 32-byte hex secret generated with
+`openssl rand -hex 32`. Leave the secret unset on the owner instance.
+Without it, `/beta` is unavailable.
+
+### Isolated caption pilot
+
+Build without any environment files. For a separate pilot process, set
+`POSTDOCK_PILOT=1`, its own `APP_URL`, a dedicated `DATABASE_URL` for
+`postdock_pilot` and the two beta settings above. Use the same minimal
+environment for the operator CLI. Keep the migration URL out of the
+web process and CLI. Use a dedicated database role, secret store, host
+and log directory. Never share a media mount, storage bucket, job runner
+or provider credentials with the owner. Block outbound provider traffic.
+
+Only `/beta`, the app's static assets, `/api/live` and `/api/ready` are
+available. The pilot starts no owner jobs. Probe both health paths for
+204 and verify `/api/scheduler` returns 404. Stop the process to disable
+the pilot. Keep its data and credentials isolated during rollback.
+
+For local verification, migrate a fresh `postdock_pilot_test` database
+on loopback. Set `PILOT_TEST_DATABASE_URL` to that URL without query
+parameters, set `CHROME_PATH` and run `node tests/pilot.mjs` against
+a production build. This uses port 3491 and retains two synthetic
+workspaces and drafts for restore testing.
+
+See [private beta acceptance and rollback](docs/private-beta-acceptance.md) for the release checks and draft-preserving rollback procedure.
+
+### Private invitations and recovery
+
+Use the operator CLI with the same beta database and secret as the app.
+Confirm the intended creator and deliver each code privately **only to the
+registered address**. The creator proves access by entering that code. For
+recovery verify the request through the existing registered channel first.
+Never send a code to an alternate address supplied in a request. The CLI
+does not send email. Keep terminal output out of tickets, logs and chat.
+
+```sh
+# Invite a new creator for 48 hours.
+node --import tsx scripts/beta-invite.ts creator@example.com
+# Cancel the pending invite or recovery code for this address.
+node --import tsx scripts/beta-invite.ts creator@example.com --revoke
+# After verifying an existing creator, issue a 15-minute recovery code.
+node --import tsx scripts/beta-invite.ts creator@example.com --reset
+```
+
+Each code works once and only for its address and purpose. Reissuing
+replaces the pending code. Rotation of the beta secret invalidates all
+pending codes. After upgrading to migration 0022, reissue all outstanding
+invites. The form now accepts only the new 64-character codes. The old
+78-character invites no longer work.
+None of these operations signs out existing users. A completed password
+reset signs out all of that creator's devices and keeps their private drafts.
+Use **Reset your password** on the signed-out beta page and then sign in
+with the new password.
+
+Verify two creators in separate browsers. Each should see only their own
+drafts after a reload. Sign out and back in, then check that the owner
+dashboard and MCP still require independent credentials. See the
+[ownership map](docs/beta-ownership.md) for resource boundaries.
+
+Keep public registration closed. Each action allows 15 attempts per browser
+and 40 per email per minute in one server process. Clearing cookies resets
+the browser count. Apply per-client limits at the trusted reverse proxy to
+prevent clients that discard cookies from filling the shared queue or
+exhausting the per-action limit on tracked identities. Social
+connections, uploads, publishing and automation remain out of scope.

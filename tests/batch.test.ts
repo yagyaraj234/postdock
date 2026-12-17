@@ -35,8 +35,10 @@ test("batch review includes public covers only for Instagram Reels", () => {
   const rows = [reel, { ...newRow(reel), accountId: "b" }, { ...newRow(reel), kind: "image" as const }];
   assert.deepEqual(prepareBatch(rows, [...accounts]).map((item) => item.coverUrl),
     [reel.coverUrl.trim(), undefined, undefined]);
-  assert.throws(() => prepareBatch([{ ...reel, coverUrl: "http://example.test/cover.jpg" }], [...accounts]),
-    /HTTPS cover URL/);
+  for (const value of ["http://example.test/cover.jpg", "not a URL"]) {
+    assert.throws(() => prepareBatch([{ ...reel, coverUrl: value }], [...accounts]), /HTTPS cover URL/);
+    assert.throws(() => prepareBatch([{ ...reel, mediaUrl: value }], [...accounts]), /HTTPS media URL/);
+  }
 });
 
 test("batch review rejects invalid destinations, dates, media, limits and duplicate posts", () => {

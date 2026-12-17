@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import {
   pgTable,
+  check,
   primaryKey,
   text,
   uuid,
@@ -163,3 +164,45 @@ export const mcpOAuthRefreshTokens = pgTable("mcp_oauth_refresh_tokens", {
   grantId: uuid("grant_id").notNull().references(() => mcpOAuthGrants.id, { onDelete: "cascade" }),
   usedAt: time("used_at"),
 }, (t) => [index().on(t.grantId)]);
+
+// The draft-only SaaS beta intentionally does not share owner tables or jobs.
+export const betaWorkspaces = pgTable("beta_workspaces", {
+  id: uuid().defaultRandom().primaryKey(),
+  name: text().notNull(),
+});
+export const betaUsers = pgTable("beta_users", {
+  id: uuid().defaultRandom().primaryKey(),
+  email: text().notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  workspaceId: uuid("workspace_id").notNull().unique()
+    .references(() => betaWorkspaces.id, { onDelete: "cascade" }),
+});
+export const betaSessions = pgTable("beta_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => betaUsers.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (t) => [index().on(t.userId)]);
+export const betaDrafts = pgTable(
+  "beta_drafts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").notNull()
+      .references(() => betaWorkspaces.id, { onDelete: "cascade" }),
+    caption: text().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index().on(t.workspaceId, t.createdAt)],
+);
+
+// One pending invitation or recovery code per normalized email. Recovery also
+// binds the original account so deleting it invalidates the pending code.
+export const betaCodes = pgTable("beta_codes", {
+  email: text().primaryKey(),
+  purpose: text({ enum: ["invite", "reset"] }).notNull(),
+  userId: uuid("user_id").references(() => betaUsers.id, { onDelete: "cascade" }),
+  codeHash: text("code_hash").notNull(),
+  expiresAt: time("expires_at").notNull(),
+}, (t) => [
+  check("beta_codes_recipient", sql`(${t.purpose} = 'invite' AND ${t.userId} IS NULL)
+    OR (${t.purpose} = 'reset' AND ${t.userId} IS NOT NULL)`),
+]);

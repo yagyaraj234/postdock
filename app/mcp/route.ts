@@ -173,8 +173,6 @@ export async function POST(req: Request) {
     );
     tool("delete_rule", "Remove an automation using id and revision from list_rules.", reviewed, deleteRule);
   } else if (scope !== "read") {
-    const { id, revision, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, coverUrl, coverUploadToken, isAiGenerated, scheduledAt, automation } = postInput.shape;
-    const canEdit = canSchedule;
     const action =
       scope === "draft"
         ? z.enum(["draft"])
@@ -183,16 +181,20 @@ export async function POST(req: Request) {
           : postInput.shape.action.unwrap();
     tool(
       "save_post",
-      (canEdit ? "Create or edit a pending post. Edits require its id, revision and current accountId from list_posts. Omitted settings are retained. Edits cannot publish immediately. Allowed actions: " : "Create a new draft only. Allowed actions: ") +
+      (canSchedule ? "Create or edit a pending post. Edits require its id, revision and current accountId from list_posts. Omitted settings are retained. Edits cannot publish immediately. Allowed actions: " : "Create a new draft only. Allowed actions: ") +
         action.options.join(", ") +
         ". Include a fresh requestId UUID for new deliveries. For schedule, supply a future ISO scheduledAt with offset. To reschedule held posts, explicitly set action schedule and supply a new future scheduledAt. Instagram carousels use kind carousel and ordered mediaUrls. Instagram Reels use kind video with optional coverUrl or coverUploadToken." +
         (attachReplies ? postAutomationHelp : ""),
-      z.strictObject({
-        action: canEdit ? action.optional() : action, requestId, channel, body, kind, mediaUrl, mediaUrls, mediaUploadToken, mediaUploadTokens, coverUrl, coverUploadToken, isAiGenerated, scheduledAt,
+      postInput.pick({
+        requestId: true, channel: true, body: true, kind: true, scheduledAt: true,
+        mediaUrl: true, mediaUrls: true, mediaUploadToken: true, mediaUploadTokens: true,
+        coverUrl: true, coverUploadToken: true, isAiGenerated: true,
+        ...(canSchedule ? { id: true, revision: true } as const : {}),
+        ...(attachReplies ? { automation: true } as const : {}),
+      }).extend({
+        action: canSchedule ? action.optional() : action,
         accountId: postAccount,
-        ...(canEdit ? { id, revision } : {}),
-        ...(attachReplies ? { automation } : {}),
-      }),
+      }).strict(),
       async (input) => {
         const parsed = postInput.parse(input);
         if ((parsed.id || parsed.revision) && (!parsed.accountId || parsed.action === "publish"))
@@ -203,7 +205,7 @@ export async function POST(req: Request) {
         return post;
       },
     );
-    if (canEdit) tool(
+    if (canSchedule) tool(
       "cancel_post",
       "Cancel a scheduled or held post or discard a draft on an allowed account. Supply accountId, id and revision from list_posts.",
       reviewed.extend({ accountId }),

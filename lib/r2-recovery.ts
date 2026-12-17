@@ -19,7 +19,7 @@ export const discardMediaUploadInput = z.strictObject({
   mediaUploadToken: z.string().min(1).max(2048),
 });
 
-export const r2UploadGraceMs = 60_000;
+const r2UploadGraceMs = 60_000;
 export async function lockR2Media(tx: Pick<typeof db, "execute">, ids: string[]) {
   // Match scheduling lock order so discard and attachment cannot race.
   for (const id of [...ids].sort())

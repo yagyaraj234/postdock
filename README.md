@@ -271,6 +271,8 @@ parameters, set `CHROME_PATH` and run `node tests/pilot.mjs` against
 a production build. This uses port 3491 and retains two synthetic
 workspaces and drafts for restore testing.
 
+See [private beta acceptance and rollback](docs/private-beta-acceptance.md) for the release checks and draft-preserving rollback procedure.
+
 ### Private invitations and recovery
 
 Use the operator CLI with the same beta database and secret as the app.

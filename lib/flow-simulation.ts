@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Flow, type FlowNode, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
+import { type Flow, type FlowNode, matchRule, nextNode, renderMessage, triggerDecision, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
 import { resolvePermalink } from "./flow-target";
@@ -108,13 +108,16 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
     reason: item.flow.scope.type === "next" ? "Waiting for the next eligible publication."
       : item.flow.scope.type === "media" && item.flow.scope.mediaId !== mediaId
       ? "Different media."
-      : !matchRule([item], mediaId, comment) ? "Trigger did not match."
+      : !matchRule([item], mediaId, comment) ? triggerDecision(item.flow.trigger, comment).reason
       : winner?.flow.scope.type === "media" && item.flow.scope.type === "profile"
       ? "Media match takes priority." : "Newer match takes priority.",
   }));
   return {
     simulated: true,
-    winner: winner ? { id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type } : null,
+    winner: winner ? {
+      id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type,
+      reason: triggerDecision(winner.flow.trigger, comment).reason,
+    } : null,
     skipped,
     steps: winner ? trace(winner.flow, scenario.events) : [],
   };

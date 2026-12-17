@@ -134,3 +134,61 @@ test("next-post ignores a pre-activation dispatch and explicit attachments", asy
   assert.equal(preview.winner, null);
   assert.match(preview.skipped.find((item: {id: string}) => item.id === flow.id).reason, /waiting.*publication/i);
 });
+
+test("whole words ignore case and punctuation, with excluded phrases taking priority", async () => {
+  const { accountId, id } = await publish("507", {
+    trigger: { type: "keywords", keywords: ["JOB"], match: "whole_word", exclusions: ["NO job"] },
+  });
+  const check = (comment: string) => call("preview_flow", { accountId, scenario: { mediaId: "50777", comment } });
+  const yes = await check("👋 job!");
+  assert.equal(yes.winner.id, id);
+  assert.match(yes.winner.reason, /whole word/i);
+  for (const text of ["jobs", "my_job", "नौकरीjob"]) assert.equal((await check(text)).winner, null);
+  const excluded = await check("no JOB thanks, job");
+  assert.equal(excluded.winner, null);
+  assert.match(excluded.skipped[0].reason, /excluded.*before/i);
+});
+
+test("a one-letter typo matches only on opt-in in preview and signed deliveries", async () => {
+  const trigger = { type: "keywords", keywords: ["JOB"], match: "whole_word", exclusions: ["skip"] };
+  const strict = await publish("508", { trigger });
+  const tolerant = await publish("509", { trigger: { ...trigger, allowTypos: true } });
+  const sends: string[] = [];
+  setProvider((url, init) => {
+    if (url.endsWith("/messages")) {
+      sends.push(JSON.parse(String(init.body)).recipient.comment_id);
+      return Response.json({ message_id: "fake" });
+    }
+  });
+  const check = (accountId: string, mediaId: string, comment: string) =>
+    call("preview_flow", { accountId, scenario: { mediaId, comment } });
+  assert.equal((await check(strict.accountId, "50877", "job")).winner.id, strict.id);
+  assert.equal((await check(strict.accountId, "50877", "jbo")).winner, null);
+  const typo = await check(tolerant.accountId, "50977", "please JBO!");
+  assert.equal(typo.winner.id, tolerant.id);
+  assert.match(typo.winner.reason, /typo/i);
+  for (const text of ["jzz", "skip jbo"]) assert.equal((await check(tolerant.accountId, "50977", text)).winner, null);
+  await comment("508", "801", "401", "jbo");
+  await comment("509", "802", "402", "skip jbo");
+  const replay = () => comment("509", "803", "403", "please JBO!");
+  await Promise.all([replay(), replay()]);
+  await eventually(() => sends.length > 0);
+  assert.deepEqual(sends, ["803"]);
+});
+
+test("any-comment includes emoji-only comments and honors exclusions in both preview and signed delivery", async () => {
+  const { accountId, id } = await publish("510", { trigger: { type: "any_comment", exclusions: ["stop"] } });
+  const sent: string[] = [];
+  setProvider((url, init) => {
+    if (!url.endsWith("/messages")) return;
+    sent.push(JSON.parse(String(init.body)).recipient.comment_id);
+    return Response.json({ message_id: "fake" });
+  });
+  for (const [commentId, text] of [["501", "STOP 👋"], ["502", "👋"]]) {
+    const preview = await call("preview_flow", { accountId, scenario: { mediaId: "51077", comment: text } });
+    assert.equal(preview.winner?.id, commentId === "502" ? id : undefined);
+    await comment("510", commentId, "909", text);
+  }
+  await eventually(() => sent.length > 0);
+  assert.deepEqual(sent, ["502"]);
+});

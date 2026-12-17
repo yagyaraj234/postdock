@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { scenarioSchema, simulateFlow } from "../../lib/flow-simulation";
 import { flowSchema, legacyFlow, previewOpener, sampleFlow, validateFlow } from "../../lib/flow";
+import { listFlowAttachments } from "../../lib/flow-attachment";
 import { flowCommand, manageFlow } from "../../lib/flow-store";
 import { db } from "../../lib/db";
 import { z } from "zod";
@@ -34,7 +35,7 @@ import {
 } from "../../lib/service";
 
 const postAutomationHelp =
-  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Omit automation when editing a post on the same account to keep its configured replies, including when returning it to a private draft. Pass null to clear them.";
+  " With explicit approval, include automation with enabled true, trigger type keywords and a keywords array or type any_comment. Supply dm, publicReplies, or both. Legacy keyword and reply are accepted instead of trigger and publicReplies. A public reply waits for the DM receipt when both are configured. Omit automation when editing a post on the same account to keep its configured replies, including when returning it to a private draft. Pass null to clear them. For a reviewed flow, supply automation with only enabled true and flowVersionId from list_flow_attachments. Verify state pending, then bound or blocked after receipt.";
 
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
@@ -107,6 +108,12 @@ export async function POST(req: Request) {
     "List Instagram comment automations.",
     z.object({}),
     async () => (await listRules()).filter((row) => allowed(row.accountId)),
+  );
+  if (attachReplies || (scope === "full" && !accounts)) tool(
+    "list_flow_attachments",
+    "Preview enabled, published Instagram flows for attachment to an upcoming post on this account.",
+    z.strictObject({ accountId }),
+    ({ accountId }) => listFlowAttachments(accountId),
   );
   if (manageReplies) tool(
     "preview_flow",
@@ -237,7 +244,7 @@ export async function POST(req: Request) {
         const parsed = postInput.parse(input);
         if ((parsed.id || parsed.revision) && (!parsed.accountId || parsed.action === "publish"))
           throw new InputError("Supply the post's current account to edit a draft, scheduled or held post.");
-        const post = await savePost(parsed, parsed.id ? parsed.accountId : undefined);
+        const post = await savePost(parsed, parsed.id ? parsed.accountId : undefined, attachReplies);
         // A request replay returns the current row, which the owner may have moved.
         if (!allowed(post.accountId)) throw new InputError("Account outside MCP access.");
         return post;

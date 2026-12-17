@@ -6,6 +6,7 @@ import { activeAccount, activeCredential, withAccountLock } from "./accounts";
 import { sendAlert } from "./health-alert";
 import { preparePublication, ProviderRejectedError, readInstagramContainerStatus, RetryableError } from "./providers";
 import { InputError } from "./security";
+import { bindAttachment } from "./flow-attachment";
 import { ruleKeyword } from "./comment-trigger";
 import { missedScheduleReason } from "./missed-schedules";
 
@@ -227,7 +228,9 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
     ? await db.transaction(async (tx) => {
         const rows = await publish(tx);
         const accountId = rows[0]?.accountId;
-        if (accountId && automation) {
+        if (accountId && automation?.flowVersionId) {
+          await bindAttachment(tx, post, rows[0].instagramDispatchDisconnected);
+        } else if (accountId && automation) {
           const { keyword, trigger, reply, publicReplies, dm } = automation;
           const [active] = await tx.select({ id: accounts.id }).from(accounts)
             .where(and(eq(accounts.id, accountId), activeCredential()));

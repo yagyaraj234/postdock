@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { batchLimit, newRow, prepareBatch, type BatchRow } from "../lib/batch";
 import { names } from "../lib/channels";
 import type { Account } from "../lib/schema";
+import { AttachmentPicker } from "./attachment-picker";
 import { scheduleBatch } from "./batch-actions";
 import { uploadMedia } from "./media-library";
 
@@ -45,6 +46,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
       !first.mediaUrl &&
       !first.coverUrl &&
       !first.body &&
+      !first.flowVersionId &&
       !accounts.some((a) => a.id === first.accountId && a.channel === "linkedin");
     const next = replace ? [] : [...rows];
     if (next.length + files.length > batchLimit)
@@ -149,6 +151,9 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                         {item.mediaUrl}
                       </small>
                     )}
+                    {item.automation && <small className="block">
+                      Enable flow {item.automation.flowVersionId.slice(0, 8)} after publication
+                    </small>}
                     {item.coverUrl && <small className="block">Reel cover · {item.coverUrl}</small>}
                   </div>
                 );
@@ -173,7 +178,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                               : channel === "instagram" && row.kind === "text"
                                 ? "image"
                                 : row.kind;
-                          edit(row, { accountId, kind });
+                          edit(row, { accountId, kind, flowVersionId: undefined });
                         }}
                       >
                         <SelectTrigger aria-label="Account" className="w-full min-w-0">
@@ -266,6 +271,9 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                         onChange={(e) => edit(row, { coverUrl: e.target.value })}
                       />
                     )}
+                    {account?.channel === "instagram" &&
+                      <AttachmentPicker key={account.id} accountId={account.id} value={row.flowVersionId}
+                        fallback="No replies" onChange={flowVersionId => edit(row, { flowVersionId })} />}
                     {row.error && <p role="alert">{row.error}</p>}
                   </fieldset>
                 );

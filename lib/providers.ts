@@ -23,6 +23,7 @@ export class RetryableError extends InputError {
   }
 }
 export class ProviderRejectedError extends InputError {}
+export class RecipientRejectedError extends ProviderRejectedError {}
 
 async function retryAfter(res: Response) {
   const value = res.headers.get("retry-after")?.trim();
@@ -77,6 +78,11 @@ export async function api(
     throw new InputError(
       "Delivery uncertain (HTTP " + res.status + "). Check the platform before reposting.",
     );
+  if (res.status === 400 && url.endsWith("/messages") && process.env.POSTDOCK_SIMULATION === "1") {
+    const result = await res.json().catch(() => null);
+    if (result?.error?.code === "SIMULATED_RECIPIENT_REJECTION")
+      throw new RecipientRejectedError("The recipient rejected this private reply.");
+  }
   if (!res.ok)
     throw new ProviderRejectedError(
       "Provider returned HTTP " + res.status + ". Check account permissions and content.",

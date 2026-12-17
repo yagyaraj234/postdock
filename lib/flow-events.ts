@@ -4,6 +4,7 @@ import { requireInstagramCapabilities } from "./accounts";
 import { nextNode } from "./flow";
 import { consumeResponse, responseWindow, stopParticipant, type FlowTransaction } from "./flow-inbound";
 import { flowEvents, flowRuns, flowVersions, posts } from "./schema";
+import { recoverRejected } from "./flow-public";
 import { InputError } from "./security";
 
 const actor = z.object({ id: z.string().regex(/^\d+$/) });
@@ -59,6 +60,7 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
         : post.status === "published" && nextNode(flow, post.nodeId!, "next")?.id === waitId));
     return match ? [{ run, flow, waitId, early, postId: match.id }] : [];
   });
+  if (!targets.length && message && !quoted) return recoverRejected(tx, candidates, eventId, message.text, timestamp);
   if (targets.length !== 1) return;
   const { run, flow, waitId, early, postId } = targets[0];
   await tx.update(flowEvents).set({ kind: "pending", runId: run.id, nodeId: waitId, data: { postId, quoted } })

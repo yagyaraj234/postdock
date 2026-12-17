@@ -1,10 +1,10 @@
 import { randomInt } from "node:crypto";
 import { and, count, eq, inArray, isNotNull, or } from "drizzle-orm";
-import { matchRule, previewOpener } from "./flow";
+import { matchRule, nextNode, previewOpener, type Flow } from "./flow";
 import type { activeCandidates } from "./flow-candidates";
-import { optedOut, type FlowTransaction } from "./flow-inbound";
+import { consumeResponse, optedOut, type FlowTransaction } from "./flow-inbound";
 import { requireFlowCapabilities } from "./flow-store";
-import { flowRuns, posts } from "./schema";
+import { accounts, flowEvents, flowRuns, flowVersions, posts, type Post } from "./schema";
 import { InputError } from "./security";
 
 type Comment = { id: string; text: string; media: { id: string }; from: { id: string }; parent_id?: string | null };
@@ -33,15 +33,7 @@ export async function startComment(
   }
   const { dm, publicReplies } = previewOpener(winner.flow);
   let reply = publicReplies.length ? publicReplies[randomInt(publicReplies.length)] : null;
-  if (reply && winner.flow.publicCap) {
-    // A pending DM reserves a place until its receipt atomically queues the public reply.
-    const [{ used }] = await tx.select({ used: count() }).from(posts).where(and(
-      eq(posts.accountId, accountId), eq(posts.sourceMediaId, c.media.id),
-      or(eq(posts.kind, "reply"), and(isNotNull(posts.publicReplyAfterDm),
-        inArray(posts.status, ["scheduled", "preparing", "sending"]))),
-    ));
-    if (used >= winner.flow.publicCap) reply = null;
-  }
+  if (reply && await publicCapReached(tx, accountId, c.media.id, winner.flow.publicCap)) reply = null;
   const kind = dm ? "private" : "reply";
   const body = dm ?? reply;
   if (!body) return false;
@@ -66,4 +58,59 @@ export async function startComment(
     publicReplyAfterDm: dm ? reply : null,
   }).onConflictDoNothing();
   return true;
+}
+
+async function publicCapReached(tx: FlowTransaction, accountId: string, mediaId: string, cap?: number) {
+  if (!cap) return false;
+  // A pending DM reserves a place until its receipt atomically queues the public reply.
+  const [{ used }] = await tx.select({ used: count() }).from(posts).where(and(
+    eq(posts.accountId, accountId), eq(posts.sourceMediaId, mediaId),
+    or(eq(posts.kind, "reply"), and(isNotNull(posts.publicReplyAfterDm),
+      inArray(posts.status, ["scheduled", "preparing", "sending"]))),
+  ));
+  return used >= cap;
+}
+
+// Commit failure and the mutually exclusive fallback together, under the failed post's claim.
+export async function queueRecovery(tx: FlowTransaction, post: Post) {
+  if (!post.commentId || !post.requestId || !post.sourceMediaId) return false;
+  await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, post.accountId!)).for("no key update");
+  const [current] = await tx.select({ run: flowRuns, flow: flowVersions.flow }).from(flowRuns)
+    .innerJoin(flowVersions, eq(flowVersions.id, flowRuns.versionId))
+    .where(and(eq(flowRuns.id, post.runId!), eq(flowRuns.accountId, post.accountId!), eq(flowRuns.status, "queued")))
+    .for("update", { of: flowRuns });
+  if (!current) return false;
+  const { run, flow } = current;
+  const wait = nextNode(flow, flow.entry, "next");
+  if (!flow.recovery || wait?.type !== "wait" || run.nodeId !== flow.entry || run.expiresAt <= new Date()) return false;
+  if (await publicCapReached(tx, run.accountId, post.sourceMediaId, flow.publicCap)) return false;
+  const [reply] = await tx.insert(posts).values({
+    accountId: run.accountId, channel: "instagram", kind: "reply", body: flow.recovery.text,
+    runId: run.id, nodeId: flow.entry, commentId: post.commentId, ruleId: post.ruleId, sourceMediaId: run.mediaId,
+    status: "scheduled", scheduledAt: new Date(), requestId: post.requestId.replace(/:private$/, ":reply"),
+  }).onConflictDoNothing().returning({ id: posts.id });
+  if (!reply) return false;
+  await tx.update(flowRuns).set({
+    status: "waiting", nodeId: wait.id, updatedAt: new Date(),
+    state: { ...run.state, recoveryPost: reply.id, sentPost: reply.id },
+  }).where(eq(flowRuns.id, run.id));
+  return true;
+}
+
+export async function recoverRejected(
+  tx: FlowTransaction, candidates: { run: typeof flowRuns.$inferSelect; flow: Flow }[],
+  eventId: string, text: string, timestamp: number,
+) {
+  const matches = candidates.filter(({ run, flow }) => run.status === "waiting" && run.state.recoveryPost &&
+    run.nodeId === nextNode(flow, flow.entry, "next")?.id && flow.recovery?.keyword.toLowerCase() === text.toLowerCase());
+  if (matches.length !== 1) return;
+  const { run, flow } = matches[0];
+  const [receipt] = await tx.select({ id: posts.id, at: posts.updatedAt }).from(posts).where(and(
+    eq(posts.runId, run.id), eq(posts.kind, "reply"), eq(posts.status, "published"),
+    eq(posts.id, String(run.state.recoveryPost)),
+  ));
+  if (!receipt || +receipt.at > timestamp) return;
+  await tx.update(flowEvents).set({ kind: "pending", runId: run.id, nodeId: run.nodeId, data: { postId: receipt.id } })
+    .where(and(eq(flowEvents.accountId, run.accountId), eq(flowEvents.eventId, eventId)));
+  return consumeResponse(tx, run, flow);
 }

@@ -1,11 +1,12 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
 import { advanceAfterReceipt, eligibleRun, flowRecipient } from "./flow-delivery";
+import { queueRecovery } from "./flow-public";
 import { db } from "./db";
 import { accounts, flowRuns, posts, rules, type Post } from "./schema";
-import { activeAccount, activeCredential, withAccountLock } from "./accounts";
+import { activeAccount, activeCredential, instagramSimulation, withAccountLock } from "./accounts";
 import { sendAlert } from "./health-alert";
-import { preparePublication, ProviderRejectedError, readInstagramContainerStatus, RetryableError } from "./providers";
+import { preparePublication, ProviderRejectedError, RecipientRejectedError, readInstagramContainerStatus, RetryableError } from "./providers";
 import { InputError } from "./security";
 import { bindAttachment } from "./flow-attachment";
 import { ruleKeyword } from "./comment-trigger";
@@ -19,7 +20,7 @@ const backoff = [30_000, 120_000, 600_000];
 const reconciliationInterval = 60_000;
 const reconciliationWindow = 5 * reconciliationInterval;
 
-async function failDelivery(condition: SQL, error: string, instagramOutcome?: "uncertain" | "rejected", mayIncludeRuns = true) {
+async function failDelivery(condition: SQL, error: string, instagramOutcome?: "uncertain" | "rejected", mayIncludeRuns = true, rejected?: Post) {
   const now = new Date();
   const markFailed = (tx: Pick<typeof db, "update">) => tx
     .update(posts)
@@ -49,6 +50,7 @@ async function failDelivery(condition: SQL, error: string, instagramOutcome?: "u
     const rows = await markFailed(tx);
     for (const { runId, nodeId } of rows) {
       if (!runId || !nodeId) continue;
+      if (rejected && await queueRecovery(tx, rejected)) continue;
       await tx.update(flowRuns).set({
         status: instagramOutcome === "uncertain" ? "uncertain" : "failed", updatedAt: now,
       }).where(and(eq(flowRuns.id, runId), eq(flowRuns.nodeId, nodeId), eq(flowRuns.status, "queued")));
@@ -194,6 +196,9 @@ export async function deliver(id: string) {
     const instagramOutcome = uncertainFlow ? "uncertain" : dispatched && instagramContainerId
       ? error instanceof ProviderRejectedError || error instanceof RetryableError ? "rejected" : "uncertain"
       : undefined;
+    if (dispatched && post.runId && post.kind === "private" && post.commentId &&
+      error instanceof RecipientRejectedError && instagramSimulation())
+      return persistOutcome(id, () => withAccountLock(accountId, () => failDelivery(claim, detail, undefined, true, post)));
     return persistOutcome(id, () => failDelivery(claim, detail, instagramOutcome, !!post.runId));
   }
   const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null });

@@ -132,5 +132,9 @@ export async function reviewedAnswer(tx: FlowTransaction, accountId: string, fie
     sql`encode(sha256(convert_to(${answers.value}, 'UTF8')), 'hex') = ${reference}`,
   )).for("share");
   if (!row) throw new InputError("Review the current answer and match its field and purpose.");
-  return open(row.value, binding(row, field, purpose));
+  try {
+    return open(row.value, binding(row, field, purpose));
+  } catch {
+    throw new InputError("Review the current answer and match its field and purpose.");
+  }
 }

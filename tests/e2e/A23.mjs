@@ -153,18 +153,46 @@ export default function ({ connect, open, login, navigate, click, call, pick, st
     assert.deepEqual(await history(), []);
     await page.getByLabel("Export purpose").fill("Job alerts");
     await click(page, "Approve mapping");
-    await lead.click();
-    await page.getByText("Simulated row · Applicant = synthetic@example.org").waitFor();
-    await click(page, "New submission");
     await pick(page, "Simulate result", "Expired connection");
     await lead.click();
     await page.getByText("Reconnect required", { exact: true }).waitFor();
+    await click(page, "New submission");
+    await pick(page, "Simulate result", "Success");
+    await lead.click();
+    await page.getByText("Simulated row · Applicant", { exact: true }).waitFor();
     await click(page, "Erase contact");
     await click(page, "Erase and opt out");
     await page.getByText("Contact erased and opted out.").waitFor();
+    assert.equal(await page.getByText(/synthetic@example.org/).count(), 0);
     await click(page, "Reconnect and retry");
     await page.getByText("Review the current answer and match its field and purpose.").waitFor();
     assert.equal((await history()).filter(row => row.status === "simulated").length, 1);
     assert.equal((await call("list_posts", { accountId })).length, count);
+  });
+
+  test("A23 unreadable export after a key change cannot stall scheduled deliveries", async t => {
+    const { page, history } = await workspace(t);
+    await page.getByLabel("Sheet name").fill("Review");
+    await page.getByLabel("Column name").fill("Area");
+    await click(page, "Approve mapping");
+    await page.getByLabel("Form answer").fill("West");
+    await page.getByLabel("Consent to export").check();
+    await pick(page, "Simulate result", "Temporary error");
+    await click(page, "Submit form");
+    await page.getByText("Temporary error · retry scheduled", { exact: true }).waitFor();
+    await stop();
+    try {
+      await start({ ACCOUNT_KEY: secret() });
+      const { id: accountId } = await connect("telegram", { chatId: "-723", token: "123:" + secret() });
+      await call("save_post", {
+        channel: "telegram", accountId, requestId: randomUUID(), kind: "text", body: "Synthetic",
+        action: "schedule", scheduledAt: new Date(Date.now() + 2000).toISOString(),
+      });
+      await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 1);
+      assert.equal((await history())[0].status, "canceled");
+    } finally {
+      await stop();
+      await start();
+    }
   });
 }

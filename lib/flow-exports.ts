@@ -73,13 +73,30 @@ async function simulate(tx: FlowTransaction, request: Extract<Command, { action:
   const [job] = await tx.select().from(jobs).where(identity(request));
   if (job.digest !== digest) throw new InputError("Submission ID already used. Review the original export.");
   const receipt = mapping.kind === "webhook" ? "Simulated webhook" : "Simulated row";
-  return job.status === "simulated" ? receipt + " · " + mapping.column + " = " + cell : "";
+  if (job.status !== "simulated") return "";
+  return receipt + " · " + mapping.column + (request.action === "submit" ? " = " + cell : "");
+}
+
+function cancelExport(tx: FlowTransaction, job: Job) {
+  return tx.update(jobs).set({ status: "canceled", pending: null, due: null }).where(identity(job));
 }
 
 async function retry(tx: FlowTransaction, job: Job) {
-  const input = command.parse(JSON.parse(open(job.pending!, "export:" + job.accountId + ":" + job.submissionId)));
-  if (input.action !== "submit" && input.action !== "lead") throw new InputError("Invalid export action.");
-  return simulate(tx, input, job);
+  let input: Command;
+  try {
+    input = command.parse(JSON.parse(open(job.pending!, "export:" + job.accountId + ":" + job.submissionId)));
+    if (input.action !== "submit" && input.action !== "lead") throw new InputError();
+  } catch {
+    await cancelExport(tx, job);
+    return "Export canceled. The pending submission is unreadable.";
+  }
+  try {
+    return await simulate(tx, input, job);
+  } catch (error) {
+    if (!(error instanceof InputError || error instanceof z.ZodError)) throw error;
+    await cancelExport(tx, job);
+    return error instanceof InputError ? error.message : "Export canceled. Review the mapping.";
+  }
 }
 
 export async function scanExports() {
@@ -92,15 +109,9 @@ export async function scanExports() {
       .where(and(eq(accounts.id, first.accountId), activeCredential())).for("share");
     const [job] = await tx.select().from(jobs).where(identity(first)).for("update");
     if (!job?.due || +job.due > Date.now()) return;
-    if (active && job.status === "retry" && job.pending && Date.now() - +job.createdAt < 86400000) {
-      try {
-        await retry(tx, job);
-        return;
-      } catch (error) {
-        if (!(error instanceof InputError)) throw error;
-      }
-    }
-    await tx.update(jobs).set({ status: "canceled", pending: null, due: null }).where(identity(job));
+    if (active && job.status === "retry" && job.pending && Date.now() - +job.createdAt < 86400000)
+      await retry(tx, job);
+    else await cancelExport(tx, job);
   });
   return new Date();
 }

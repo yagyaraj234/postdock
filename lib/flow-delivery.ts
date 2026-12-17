@@ -1,4 +1,5 @@
 import { and, eq, type SQL } from "drizzle-orm";
+import { supersededRerun } from "./flow-recovery";
 import { requireAccount } from "./accounts";
 import { requireFlowCapabilities } from "./flow-store";
 import { nextNode } from "./flow";
@@ -36,6 +37,9 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   if (!current) return;
   const { run, flow } = current;
   await requireFlowCapabilities(flow, tx);
+  if (run.sourceEventId.startsWith("rerun:") && run.status === "queued" && run.nodeId === flow.entry &&
+    post.nodeId === flow.entry && post.commentId && !run.state.recoveryPost &&
+    await supersededRerun(tx, run, preparing)) return;
   if (post.kind === "reply" && run.state.recoveryPost !== post.id) return { participantId: undefined };
   await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now, sentPost: post.id } }).where(eq(flowRuns.id, run.id));
   return { participantId: run.nodeId === flow.entry ? undefined : run.participantId };

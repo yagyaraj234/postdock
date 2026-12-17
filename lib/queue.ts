@@ -1,3 +1,4 @@
+import { purgeExpiredComments } from "./flow-recovery";
 import { checkFollow, nextFollow } from "./flow-follow";
 import { asc } from "drizzle-orm";
 import { db } from "./db";
@@ -152,6 +153,8 @@ async function scan() {
         });
       queue.active.set(task, Date.now());
     }
+    const expiry = await purgeExpiredComments();
+    if (expiry) delay = Math.min(delay ?? Infinity, Math.max(0, +expiry - Date.now()));
     if (cleanup && !queue.cleanup)
       delay = Math.min(delay ?? Infinity, Math.max(0, +cleanup.at - Date.now()));
     if (reconciliation && !queue.reconciliation)

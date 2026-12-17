@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
+import { retainComments } from "../../../lib/flow-recovery";
 import { startComment } from "../../../lib/flow-public";
 import { activeCandidates } from "../../../lib/flow-candidates";
 import { receive } from "../../../lib/flow-events";
@@ -107,10 +108,11 @@ export async function POST(req: Request) {
       const time = entry.time ?? Date.now();
       const occurredAt = new Date(time < 1e12 ? time * 1000 : time);
       const expiresAt = new Date(+occurredAt + 7 * 86400000);
+      const fresh = claimed.map(({ id }) => comments.get(id)!);
+      if (await retainComments(tx, profile.id, entry.id, fresh, entry.time ? occurredAt : undefined)) queued = true;
       if (!Number.isFinite(+expiresAt) || +occurredAt > Date.now() || +expiresAt <= Date.now()) return;
       const matches = await activeCandidates(profile.id, tx, occurredAt);
-      for (const { id } of claimed) {
-        const c = comments.get(id)!;
+      for (const c of fresh) {
         if (await startComment(tx, profile.id, entry.id, c, matches, expiresAt)) queued = true;
       }
     }).finally(() => {

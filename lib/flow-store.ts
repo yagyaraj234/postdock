@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAccount, requireInstagramCapabilities, verifyInstagramMedia } from "./accounts";
+import { recoverComments } from "./flow-recovery";
 import { outcomes } from "./flow-outcomes";
 import { copiedDraft } from "./flow-library";
 import { db } from "./db";
@@ -11,7 +12,9 @@ import { InputError } from "./security";
 
 export const flowCommand = z.strictObject({
   accountId: z.uuid().toLowerCase(),
-  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes"]),
+  action: z.enum(["list", "save", "publish", "pause", "resume", "copy", "review", "archive", "restore", "outcomes", "preview_misses", "recover_misses"]),
+  confirmation: z.string().min(1).max(32768).optional(),
+  mediaId: z.string().regex(/^\d+$/).max(64).optional(),
   id: z.uuid().optional(),
   destinationId: z.uuid().toLowerCase().optional(),
   revision: z.int().positive().optional(),
@@ -64,7 +67,15 @@ export function requireFlowCapabilities(flow: Flow, tx: Reader) {
 }
 
 export async function manageFlow(input: FlowCommand) {
-  const { accountId, action, id, revision, requestId, name, draft, destinationId } = flowCommand.parse(input);
+  const { accountId, action, id, revision, requestId, name, draft, destinationId, mediaId, confirmation } = flowCommand.parse(input);
+  if (action === "preview_misses" || action === "recover_misses") {
+    if ((action === "recover_misses") !== !!confirmation)
+      throw new InputError("Preview misses first, then supply the reviewed confirmation to rerun.");
+    if (!id || !revision || !mediaId || destinationId || draft || name || requestId)
+      throw new InputError("Review one flow id, revision and mediaId.");
+    return { flows: [], recovery: await recoverComments(accountId, id, revision, mediaId, confirmation) };
+  }
+  if (mediaId || confirmation) throw new InputError("Use mediaId and confirmation only for missed comments.");
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };
   const stale = "Stale flow revision. Reload and review.";

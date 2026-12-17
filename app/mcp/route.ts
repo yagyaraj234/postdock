@@ -145,7 +145,7 @@ export async function POST(req: Request) {
   );
   if (manageReplies) tool(
     "manage_flow",
-    "Manage Instagram flows for one account. Copy with source accountId, id, revision, destinationId, name and fresh requestId. Save the new target and links, then explicitly review them with action review, destination accountId, id and revision. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause, archive or restore disabled. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused.",
+    "Manage Instagram flows for one account. Copy with source accountId, id, revision, destinationId, name and fresh requestId. Save the new target and links, then explicitly review them with action review, destination accountId, id and revision. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause, archive or restore disabled. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused. In simulation only, preview_misses takes an active flow id, revision and one mediaId. Review eligible comment IDs and exclusions from the latest 250 signed comments per profile. Only with explicit approval use recover_misses with those same inputs and the returned confirmation within ten minutes.",
     flowCommand.extend({ accountId, destinationId: accountId.optional() }),
     manageFlow,
   );

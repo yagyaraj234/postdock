@@ -39,7 +39,8 @@ before(async () => {
     const lookup = url.match(/\/(\d+)\?fields=is_user_follow_business$/);
     if (lookup) {
       const profile = new Headers(init.headers).get("Authorization")!.slice(-3);
-      return Response.json({ id: lookup[1], is_user_follow_business: follows.get(profile + ":" + lookup[1]) });
+      const result = follows.get(profile + ":" + lookup[1]);
+      return Response.json({ id: lookup[1], is_user_follow_business: typeof result === "function" ? await result() : result });
     }
     const media = url.match(/\/(\d+)77\?fields=id,owner,permalink$/);
     if (media) return Response.json({

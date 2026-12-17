@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { activeAccount } from "./accounts";
 import { db } from "./db";
 import { nextNode, profilePrompt } from "./flow";
@@ -8,8 +8,10 @@ import { api, ProviderRejectedError } from "./providers";
 import { InputError } from "./security";
 import { accounts, flowRuns, flowVersions } from "./schema";
 
-async function lookup(run: Run) {
+async function lookup(run: Run, attempt: SQL) {
   const { graph, token } = await activeAccount(run.accountId, "instagram");
+  const [eligible] = await db.select({ expiresAt: flowRuns.expiresAt }).from(flowRuns).where(attempt).for("update");
+  if (!eligible || +eligible.expiresAt <= Date.now()) return "unsupported";
   const profile = await api(graph + "/" + run.participantId + "?fields=is_user_follow_business", token);
   if (profile?.id !== run.participantId || typeof profile.is_user_follow_business !== "boolean") return "unknown";
   return profile.is_user_follow_business ? "yes" : "no";
@@ -30,23 +32,26 @@ export async function checkFollow({ run, flow }: Awaited<ReturnType<typeof nextF
     if (error instanceof InputError) return false;
     throw error;
   });
+  const attempt = and(pending, eq(flowRuns.id, run.id), eq(flowRuns.nodeId, run.nodeId),
+    sql`${flowRuns.state}->>'checks' = ${String(run.state.checks)}`)!;
   const result = +run.expiresAt <= Date.now() || !await supported(db) ? "unsupported"
-    : await lookup(run).catch(error => error instanceof ProviderRejectedError ? "unsupported" as const : "unknown" as const);
+    : await lookup(run, attempt).catch(error => error instanceof ProviderRejectedError ? "unsupported" as const : "unknown" as const);
   await db.transaction(async tx => {
     const permitted = result !== "unsupported" && await supported(tx);
-    const [live] = await tx.select().from(flowRuns).where(and(pending, eq(flowRuns.id, run.id),
-      eq(flowRuns.nodeId, run.nodeId))).for("update");
+    const [live] = await tx.select().from(flowRuns).where(attempt).for("update");
     if (!live) return;
-    if (!permitted) {
+    const expired = +live.expiresAt <= Date.now();
+    const checks = Number(live.state.checks) + 1;
+    if (expired || !permitted) {
       await tx.update(flowRuns).set({
-        status: +live.expiresAt <= Date.now() ? "expired" : "waiting", updatedAt: new Date(),
-        state: { ...live.state, pendingFollow: false, follow: "unsupported", checks: Number(live.state.checks) + 1 },
+        status: expired ? "expired" : "waiting", updatedAt: new Date(),
+        state: { ...live.state, pendingFollow: false, follow: expired ? null : "unsupported", checks },
       }).where(eq(flowRuns.id, run.id));
       return;
     }
     const next = nextNode(flow, run.nodeId, result);
     const check = flow.nodes.find(n => n.id === run.nodeId);
-    live.state = { ...live.state, checks: Number(live.state.checks) + 1, follow: result };
+    live.state = { ...live.state, checks, follow: result };
     if (check?.type === "follow" && check.strict && result !== "yes") {
       if (result === "no" && next?.type === "message" && !live.state.prompted) {
         const [account] = await tx.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, run.accountId));

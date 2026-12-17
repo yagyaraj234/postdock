@@ -108,3 +108,50 @@ test("simulation previews the account profile and stops at the same bounded rech
     ["Reply for jobs", "Follow and reply again\nProfile: https://www.instagram.com/user404/"]);
   assert.match(JSON.stringify(steps), /limit reached/i);
 });
+
+test("a delayed positive after expiry never records a verified follow or moves to the offer", async t => {
+  const { accountId } = await strict("405");
+  await comment("405", "945", "815");
+  await published(accountId, 1);
+  const lookup = Promise.withResolvers<boolean>();
+  let started = false;
+  follows.set("405:815", () => { started = true; return lookup.promise; });
+  await message("405", "815", "ask");
+  await eventually(() => started);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 86400001 });
+  lookup.resolve(true);
+  await eventually(async () => (await outcome(accountId)).checks === 1);
+  const result = await outcome(accountId);
+  assert.deepEqual([result.status, result.nodeId, result.follow], ["expired", "check", null]);
+  assert.equal((await call("list_posts", { accountId })).length, 1);
+});
+
+test("STOP during a pending lookup cancels the run and a late result cannot unlock it", async () => {
+  const { accountId } = await strict("406");
+  await comment("406", "946", "816");
+  await published(accountId, 1);
+  const lookup = Promise.withResolvers<boolean>();
+  let started = false;
+  follows.set("406:816", () => { started = true; return lookup.promise; });
+  await message("406", "816", "ask");
+  try {
+    await eventually(() => started);
+    await message("406", "816", "stop", "STOP");
+  } finally {
+    lookup.resolve(true);
+  }
+  await message("406", "816", "retry");
+  assert.equal((await outcome(accountId)).status, "canceled");
+  assert.equal((await call("list_posts", { accountId })).length, 1);
+});
+
+test("publication reserves space for the full Instagram profile URL even after handle changes", async () => {
+  const { accountId, id, draft, revision, name } = await strict("407");
+  const max = 1000 - "\nProfile: https://www.instagram.com/".length - 30 - 1;
+  draft.nodes[3].text = "a".repeat(max);
+  await call("preview_flow", { accountId, flow: draft });
+  draft.nodes[3].text += "b";
+  const result = await call("manage_flow", { accountId, id, action: "save", draft, revision, name });
+  await assert.rejects(call("manage_flow", { accountId, id, action: "publish", revision: result.flows[0].revision }),
+    /prompt.*profile.*1000/i);
+});

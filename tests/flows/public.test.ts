@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test, type TestContext } from "node:test";
-import { call, profile } from "./harness";
+import { call, follows, profile } from "./harness";
 import { comment, eventually, message, publish, setReceipt, webhook } from "./webhook";
 
 afterEach(() => { delete process.env.MCP_ACCOUNT_IDS; setReceipt(); });
@@ -201,4 +201,47 @@ test("only a successful fallback receipt releases a response sent during dispatc
   const result = await read();
   assert.equal(result.find((p: { body: string }) => p.body === "Offer 130").runId,
     result.find((p: { commentId: string }) => p.commentId === "416").runId);
+});
+
+test("typed rechecks after recovery release the offer only on a fresh positive follow", async t => {
+  await scope(t, "131");
+  const { accountId } = await publish("131", {
+    recovery,
+    nodes: [
+      { id: "open", type: "message", text: "Reply for details" },
+      { id: "wait", type: "wait" },
+      { id: "check", type: "follow", strict: true },
+      { id: "pending", type: "end" },
+      { id: "offer", type: "message", text: "Verified offer" },
+    ],
+    edges: [
+      { from: "open", exit: "next", to: "wait" },
+      { from: "wait", exit: "reply", to: "check" },
+      { from: "check", exit: "unknown", to: "pending" },
+      { from: "check", exit: "no", to: "pending" },
+      { from: "check", exit: "yes", to: "offer" },
+    ],
+  });
+  rejectOpener();
+  const published = () => call("list_posts", { accountId, status: "published" });
+  const outcome = async () => (await call("manage_flow", { accountId, action: "outcomes" })).outcomes[0];
+  await comment("131", "420", "784");
+  await eventually(async () => (await published()).length === 1);
+  const [fallback] = await published();
+  await message("131", "784", "recover", "JOBS");
+  await eventually(async () => (await outcome()).follow === "unknown");
+  follows.set("131:784", false);
+  await webhook({ id: "131", messaging: [{
+    sender: { id: "784" }, recipient: { id: "131" }, timestamp: Date.now(),
+    postback: { mid: "invalid", payload: "flow:" + fallback.id },
+  }] });
+  assert.equal((await outcome()).status, "waiting");
+  await message("131", "784", "retry", "Check again");
+  await eventually(async () => (await outcome()).follow === "no");
+  assert.equal((await published()).length, 1);
+  follows.set("131:784", true);
+  await Promise.all([message("131", "784", "confirm"), message("131", "784", "confirm")]);
+  await eventually(async () => (await published()).length === 2);
+  assert.equal((await outcome()).checks, 3);
+  assert.equal((await published()).find((p: { body: string }) => p.body === "Verified offer").runId, fallback.runId);
 });

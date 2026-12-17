@@ -2,13 +2,15 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
+import { VariationEditor } from "./flow-variation";
 import { RichMessage } from "./flow-rich";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { questionPrompt, flowSchema, nextNode, postPath, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
+import { personalize } from "../lib/flow-variation";
+import { variants, questionPrompt, flowSchema, nextNode, postPath, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
 import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { publicReplyLimit } from "../lib/channels";
@@ -27,7 +29,11 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
     step = nextNode(flow, step.id, step.type === "wait" ? "reply" : step.type === "follow" ? "yes" : step.type === "question" ? "answered" : "next");
   }
   const [opening, ...continuation] = path.map(n => n.type === "message" ?
-    <p key={n.id} className="mr-3 rounded-2xl rounded-bl-sm bg-muted px-3 py-2 whitespace-pre-wrap">{renderMessage(n)}</p> :
+    <p key={n.id} className="mr-3 rounded-2xl rounded-bl-sm bg-muted px-3 py-2 whitespace-pre-wrap">
+      {variants(n).map((text, i) => <span key={i} className="block">
+        {n.alternate && (i ? "B · " : "A · ")}{renderMessage({ ...n, text: personalize(text, account.name) })}
+      </span>)}
+    </p> :
     n.type === "question" ? <p key={n.id} className="rounded-xl bg-muted p-2">{questionPrompt(n)}</p> :
     <small className="text-right" key={n.id}>{n.type === "wait" ? "Recipient replies" : "Verified follower"}</small>);
   return (
@@ -142,6 +148,7 @@ function Guided({ flow, update, showVisual }: Fields & { showVisual: () => void 
                 onChange={e => patch({ text: e.target.value })} />
             </label>
             <small>{renderMessage(node).length}/1000 characters including links</small>
+            <VariationEditor node={node} patch={patch} />
             {!prompt && node.id !== flow.entry && <RichMessage accountId={flow.accountId} node={node} patch={patch} />}
             {links.map((link, index) => (
               <div key={index} className="grid min-w-0 gap-2 sm:grid-cols-[1fr_2fr]">

@@ -1,3 +1,4 @@
+import { personalize } from "./flow-variation";
 import { eq } from "drizzle-orm";
 import { accounts } from "./schema";
 import { z } from "zod";
@@ -22,7 +23,7 @@ export const scenarioSchema = z.strictObject({
 
 export type Scenario = z.infer<typeof scenarioSchema>;
 
-function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
+function trace(flow: Flow, handle: string, events: Scenario["events"] = [], legacy = false) {
   const steps: { nodeId: string; type: string; text: string; minute: number; note?: string }[] = [];
   let minute = 0;
   let expiresAt = (flow.scope.type === "story" ? 1 : 7) * 24 * 60;
@@ -48,11 +49,19 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
     steps.push({ nodeId, type, text, minute, note });
   }
 
+  function dm(node: Extract<FlowNode, { type: "message" }>, prompt = false) {
+    const render = (copy: string) => {
+      const text = legacy ? copy : personalize(copy, handle);
+      return prompt ? profilePrompt(text, handle) : renderMessage({ ...node, text });
+    };
+    step(node.id, "dm", render(node.text), node.alternate ? "B · " + render(node.alternate) : undefined);
+  }
+
   function advance(node: FlowNode | undefined) {
     while (node) {
       const { id } = node;
       if (node.type === "message") {
-        step(id, "dm", renderMessage(node));
+        dm(node);
         if (node.links?.length) {
           linkSent = true;
           schedule(id, "unclickedLink");
@@ -117,7 +126,7 @@ function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
       const target = nextNode(flow, id, event.state);
       if (waiting.strict && event.state !== "yes") {
         if (event.state === "no" && !prompted.has(id) && target?.type === "message") {
-          step(target.id, "dm", profilePrompt(target.text, handle));
+          dm(target, true);
           prompted.add(id);
         }
         if (checks < followCheckLimit) schedule(id, "incompleteFollow");
@@ -184,6 +193,6 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
         ? "Any Story " + event + "." : triggerDecision(winner.flow.trigger, comment).reason,
     } : null,
     skipped,
-    steps: winner ? trace(winner.flow, account?.name ?? "", scenario.events) : [],
+    steps: winner ? trace(winner.flow, account?.name ?? "", scenario.events, "rule" in winner) : [],
   };
 }

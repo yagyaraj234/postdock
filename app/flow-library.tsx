@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { renderMessage, type Flow } from "../lib/flow";
+import { variants, renderMessage, type Flow } from "../lib/flow";
 import type { StoredFlow, FlowCommand } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
 import { media } from "./actions";
@@ -211,7 +211,9 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
               ? "Choose a new post in Edit" : scopeLabel(dialog.item.draft.scope)}</strong>
             {dialog.item.draft.publicReplies?.map((text, i) => <p key={i}>Public · {text}</p>)}
             {dialog.item.draft.nodes.map(node => node.type === "message" &&
-              <p key={node.id} className="whitespace-pre-wrap">{renderMessage(node)}</p>)}
+              variants(node).map((text, i) => <p key={node.id + ":" + i} className="whitespace-pre-wrap">
+                {node.alternate && (i ? "B · " : "A · ")}{renderMessage({ ...node, text })}
+              </p>))}
             {Object.entries(dialog.item.draft.reminders ?? {}).map(([key, reminder]) =>
               <p key={key}>Reminder · {reminder?.text}</p>)}
             {dialog.item.draft.recovery && <p>Recovery · {dialog.item.draft.recovery.text}</p>}

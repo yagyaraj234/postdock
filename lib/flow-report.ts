@@ -52,6 +52,22 @@ export async function flowReport(accountId: string, filters: z.infer<typeof repo
     .leftJoin(sql`jsonb_array_elements(${flowVersions.flow}->'nodes') node`, sql`node->>'id' = ${posts.nodeId}`)
     .where(and(eq(posts.accountId, accountId), eq(posts.kind, "private"), eq(posts.status, "published")))
     .groupBy(posts.runId).as("receipts");
+  // A participant can have several runs. Count once per exposed message and arm.
+  const arm = sql`${runs.state}->>'variant'`;
+  const variations = db.$with("variations").as(db.select({
+    versionId: runs.versionId, mediaId: runs.mediaId, nodeId: posts.nodeId, variant: arm.as("variant"),
+    exposed: countDistinct(runs.participantId).as("exposed"),
+    responders: sql`count(distinct ${runs.participantId}) filter (where ${flowEvents.kind} = 'response')`.as("responders"),
+    clickers: sql`count(distinct ${runs.participantId}) filter (where ${flowEvents.kind} = 'click')`.as("clickers"),
+  }).from(runs).innerJoin(posts, eq(posts.runId, runs.id))
+    .innerJoin(flowVersions, eq(flowVersions.id, runs.versionId))
+    .innerJoin(sql`jsonb_array_elements(${flowVersions.flow}->'nodes') node`,
+      sql`node->>'id' = ${posts.nodeId} and node->>'alternate' is not null`)
+    .leftJoin(flowEvents, and(eq(flowEvents.accountId, accountId), eq(flowEvents.runId, runs.id),
+      inArray(flowEvents.kind, ["response", "click"]), sql`${flowEvents.createdAt} >= ${posts.replyStartedAt}`))
+    .where(and(eq(posts.accountId, accountId), eq(posts.kind, "private"), eq(posts.status, "published"),
+      sql`${arm} in ('A', 'B')`))
+    .groupBy(runs.versionId, runs.mediaId, posts.nodeId, arm));
   const issues = db.$with("issues").as(db.select({
     versionId: runs.versionId, mediaId: runs.mediaId,
     reason: sql<string>`coalesce(${runs.reason}, ${posts.nodeId} || ' · ' || ${posts.kind} || ' ' ||
@@ -62,7 +78,11 @@ export async function flowReport(accountId: string, filters: z.infer<typeof repo
     sql`${posts.nodeId} not like ':campaign:%'`))
     .where(sql`${runs.reason} is not null or ${posts.id} is not null`).groupBy(runs.versionId, runs.mediaId, sql`3`));
   const total = (key: string) => sql`coalesce(sum((${runs.state}->>${key}::text)::int), 0)`.mapWith(Number);
-  const rows = await db.with(runs, issues).select({
+  const rows = await db.with(runs, issues, variations).select({
+    variations: sql<{ nodeId: string; variant: string; exposed: number; responders: number; estimatedClickers: number }[]>`
+      coalesce((select jsonb_agg(jsonb_build_object('nodeId', node_id, 'variant', variant, 'exposed', exposed,
+        'responders', responders, 'estimatedClickers', clickers) order by node_id, variant) from variations
+        where variations.version_id = ${runs.versionId} and variations.media_id is not distinct from ${runs.mediaId}), '[]'::jsonb)`,
     issues: sql<Record<string, number>>`coalesce((select jsonb_object_agg(issue, total) from issues
       where issues.version_id = ${runs.versionId} and issues.media_id is not distinct from ${runs.mediaId}), '{}'::jsonb)`,
     skips: count(runs.reason),
@@ -90,6 +110,7 @@ export async function flowReport(accountId: string, filters: z.infer<typeof repo
       .reduce((sum, [reason, count]) => reason.endsWith(" " + status) ? sum + count : sum, 0);
     return {
       ...row, failures: issueCount("failed"), uncertain: issueCount("uncertain"), cancelled: issueCount("cancelled"),
+      variations: row.variations.map(v => ({ ...v, estimatedClickerShare: v.estimatedClickers / v.exposed })),
       estimatedClicksPerEligiblePerson: row.eligiblePeople ? row.estimatedClicks / row.eligiblePeople : null,
       estimatedClickerShare: row.eligiblePeople ? row.estimatedClickers / row.eligiblePeople : null,
     };

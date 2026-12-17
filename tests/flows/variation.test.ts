@@ -96,3 +96,50 @@ test("scoped preview rejects variables that create destinations, including in al
         nodes: [{ id: "open", type: "message", text: "Welcome", ...node }], edges: [] } }), /variable/i);
   }
 });
+
+test("variation reports count unique exposures, subsequent responses and clickers on each pinned version", async () => {
+  const { accountId, id, draft, revision, name, activeVersionId } = await publish("177", { nodes: [
+    { id: "open", type: "message", text: "A", alternate: "B" }, { id: "wait", type: "wait" },
+    { id: "offer", type: "message", text: "A jobs", alternate: "B jobs", links: [{ label: "Go", url: "https://jobs.test" }] },
+  ] });
+  const sent = (n: number) => eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === n);
+  for (const person of ["810", "811", "812"]) await comment("177", person, person);
+  await sent(3);
+  const openers = deliveries.filter(d => d.profileId === "177");
+  const peers = openers.filter(d => openers.some(other => other !== d && other.message.text === d.message.text));
+  const { message: { text: variant }, recipient: { comment_id: actor } } = peers[0];
+  await message("177", actor!, "interested");
+  await sent(4);
+  const offer = deliveries.find(d => d.profileId === "177" && d.recipient.id === actor)!.message.text;
+  assert.equal(offer.split("\n")[0], variant + " jobs");
+  const url = offer.split("Go: ")[1];
+  const { GET } = await import("../../app/c/[token]/route");
+  for (let i = 0; i < 2; i++)
+    assert.equal((await GET(new Request(url), { params: Promise.resolve({ token: new URL(url).pathname.split("/").at(-1)! }) })).status, 302);
+  await comment("177", "813", actor!);
+  await sent(5);
+  draft.nodes[0].text = "New A";
+  const { flows: [edit] } = await call("manage_flow", { accountId, id, revision, name, action: "save", draft });
+  await call("manage_flow", { accountId, id, revision: edit.revision, action: "publish" });
+  await comment("177", "814", actor!);
+  await sent(6);
+  const { report: [latest, old] } = await call("manage_flow", { accountId, action: "report" });
+  assert.equal(old.versionId, activeVersionId);
+  assert.deepEqual(old.variations?.filter((v: { variant: string }) => v.variant === variant), [
+    { nodeId: "offer", variant, exposed: 1, responders: 0, estimatedClickers: 1, estimatedClickerShare: 1 },
+    { nodeId: "open", variant, exposed: peers.length, responders: 1, estimatedClickers: 1, estimatedClickerShare: 1 / peers.length },
+  ]);
+  assert.equal(latest.variations.length, 1);
+  assert.equal(latest.variations[0].estimatedClickers, 0);
+});
+
+test("simulation shows both DM versions with profile-bound fallback copy", async () => {
+  const { id: accountId } = await profile("178");
+  const flow = {
+    accountId, version: 1, trigger: { type: "any_comment" }, scope: { type: "profile" }, entry: "open", edges: [],
+    nodes: [{ id: "open", type: "message", text: "Welcome {{name|friend}}", alternate: "From {{profile|our team}}" }],
+  };
+  const { steps } = await call("preview_flow", { accountId, flow, scenario: { mediaId: "17877", comment: "hi" } });
+  assert.equal(steps[0].text, "Welcome friend");
+  assert.match(steps[0].note, /B · From @user178/);
+});

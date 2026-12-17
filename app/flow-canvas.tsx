@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { AudienceField } from "./flow-audience";
 import { Input } from "@/components/ui/input";
 import { Plus } from "lucide-react";
+import { VariationEditor } from "./flow-variation";
 import { RichMessage } from "./flow-rich";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -192,6 +193,7 @@ export default function FlowCanvas({ flow, onChange }: { flow: Flow; onChange: (
               <Textarea maxLength={1000} value={node.text} onChange={(e) => update({ ...node, text: e.target.value })} />
             </label>
           )}
+          {node.type === "message" && <VariationEditor key={node.id} node={node} patch={patch => update({ ...node, ...patch })} />}
           {node.type === "question" && <>
             <AudienceField field={node.field} change={field => update({ ...node, field, choices: undefined })} />
             <label>Purpose

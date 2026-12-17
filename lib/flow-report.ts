@@ -15,21 +15,31 @@ export const reportFilters = z.strictObject({
 export async function flowReport(accountId: string, filters: z.infer<typeof reportFilters>, id?: string) {
   const { versionId, mediaId, from, through } = reportFilters.parse(filters);
   if (from && through && from > through) throw new InputError("Start date must precede or equal end date.");
-  const runs = db.$with("starts").as(db.select({
+  const matches = db.select({
     id: flowRuns.id, state: flowRuns.state, participantId: flowRuns.participantId, versionId: flowRuns.versionId,
-    mediaId: flowRuns.mediaId, createdAt: flowRuns.createdAt,
-  }).from(flowRuns).innerJoin(flowVersions, eq(flowVersions.id, flowRuns.versionId)).where(and(
-    eq(flowRuns.accountId, accountId), id ? eq(flowVersions.flowId, id) : undefined,
-    versionId ? eq(flowRuns.versionId, versionId) : undefined,
-    mediaId ? eq(flowRuns.mediaId, mediaId) : undefined,
-    from ? sql`${flowRuns.createdAt} >= ${from + "T00:00:00Z"}::timestamptz` : undefined,
-    through ? sql`${flowRuns.createdAt} < ${through + "T00:00:00Z"}::timestamptz + interval '24 hours'` : undefined,
-  )));
+    mediaId: flowRuns.mediaId, createdAt: flowRuns.createdAt, reason: sql<string>`null::text`.as("reason"),
+  }).from(flowRuns).where(eq(flowRuns.accountId, accountId)).unionAll(db.select({
+    id: sql<string>`null::uuid`, state: sql<Record<string, unknown>>`null::jsonb`, participantId: sql<string>`null::text`,
+    versionId: sql<string>`(${flowEvents.data}->>'versionId')::uuid`,
+    mediaId: sql<string>`${flowEvents.data}->>'mediaId'`, createdAt: flowEvents.createdAt,
+    reason: sql<string>`${flowEvents.data}->>'reason'`,
+  }).from(flowEvents).where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.kind, "skip")))).as("matches");
+  const runs = db.$with("starts").as(db.select({
+    id: matches.id, state: matches.state, participantId: matches.participantId, versionId: matches.versionId,
+    mediaId: matches.mediaId, createdAt: matches.createdAt, reason: matches.reason,
+  }).from(matches)
+    .innerJoin(flowVersions, eq(flowVersions.id, matches.versionId)).where(and(
+      eq(flowVersions.accountId, accountId), id ? eq(flowVersions.flowId, id) : undefined,
+      versionId ? eq(matches.versionId, versionId) : undefined,
+      mediaId ? eq(matches.mediaId, mediaId) : undefined,
+      from ? sql`${matches.createdAt} >= ${from + "T00:00:00Z"}::timestamptz` : undefined,
+      through ? sql`${matches.createdAt} < ${through + "T00:00:00Z"}::timestamptz + interval '24 hours'` : undefined,
+    )));
   // Collapse independent receipt and inbound streams before joining to avoid multiplying counts.
   const events = db.select({
     runId: flowEvents.runId,
     response: sql<number>`count(*) filter (where ${flowEvents.kind} = 'response')`.as("responded"),
-    click: sql<boolean>`bool_or(${flowEvents.kind} = 'click')`.as("clicked"),
+    click: sql<number>`count(*) filter (where ${flowEvents.kind} = 'click')`.as("clicked"),
   }).from(flowEvents).innerJoin(runs, eq(flowEvents.runId, runs.id)).where(and(eq(flowEvents.accountId, accountId), inArray(flowEvents.kind, ["click", "response"])))
     .groupBy(flowEvents.runId).as("events");
   const receipts = db.select({
@@ -42,8 +52,20 @@ export async function flowReport(accountId: string, filters: z.infer<typeof repo
     .leftJoin(sql`jsonb_array_elements(${flowVersions.flow}->'nodes') node`, sql`node->>'id' = ${posts.nodeId}`)
     .where(and(eq(posts.accountId, accountId), eq(posts.kind, "private"), eq(posts.status, "published")))
     .groupBy(posts.runId).as("receipts");
+  const issues = db.$with("issues").as(db.select({
+    versionId: runs.versionId, mediaId: runs.mediaId,
+    reason: sql<string>`coalesce(${runs.reason}, ${posts.nodeId} || ' · ' || ${posts.kind} || ' ' ||
+      case when ${posts.error} like 'Delivery uncertain.%' or ${posts.error} like 'Delivery interrupted.%'
+        then 'uncertain' else ${posts.status} end)`.as("issue"),
+    total: count().as("total"),
+  }).from(runs).leftJoin(posts, and(eq(posts.runId, runs.id), inArray(posts.status, ["failed", "cancelled"]),
+    sql`${posts.nodeId} not like ':campaign:%'`))
+    .where(sql`${runs.reason} is not null or ${posts.id} is not null`).groupBy(runs.versionId, runs.mediaId, sql`3`));
   const total = (key: string) => sql`coalesce(sum((${runs.state}->>${key}::text)::int), 0)`.mapWith(Number);
-  const rows = await db.with(runs).select({
+  const rows = await db.with(runs, issues).select({
+    issues: sql<Record<string, number>>`coalesce((select jsonb_object_agg(issue, total) from issues
+      where issues.version_id = ${runs.versionId} and issues.media_id is not distinct from ${runs.mediaId}), '{}'::jsonb)`,
+    skips: count(runs.reason),
     flowId: flows.id, name: flows.name, revision: flowVersions.revision,
     firstStart: sql`min(${runs.createdAt})`.mapWith(flowRuns.createdAt),
     lastStart: sql`max(${runs.createdAt})`.mapWith(flowRuns.createdAt),
@@ -56,11 +78,20 @@ export async function flowReport(accountId: string, filters: z.infer<typeof repo
     responses: sql`coalesce(sum(${events.response}), 0)`.mapWith(Number),
     responders: sql`count(distinct ${runs.participantId}) filter (where ${events.response} > 0)`.mapWith(Number),
     linksSent: sql`coalesce(sum(${receipts.links}), 0)`.mapWith(Number),
-    estimatedClickers: sql`count(distinct ${runs.participantId}) filter (where ${events.click})`.mapWith(Number),
+    estimatedClicks: sql`coalesce(sum(${events.click}), 0)`.mapWith(Number),
+    estimatedClickers: sql`count(distinct ${runs.participantId}) filter (where ${events.click} > 0)`.mapWith(Number),
   }).from(runs).innerJoin(flowVersions, eq(flowVersions.id, runs.versionId))
     .innerJoin(flows, eq(flows.id, flowVersions.flowId))
     .leftJoin(receipts, eq(receipts.runId, runs.id)).leftJoin(events, eq(events.runId, runs.id))
     .groupBy(flows.id, flowVersions.revision, runs.versionId, runs.mediaId)
     .orderBy(sql`max(${runs.createdAt}) desc`);
-  return rows.map(row => ({ ...row, estimatedClicksPerEligiblePerson: row.estimatedClickers / row.eligiblePeople }));
+  return rows.map(row => {
+    const issueCount = (status: string) => Object.entries(row.issues)
+      .reduce((sum, [reason, count]) => reason.endsWith(" " + status) ? sum + count : sum, 0);
+    return {
+      ...row, failures: issueCount("failed"), uncertain: issueCount("uncertain"), cancelled: issueCount("cancelled"),
+      estimatedClicksPerEligiblePerson: row.eligiblePeople ? row.estimatedClicks / row.eligiblePeople : null,
+      estimatedClickerShare: row.eligiblePeople ? row.estimatedClickers / row.eligiblePeople : null,
+    };
+  });
 }

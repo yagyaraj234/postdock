@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { call, follows } from "./harness";
-import { comment, deliveries, eventually, message, publish } from "./webhook";
+import { comment, deliveries, eventually, message, publish, setReceipt } from "./webhook";
 
 function published(accountId: string, count: number) {
   return eventually(async () => (await call("list_posts", { accountId, status: "published" })).length >= count);
@@ -105,4 +105,48 @@ test("checks retain unknown outcomes, count only confirmed changes and distingui
   assert.equal(row.remindersSent, 2);
   assert.equal(row.responses, 4);
   assert.equal(row.responders, 2);
+});
+
+test("report separates repeat skips, failed steps and uncertain receipts without exposing reasons from provider logs", async t => {
+  delete process.env.MCP_ACCOUNT_IDS;
+  const { accountId } = await publish("144", { oncePerPost: true });
+  process.env.MCP_ACCOUNT_IDS = accountId;
+  setReceipt(({ recipient }) => {
+    if (recipient.comment_id === "842") throw new DOMException("Timed out", "TimeoutError");
+    return Response.json({ error: { code: 100 } }, { status: 400 });
+  });
+  t.after(() => setReceipt());
+  for (const id of ["841", "842", "843", "843"]) await comment("144", id, id === "841" ? "741" : "742");
+  await eventually(async () => (await call("list_posts", { accountId, status: "failed" })).length === 2);
+  const [row] = await report(accountId);
+  assert.equal(row.matches, 3);
+  assert.equal(row.eligiblePeople, 2);
+  assert.equal(row.acceptedOpeners, 0);
+  assert.equal(row.skips, 1);
+  assert.equal(row.failures, 1);
+  assert.equal(row.uncertain, 1);
+  assert.deepEqual(row.issues, { "open · private failed": 1, "open · private uncertain": 1, "Repeat on post": 1 });
+});
+
+test("two links clicked by one person count separately from clicker share", async () => {
+  delete process.env.MCP_ACCOUNT_IDS;
+  const { accountId } = await publish("145", {
+    nodes: [{ id: "open", type: "message", text: "Jobs", links: [
+      { label: "Apply", url: "https://example.test/jobs" },
+      { label: "Locations", url: "https://example.test/cities" },
+    ] }], edges: [],
+  });
+  process.env.MCP_ACCOUNT_IDS = accountId;
+  for (const id of ["861", "862"]) await comment("145", id, id);
+  await published(accountId, 2);
+  const urls = deliveries.find(d => d.profileId === "145")!.message.text.match(/http:\/\/\S+/g)!;
+  assert.equal(urls.length, 2);
+  const { GET } = await import("../../app/c/[token]/route");
+  for (const url of [urls[0], ...urls])
+    assert.equal((await GET(new Request(url), { params: Promise.resolve({ token: new URL(url).pathname.split("/").at(-1)! }) })).status, 302);
+  const [row] = await report(accountId);
+  assert.equal(row.estimatedClicksPerEligiblePerson, 1);
+  assert.equal(row.estimatedClicks, 2);
+  assert.equal(row.estimatedClickers, 1);
+  assert.equal(row.estimatedClickerShare, 0.5);
 });

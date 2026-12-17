@@ -110,6 +110,11 @@ export async function audienceMembers(tx: FlowTransaction, accountId: string, se
   return (await matchingAnswers(tx, accountId, segment.field, segment.value)).map(row => row.participantId);
 }
 
+export function contactLabel(accountId: string, participantId: string) {
+  return "Contact " + createHmac("sha256", process.env.ACCOUNT_KEY!)
+    .update("contact:" + accountId + ":" + participantId).digest("hex").slice(0, 16);
+}
+
 export async function reviewAnswers(accountId: string, field: Question["field"], value?: string) {
   return db.transaction(async tx => {
     await requireAccount(accountId, "instagram", tx, { allowInactive: true });
@@ -117,8 +122,7 @@ export async function reviewAnswers(accountId: string, field: Question["field"],
     return rows.map(row => ({
       value: open(row.value, binding(row, field, row.purpose)),
       purpose: row.purpose, expiresAt: row.expiresAt,
-      label: "Contact " + createHmac("sha256", process.env.ACCOUNT_KEY!)
-        .update("contact:" + accountId + ":" + row.participantId).digest("hex").slice(0, 16),
+      label: contactLabel(accountId, row.participantId),
       reference: seal(row.value, "erase:" + accountId),
     }));
   });

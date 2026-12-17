@@ -3,7 +3,7 @@ import { z } from "zod";
 import { eq, and, desc, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { reviewAttachment } from "./flow-attachment";
-import { postPage } from "./planner";
+import { plannerPost, postPage } from "./planner";
 import { posts, r2MediaDiscards, rules, ruleRequests, type Post } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
 import { requireAccount, verifyInstagramMedia } from "./accounts";
@@ -331,6 +331,7 @@ export function listPosts(input: z.input<typeof filters> = {}) {
   return postPage(
     db,
     and(
+      plannerPost,
       accountId ? eq(posts.accountId, accountId) : undefined,
       status ? eq(posts.status, status) : undefined,
     ),
@@ -348,7 +349,7 @@ export async function cancelPost({ id, revision }: z.infer<typeof reviewed>, exp
         else ${posts.r2MediaRecoverable} end`,
     })
     .where(and(
-      eq(posts.id, id), eq(posts.revision, revision), inArray(posts.status, ["draft", "scheduled", "held"]),
+      plannerPost, eq(posts.id, id), eq(posts.revision, revision), inArray(posts.status, ["draft", "scheduled", "held"]),
       expectedAccountId ? and(eq(posts.accountId, expectedAccountId), inArray(posts.kind, postKinds)) : undefined,
     ))
     .returning();

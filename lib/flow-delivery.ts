@@ -1,3 +1,4 @@
+import { campaignEligible } from "./flow-campaigns";
 import { trackLinks } from "./flow-clicks";
 import { eligibleReminder, reminderNode, scheduleReminder } from "./flow-reminders";
 import { and, eq, type SQL } from "drizzle-orm";
@@ -7,11 +8,16 @@ import { nextNode } from "./flow";
 import { consumeResponse, moveTo, optedOut, type FlowTransaction } from "./flow-inbound";
 import { flowRuns, flowVersions, posts, type Post } from "./schema";
 
+// Neither a campaign nor a reminder can advance the conversation or mark a reply as read.
+export function standaloneReply(post: Post) {
+  return post.nodeId === reminderNode || post.nodeId?.startsWith(":campaign:");
+}
+
 async function deliveryRun(tx: FlowTransaction, post: Post) {
   const [current] = await tx.select({ run: flowRuns, flow: flowVersions.flow })
     .from(flowRuns).innerJoin(flowVersions, eq(flowRuns.versionId, flowVersions.id))
     .where(and(eq(flowRuns.id, post.runId!), eq(flowRuns.accountId, post.accountId!),
-      post.kind === "reply" || post.nodeId === reminderNode ? undefined : and(eq(flowRuns.status, "queued"), eq(flowRuns.nodeId, post.nodeId!))))
+      post.kind === "reply" || standaloneReply(post) ? undefined : and(eq(flowRuns.status, "queued"), eq(flowRuns.nodeId, post.nodeId!))))
     .for("update", { of: flowRuns });
   // A public acknowledgment may outlive its private step. STOP still suppresses its retries.
   if (post.kind === "reply" && current) {
@@ -23,6 +29,13 @@ async function deliveryRun(tx: FlowTransaction, post: Post) {
 
 export async function eligibleRun(tx: FlowTransaction, post: Post, claim: SQL, at: Date) {
   const current = await deliveryRun(tx, post);
+  if (post.nodeId?.startsWith(":campaign:")) {
+    if (current && await campaignEligible(tx, post, current.run, at)) return current;
+    await tx.update(posts).set({
+      status: "cancelled", updatedAt: new Date(), retryAt: null, error: "Campaign consent or window expired.",
+    }).where(claim);
+    return;
+  }
   const reminder = post.nodeId === reminderNode;
   const expired = current && current.run.expiresAt <= at;
   if (current && !expired) {
@@ -48,7 +61,7 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   const { run, flow } = current;
   await requireFlowCapabilities(flow, tx);
   if (post.kind === "reply" && run.state.recoveryPost !== post.id) return { participantId: undefined };
-  if (post.nodeId === reminderNode) return { participantId: run.participantId };
+  if (standaloneReply(post)) return { participantId: run.participantId };
   const node = flow.nodes.find(n => n.id === post.nodeId);
   if (post.kind === "private" && node?.type === "message" && node.links?.length) trackLinks(post, node);
   await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now, sentPost: post.id } }).where(eq(flowRuns.id, run.id));
@@ -56,7 +69,7 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
 }
 
 export async function advanceAfterReceipt(tx: FlowTransaction, post: Post) {
-  if (post.nodeId === reminderNode) return false;
+  if (standaloneReply(post)) return false;
   const current = await deliveryRun(tx, post);
   if (!current) return false;
   const { run, flow } = current;

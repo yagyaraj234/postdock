@@ -1,4 +1,4 @@
-import { listAds, verifyAd } from "./flow-ads";
+import { adConversions, listAds, verifyAd } from "./flow-ads";
 import { checkTrackedLength } from "./flow-clicks";
 import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
@@ -116,7 +116,7 @@ export async function manageFlow(input: FlowCommand) {
     return { flows: [], recovery: await recoverComments(accountId, id, revision, mediaId, confirmation) };
   }
   if (mediaId || confirmation) throw new InputError("Use mediaId and confirmation only for missed comments.");
-  if (action === "ads") return { flows: [], ads: await listAds(accountId) };
+  if (action === "ads") return { flows: [], ads: await listAds(accountId), conversions: await adConversions(accountId) };
   if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
   if (action === "save" && draft?.accountId === accountId) await checkDraftMedia(draft);
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };

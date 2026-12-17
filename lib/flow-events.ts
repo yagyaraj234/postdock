@@ -1,4 +1,4 @@
-import { matchAd, readReferral } from "./flow-ads";
+import { matchAd, readReferral, simulatedAds } from "./flow-ads";
 import { and, eq, inArray, gt } from "drizzle-orm";
 import { z } from "zod";
 import { requireInstagramCapabilities } from "./accounts";
@@ -70,7 +70,8 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
   if (adId && message) {
     if (expectsReply || await optedOut(tx, accountId, sender.id)) return;
     const winner = matchAd(await publishedFlows(accountId, tx, new Date(timestamp)), "referral", adId, message.text);
-    if (winner) return startInbound(tx, input, winner, "ad_referral", adId);
+    const ad = simulatedAds(profileId).find(item => item.id === adId);
+    if (winner && ad) return startInbound(tx, input, winner, "ad_referral", ad.mediaId);
     return;
   }
   if (!expectsReply) {
@@ -107,7 +108,8 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
     if (!message) return;
     await stageAnswer(tx, run, question, eventId, message.text);
   }
-  await tx.update(flowEvents).set({ kind: "pending", runId: run.id, nodeId: waitId, data: { postId, quoted } })
+  const adConsent = flow.scope.type === "ad" && flow.scope.conversion && /^YES TRACK$/i.test(message?.text ?? "");
+  await tx.update(flowEvents).set({ kind: "pending", runId: run.id, nodeId: waitId, data: { postId, quoted, adConsent: adConsent || undefined } })
     .where(and(eq(flowEvents.accountId, accountId), eq(flowEvents.eventId, eventId)));
   if (!early && await consumeResponse(tx, run, flow)) return true;
   // A terminal answer still needs its expiry scheduled.

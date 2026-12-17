@@ -27,6 +27,7 @@ const reminder = z.strictObject({
   text: z.string().max(1000),
 });
 const terms = z.array(z.string().max(100)).max(20);
+export const adDisclosure = "Reply YES TRACK to share this reply as an ad conversion. Any other reply continues privately.";
 export const flowSchema = z.strictObject({
   version: z.literal(1),
   accountId: z.uuid().toLowerCase(),
@@ -36,7 +37,9 @@ export const flowSchema = z.strictObject({
     z.strictObject({ type: z.literal("next") }),
     z.strictObject({ type: z.literal("profile") }),
     z.strictObject({ type: z.literal("share"), mediaId: z.string().max(100) }),
-    z.strictObject({ type: z.literal("ad"), event: z.enum(["comment", "referral"]), adId: z.string().max(100) }),
+    z.strictObject({ type: z.literal("ad"), event: z.enum(["comment", "referral"]), adId: z.string().max(100),
+      conversion: z.literal("consented_reply").optional().describe("Requires a wait after an opener containing: " + adDisclosure),
+    }),
     z.strictObject({ type: z.literal("dm"), cooldownSeconds: z.int().positive().max(86400).optional() }),
     z.strictObject({ type: z.literal("story"), event: z.enum(["reply", "reaction", "mention"]), storyId: z.string().regex(/^\d{1,100}$/).optional() }),
     z.strictObject({ type: z.literal("attachment") }),
@@ -123,7 +126,7 @@ export function validateFlow(flow: Flow, accountId: string) {
   if (flow.accountId !== accountId) issues.push({ message: "Check the target account." });
   if (inboxTarget(flow.scope)) {
     if (flow.publicReplies?.length || flow.includeThreads || flow.recovery || flow.publicCap || flow.oncePerPost)
-      issues.push({ message: "Remove comment settings before publishing an inbox flow." });
+      issues.push({ message: "Remove comment settings before publishing a Story, DM, ad referral or share flow." });
     if (flow.scope.type === "story" && flow.scope.event === "mention" && flow.scope.storyId)
       issues.push({ message: "A mention comes from another profile’s Story. Remove the selected Story." });
   }
@@ -197,6 +200,9 @@ export function validateFlow(flow: Flow, accountId: string) {
     if (!nodes.has(to)) issues.push({ nodeId: from, message: "Missing target " + to });
   }
   const entry = nodes.get(flow.entry);
+  if (flow.scope.type === "ad" && flow.scope.conversion && (entry?.type !== "message" ||
+      !entry.text.endsWith(adDisclosure) || nextNode(flow, flow.entry, "next")?.type !== "wait" || flow.recovery))
+    issues.push({ nodeId: flow.entry, message: "End the opener with the ad conversion disclosure and wait for a reply. Disable recovery." });
   if (entry?.type === "end" && !flow.publicReplies?.length)
     issues.push({ nodeId: entry.id, message: "Add a message or a public reply." });
   if (entry?.type === "wait") issues.push({ nodeId: entry.id, message: "Wait requires an opener." });

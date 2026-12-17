@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 import { call, profile } from "./harness";
-import { deliveries, eventually, message, publish, webhook } from "./webhook";
+import { comment, deliveries, eventually, message, publish, webhook } from "./webhook";
 
 beforeEach(() => { process.env.INSTAGRAM_CONFIG_ID = "123456"; });
 
@@ -76,4 +76,93 @@ test("ad comments get one private reply on the verified creative and clicks cann
   await eventually(() => deliveries.some(d => d.recipient.id === "705" && d.message.text === "After reply"));
   await post("505", undefined);
   await eventually(() => deliveries.some(d => d.recipient.comment_id === "505" && d.message.text === "Reply for 405"));
+});
+
+const disclosure = "Reply YES TRACK to share this reply as an ad conversion. Any other reply continues privately.";
+function tracked(id: string, adId: string) {
+  return publish(id, {
+    scope: { ...ad(adId), conversion: "consented_reply" },
+    nodes: [
+      { id: "open", type: "message", text: "Hello. " + disclosure }, { id: "wait", type: "wait" },
+      { id: "offer", type: "message", text: "Here" },
+    ],
+  });
+}
+
+test("only a consented response after an ad opener receipt dispatches one simulated conversion", async () => {
+  const { accountId, activeVersionId } = await tracked("406", "40601");
+  const report = async () => (await call("manage_flow", { action: "ads", accountId })).conversions;
+  const sent = (total: number) => eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === total);
+  await referral("406", "706", "first", "40601");
+  await sent(1);
+  await message("406", "706", "no-consent", "yes");
+  await sent(2);
+  assert.deepEqual(await report(), []);
+  await referral("406", "707", "next", "40601");
+  await sent(3);
+  const submit = () => message("406", "707", "consent", "YES TRACK");
+  await Promise.all([submit(), submit()]);
+  await sent(4);
+  assert.deepEqual(await report(), [{
+    adId: "40601", event: "referral", versionId: activeVersionId, outcome: "consented_reply",
+    dispatched: 1, accepted: 1, rejected: 0, attributed: null, simulated: true,
+  }]);
+  await assert.rejects(publish("406", { scope: { ...ad("40601"), conversion: "consented_reply" } }), /disclosure/);
+});
+
+test("a rejected conversion cannot repeat the ad conversation or claim attribution", async () => {
+  const { accountId, activeVersionId } = await tracked("407", "40702");
+  await referral("407", "708", "reject", "40702");
+  const sent = async () => (await call("list_posts", { accountId, status: "published" })).length;
+  await eventually(async () => await sent() === 1);
+  const submit = () => message("407", "708", "replay", "YES TRACK");
+  await submit();
+  await eventually(async () => await sent() === 2);
+  await submit();
+  assert.deepEqual((await call("manage_flow", { action: "ads", accountId })).conversions, [{
+    adId: "40702", event: "referral", versionId: activeVersionId, outcome: "consented_reply",
+    dispatched: 1, accepted: 0, rejected: 1, attributed: null, simulated: true,
+  }]);
+  assert.equal((await call("list_posts", { accountId })).length, 2);
+});
+
+test("ad attribution uses the verified creative's media and pinned flow version", async () => {
+  const { accountId, activeVersionId } = await publish("408", { scope: ad("40801") });
+  await referral("408", "709", "report", "40801");
+  const { report } = await call("manage_flow", { action: "report", accountId, mediaId: "40877" });
+  assert.equal(report.length, 1);
+  assert.equal(report[0].versionId, activeVersionId);
+});
+
+test("a referral nested on a postback cannot release an unrelated private offer", async () => {
+  const { accountId } = await publish("409");
+  await comment("409", "506", "710");
+  await eventually(async () => (await call("list_posts", { accountId, status: "published" })).length === 1);
+  const [post] = await call("list_posts", { accountId });
+  await webhook({ id: "409", messaging: [{
+    sender: { id: "710" }, recipient: { id: "409" }, timestamp: Date.now(),
+    postback: { mid: "postback", payload: "flow:" + post.id, referral: { source: "ADS", ad_id: "40901" } },
+  }] });
+  assert.equal((await call("list_posts", { accountId })).length, 1);
+});
+
+test("ad simulation selects only the chosen creative and event, without disclosing private data", async () => {
+  const { accountId, id } = await publish("410", { scope: ad("41001") });
+  const other = await publish("410", { scope: ad("41001", "comment") });
+  await publish("410", { scope: { type: "dm" } });
+  const preview = (event: string, adId = "41001", comment = "link") => call("preview_flow", {
+    accountId, scenario: { comment, ad: { event, adId } },
+  });
+  assert.equal((await preview("referral")).winner.id, id);
+  assert.equal((await preview("comment")).winner.id, other.id);
+  assert.equal((await preview("referral", undefined, "STOP")).winner, null);
+  await assert.rejects(preview("referral", "41101"), /ad ownership/);
+  const foreign = await profile("411");
+  process.env.MCP_ACCOUNT_IDS = accountId;
+  try {
+    await assert.rejects(call("manage_flow", { action: "ads", accountId: foreign.id }));
+    assert.equal((await call("manage_flow", { action: "ads", accountId })).ads.length, 2);
+  } finally {
+    delete process.env.MCP_ACCOUNT_IDS;
+  }
 });

@@ -2,11 +2,16 @@ import type { Rule } from "./schema";
 import { publicReplyLimit } from "./channels";
 import { z } from "zod";
 
+export const assetId = z.string().regex(/^\d{13}-[0-9a-f]{64}\.(image|pdf|audio|video)$/);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 export const audienceFields = z.enum(["city", "role", "tag", "email", "phone"]);
 const node = z.discriminatedUnion("type", [
   z.strictObject({
     id, type: z.literal("message"), text: z.string().max(1000),
+    rich: z.discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("cards") }),
+      z.strictObject({ type: z.enum(["image", "pdf", "audio", "video"]), assetId: assetId.optional() }),
+    ]).optional(),
     links: z.array(z.strictObject({ label: z.string().max(80), url: z.string().max(2048) })).max(3).optional(),
   }),
   z.strictObject({ id, type: z.literal("wait") }),
@@ -78,7 +83,8 @@ export function nextNode(flow: Flow, id: string, exit: FlowExit) {
 }
 
 export function renderMessage(node: Extract<FlowNode, { type: "message" }>) {
-  return [node.text, ...(node.links ?? []).map(({ label, url }) => label + ": " + url)].join("\n");
+  const format = node.rich && { image: "Image", pdf: "PDF", audio: "Audio", video: "Video", cards: node.links?.length === 1 ? "Card" : "Carousel" }[node.rich.type];
+  return [(format ? "[" + format + "] " : "") + node.text, ...(node.links ?? []).map(({ label, url }) => label + ": " + url)].join("\n");
 }
 
 export const followCheckLimit = 4;
@@ -161,6 +167,14 @@ export function validateFlow(flow: Flow, accountId: string) {
     }
     if (node.type === "message") {
       if (!node.text.trim()) issues.push({ nodeId: node.id, message: "Enter a message." });
+      if (node.rich && node.id === flow.entry)
+        issues.push({ nodeId: node.id, message: "Wait for a qualifying reply before sending rich messages." });
+      if (node.rich && node.rich.type !== "cards" && !node.rich.assetId)
+        issues.push({ nodeId: node.id, message: "Choose a private upload from this profile." });
+      if (node.rich && (containsLink.test(node.text) || node.links?.some(link => containsLink.test(link.label))))
+        issues.push({ nodeId: node.id, message: "Place destinations only in labelled card URL fields." });
+      if (node.rich && (node.rich.type === "cards") !== !!node.links?.length)
+        issues.push({ nodeId: node.id, message: "Use one labelled link per card. Send file links in a separate step." });
       for (const link of node.links ?? []) {
         if (!link.label.trim() || !validFlowLink(link.url))
           issues.push({ nodeId: node.id, message: "Add a label and a public HTTPS link." });
@@ -201,7 +215,7 @@ export function validateFlow(flow: Flow, accountId: string) {
     // Account handles can change between publication and delivery.
     if (no.type === "message" && profilePrompt(no.text, "@" + "a".repeat(30)).length > 1000)
       issues.push({ nodeId: no.id, message: "Keep the prompt including the profile link within 1000 characters." });
-    if (no.type !== "message" || no.links?.length || containsLink.test(no.text)
+    if (no.type !== "message" || no.rich || no.links?.length || containsLink.test(no.text)
       || (after && after.type !== "end") || nextNode(flow, node.id, "yes")?.id === no.id)
       issues.push({ nodeId: node.id, message: "Use only one plain text prompt on the no exit." });
   }

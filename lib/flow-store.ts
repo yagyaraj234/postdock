@@ -8,6 +8,7 @@ import { listStories, requireStorySupport, storyIssues, verifyStory } from "./fl
 import { recoverComments } from "./flow-recovery";
 import { outcomes } from "./flow-outcomes";
 import { nextMediaId, resolvePermalink } from "./flow-target";
+import { checkDraftMedia, requireRichMedia } from "./flow-rich";
 import { copiedDraft } from "./flow-library";
 import { db } from "./db";
 import { flowSchema, validateFlow, type Flow } from "./flow";
@@ -79,6 +80,7 @@ export async function requireFlowCapabilities(flow: Flow, tx: Reader) {
     ? ["messages", "typedReplies", "consent", "textOpener"] : ["comments", "textOpener"];
   if (flow.scope.type === "story") requireStorySupport();
   if (flow.recovery) required.push("rejection", "typedReplies", "consent");
+  await requireRichMedia(flow, tx);
   if (flow.nodes.some((node) => node.type === "wait")) required.push("typedReplies", "consent");
   if (flow.nodes.some((node) => node.type === "follow")) required.push("followLookup");
   if (flow.nodes.some((node) => node.type === "follow" && node.strict)) required.push("strictPolicy");
@@ -103,6 +105,7 @@ export async function manageFlow(input: FlowCommand) {
   }
   if (mediaId || confirmation) throw new InputError("Use mediaId and confirmation only for missed comments.");
   if (action === "stories") return { flows: [], stories: await listStories(accountId), issues: await storyIssues(accountId) };
+  if (action === "save" && draft?.accountId === accountId) await checkDraftMedia(draft);
   if (action === "outcomes") return { flows: [], outcomes: await outcomes(accountId, id) };
   if (action === "list") return { flows: await listFlows(accountId) };
   if (draft?.scope.type === "permalink") draft.scope.permalink = draft.scope.permalink.split(/[?#]/, 1)[0];

@@ -4,6 +4,7 @@ import { and, eq, type SQL } from "drizzle-orm";
 import { supersededRerun } from "./flow-recovery";
 import { requireAccount } from "./accounts";
 import { requireFlowCapabilities } from "./flow-store";
+import { prepareRichMessage } from "./flow-rich";
 import { nextNode } from "./flow";
 import { consumeResponse, moveTo, optedOut, type FlowTransaction } from "./flow-inbound";
 import { flowRuns, flowVersions, posts, type Post } from "./schema";
@@ -55,6 +56,7 @@ export async function flowRecipient(tx: FlowTransaction, post: Post, preparing: 
   if (post.nodeId === reminderNode) return { participantId: run.participantId };
   const node = flow.nodes.find(n => n.id === post.nodeId);
   if (post.kind === "private" && node?.type === "message" && node.links?.length) trackLinks(post, node);
+  if (post.kind === "private") await prepareRichMessage(post, flow);
   await tx.update(flowRuns).set({ state: { ...run.state, sentAt: +now, sentPost: post.id } }).where(eq(flowRuns.id, run.id));
   return { participantId: post.commentId ? undefined : run.participantId };
 }

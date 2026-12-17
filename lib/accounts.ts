@@ -176,7 +176,9 @@ export async function connect(
     if (ig && process.env.INSTAGRAM_APP_SECRET) {
       const result = await api(graph + "/" + externalId + "/subscribed_apps", token, {
         method: "POST",
-        body: new URLSearchParams({ subscribed_fields: "comments" }),
+        body: new URLSearchParams({
+          subscribed_fields: instagramSimulation() ? "comments,messages,messaging_postbacks" : "comments",
+        }),
       }).catch(() => null);
       if (result?.success !== true)
         throw new InstagramConnectError("subscription", "Check the Instagram comments webhook in Meta.");

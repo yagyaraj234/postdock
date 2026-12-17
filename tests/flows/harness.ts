@@ -15,20 +15,31 @@ const { POST } = await import("../../app/mcp/route");
 const { drain } = await import("../../lib/queue");
 const { connect } = await import("../../lib/accounts");
 
+let simulateProvider: ((url: string, init: RequestInit) => Response | Promise<Response> | undefined) | undefined;
+export function setProvider(provider: typeof simulateProvider) { simulateProvider = provider; }
+
 before(async () => {
   await resetDatabase(db.$client);
+  const subscriptions = new Map<string, string[]>();
   mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     if (url.includes("/me?")) {
       const id = new Headers(init.headers).get("Authorization")!.slice(-3);
       return Response.json({ user_id: id, username: "user" + id });
     }
-    if (url.includes("/subscribed_apps")) return Response.json(init.method === "POST" ? { success: true } : {
-      data: [{ id: process.env.INSTAGRAM_APP_ID, subscribed_fields: ["comments", "messages", "messaging_postbacks"] }],
-    });
+    if (url.includes("/subscribed_apps")) {
+      if (init.method === "POST") {
+        const fields = new URLSearchParams(String(init.body)).get("subscribed_fields");
+        subscriptions.set(url, fields?.split(",") ?? []);
+        return Response.json({ success: true });
+      }
+      return Response.json({ data: [{ id: process.env.INSTAGRAM_APP_ID, subscribed_fields: subscriptions.get(url) }] });
+    }
     const media = url.match(/\/(\d+)77\?fields=id,owner,permalink$/);
     if (media) return Response.json({
       id: media[1] + "77", owner: { id: media[1] }, permalink: "https://www.instagram.com/reel/example" + media[1] + "/",
     });
+    const simulated = simulateProvider?.(url, init);
+    if (simulated) return simulated;
     throw Error("Unexpected provider request");
   });
 });

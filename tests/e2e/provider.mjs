@@ -40,7 +40,7 @@ globalThis.fetch = async (input, options = {}) => {
     if (
       path === "/v27.0/303/subscribed_apps" &&
       options.method === "POST" &&
-      body.get("subscribed_fields") === "comments"
+      ["comments", "comments,messages,messaging_postbacks"].includes(body.get("subscribed_fields"))
     ) {
       if (auth.endsWith("-unsubscribed")) return deny();
       record({ path });
@@ -213,7 +213,7 @@ globalThis.fetch = async (input, options = {}) => {
         subscribed_fields: auth.endsWith("-missing-comments") ? ["messages", "messaging_postbacks"]
           : auth.endsWith("-404") ? ["comments"] : ["comments", "messages", "messaging_postbacks"],
       }] });
-    if (path.endsWith("/subscribed_apps") && body.get("subscribed_fields") === "comments")
+    if (path.endsWith("/subscribed_apps") && ["comments", "comments,messages,messaging_postbacks"].includes(body.get("subscribed_fields")))
       return json({ success: true });
   }
   return deny();

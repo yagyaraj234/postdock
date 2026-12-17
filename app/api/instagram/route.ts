@@ -1,10 +1,14 @@
 import { createHmac, randomInt } from "node:crypto";
 import { z } from "zod";
-import { and, eq, desc, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { activeCredential } from "../../../lib/accounts";
-import { matchRule } from "../../../lib/service";
-import { equal } from "../../../lib/security";
-import { accounts, instagramComments, posts, rules } from "../../../lib/schema";
+import { matchRule, previewOpener } from "../../../lib/flow";
+import { activeCandidates } from "../../../lib/flow-candidates";
+import { receive } from "../../../lib/flow-events";
+import { optedOut } from "../../../lib/flow-inbound";
+import { requireFlowCapabilities } from "../../../lib/flow-store";
+import { equal, InputError } from "../../../lib/security";
+import { accounts, instagramComments, posts, flowRuns } from "../../../lib/schema";
 import { db } from "../../../lib/db";
 import { wake } from "../../../lib/queue";
 
@@ -30,6 +34,8 @@ const event = z.object({
   entry: z.array(
     z.object({
       id,
+      time: z.int().positive().optional(),
+      messaging: z.array(z.unknown()).default([]),
       changes: z.array(z.object({ field: z.string(), value: z.unknown() })).default([]),
     }),
   ),
@@ -68,64 +74,80 @@ export async function POST(req: Request) {
       const { data: c } = comment.safeParse(change.value);
       if (c && !comments.has(c.id)) comments.set(c.id, c);
     }
-    if (!comments.size) continue;
+    if (!comments.size && !entry.messaging.length) continue;
     // A new Reel can receive comments before its publish response arrives.
     // Request redelivery before claiming anything or applying a profile-wide fallback.
-    const [pending] = await db.select({ id: posts.id }).from(posts)
+    const [pending] = !comments.size ? [] : await db.select({ id: posts.id }).from(posts)
       .innerJoin(accounts, eq(posts.accountId, accounts.id))
       .where(and(
         eq(accounts.externalId, entry.id), eq(accounts.channel, "instagram"),
         eq(posts.status, "sending"), isNotNull(posts.automation),
       )).limit(1);
-    if (pending) return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
+
     let queued = false;
     await db.transaction(async (tx) => {
       // Claim even when nothing matches. A replay must never apply a later rule.
-      const claimed = await tx
+      const claimed = pending || !comments.size ? [] : await tx
         .insert(instagramComments)
         .values([...comments.keys()].sort().map((commentId) => ({ profileId: entry.id, commentId })))
         .onConflictDoNothing()
         .returning({ id: instagramComments.commentId });
-      if (!claimed.length) return;
+      if (!claimed.length && !entry.messaging.length) return;
       const [profile] = await tx
-        .select({ id: accounts.id })
+        .select({ id: accounts.id, active: sql<boolean>`${activeCredential()}` })
         .from(accounts)
         .where(
           and(
             eq(accounts.channel, "instagram"),
             eq(accounts.externalId, entry.id),
-            activeCredential(),
           ),
         )
-        .for("share");
+        .for("no key update");
       if (!profile) return;
-      const matches = await tx
-        .select()
-        .from(rules)
-        .where(and(eq(rules.accountId, profile.id), eq(rules.enabled, true)))
-        .orderBy(desc(rules.createdAt));
+      for (const event of entry.messaging) if (await receive(tx, profile.id, entry.id, event)) queued = true;
+      if (!profile.active || !claimed.length) return;
+      const time = entry.time ?? Date.now();
+      const occurredAt = new Date(time < 1e12 ? time * 1000 : time);
+      const expiresAt = new Date(+occurredAt + 7 * 86400000);
+      if (!Number.isFinite(+expiresAt) || +occurredAt > Date.now() || +expiresAt <= Date.now()) return;
+      const matches = await activeCandidates(profile.id, tx, occurredAt);
       for (const { id } of claimed) {
         const c = comments.get(id)!;
         if (c.from.id === entry.id || c.parent_id) continue;
-        const rule = matchRule(matches, c.media.id, c.text);
-        if (!rule) continue;
-        const replies = rule.publicReplies ?? (rule.reply ? [rule.reply] : []);
-        const reply = replies.length ? replies[randomInt(replies.length)] : null;
-        const kind = rule.dm ? "private" : "reply";
-        const body = rule.dm ?? reply;
+        const winner = matchRule(matches, c.media.id, c.text);
+        if (!winner || await optedOut(tx, profile.id, c.from.id)) continue;
+        if ("versionId" in winner) {
+          try {
+            await requireFlowCapabilities(winner.flow, tx);
+          } catch (error) {
+            if (error instanceof InputError) continue;
+            throw error;
+          }
+        }
+        const { dm, publicReplies } = previewOpener(winner.flow);
+        const reply = publicReplies.length ? publicReplies[randomInt(publicReplies.length)] : null;
+        const kind = dm ? "private" : "reply";
+        const body = dm ?? reply;
         if (!body) continue;
+        const [run] = "rule" in winner ? [] : await tx.insert(flowRuns).values({
+          accountId: profile.id, versionId: winner.versionId, sourceEventId: c.id,
+          participantId: c.from.id, mediaId: c.media.id, nodeId: winner.flow.entry,
+          status: "queued", expiresAt,
+        }).returning({ id: flowRuns.id });
         await tx.insert(posts).values({
           body,
           kind,
-          accountId: rule.accountId,
+          accountId: profile.id,
+          runId: run?.id,
+          nodeId: run ? winner.flow.entry : null,
           channel: "instagram",
           commentId: c.id,
-          ruleId: rule.id,
+          ruleId: winner.id,
           sourceMediaId: c.media.id,
           status: "scheduled",
           scheduledAt: new Date(),
           requestId: [entry.id, c.id, kind].join(":"),
-          publicReplyAfterDm: rule.dm ? reply : null,
+          publicReplyAfterDm: dm ? reply : null,
         }).onConflictDoNothing();
         queued = true;
       }
@@ -133,6 +155,7 @@ export async function POST(req: Request) {
       // A replay cannot wake a committed reply once the comment has been claimed.
       if (queued) wake();
     });
+    if (pending) return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
   }
   return new Response("ok");
 }

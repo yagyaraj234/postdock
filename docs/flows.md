@@ -8,7 +8,6 @@ Match a new event with `publishedFlows(accountId, tx, occurredAt)` in the transa
 
 ## Rollback
 
-1. Stop new scheduling and pause flows. Let pending posts with flow attachments finish or remove their attachments. Keep the current worker running until existing conversations finish, expire or are explicitly cancelled.
-2. Reconcile outstanding and uncertain sends with the provider. Never retry an uncertain send automatically. Confirm no scheduled, preparing or sending flow actions remain.
-3. Drain the process as described in the README and start the prior build. Leave the additive schema, versions, event claims and delivery records intact. Older workers cannot apply flow eligibility checks or resume conversations.
-4. Verify readiness and check the original direct rules and their history. When upgrading again, review the target account and version before an explicit resume.
+Follow the [conversation upgrade and rollback procedure](../README.md#upgrade-and-rollback-for-conversations) before switching builds. Keep a compatible worker and signed webhook available while existing conversations drain. Preserve opt-outs, drafts, pinned versions, event claims and delivery history.
+
+Keep direct rules paused and block new activations until both the webhook and worker enforce recorded STOP requests. Earlier builds ignore opt-outs even after the queue drains. If you cannot keep these safeguards in place, retain the compatible release and roll forward.

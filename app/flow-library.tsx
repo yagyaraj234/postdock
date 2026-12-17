@@ -15,6 +15,7 @@ import { AccountOption } from "./collections";
 import { manageFlow } from "./flow-actions";
 import { FlowPacing } from "./flow-pacing";
 import { scopeLabel } from "./flow-target";
+import { FlowCampaigns } from "./flow-campaigns";
 import { PrivateAudience } from "./flow-audience";
 import { FlowRecovery } from "./flow-recovery";
 import { FlowEditor } from "./flow-editor";
@@ -125,6 +126,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
         <Button disabled={!account} variant="outline" onClick={() => setEditing("direct")}>New direct flow</Button>
         {account && <PrivateAudience key={account.id} account={account} />}
         {account && <FlowPacing key={"pacing:" + account.id} account={account} />}
+        {account && <FlowCampaigns key={"campaign-" + account.id} account={account} />}
         {!account && <small>Select a profile to create a flow.</small>}
       </div>
       <div className="tools">

@@ -100,14 +100,16 @@ test("archive preserves the published offer and draft, restore leaves starts dis
   assert.deepEqual((await call("list_posts", { accountId })), []);
 });
 
-test("copying a conversation strips reminder destinations even on a private draft", async () => {
+test("copying a conversation strips reminder and recovery destinations even on a private draft", async () => {
   const { id: source } = await profile("206");
   const { id: destinationId } = await profile("207");
   const draft = await call("preview_flow", { accountId: source, sample: "conversation" });
+  draft.recovery = { keyword: "JOBS", text: "DM JOBS https://hyd.example/jobs" };
   draft.reminders = { unclickedLink: { delayMinutes: 5, text: "Apply now https://hyd.example/jobs" } };
   const saved = await manage(source, "save", { draft, name: "Hyd", requestId: crypto.randomUUID() });
   const copy = await manage(source, "copy", { ...ref(saved), destinationId, name: "Blr", requestId: crypto.randomUUID() });
   assert.equal(copy.draft.reminders.unclickedLink.text, "Apply now");
+  assert.deepEqual(copy.draft.recovery, { keyword: "JOBS", text: "DM JOBS" });
 });
 
 test("a retried copy returns the original destination draft after the source changes", async () => {

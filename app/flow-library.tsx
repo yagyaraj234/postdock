@@ -207,6 +207,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
               <p key={node.id} className="whitespace-pre-wrap">{renderMessage(node)}</p>)}
             {Object.entries(dialog.item.draft.reminders ?? {}).map(([key, reminder]) =>
               <p key={key}>Reminder · {reminder?.text}</p>)}
+            {dialog.item.draft.recovery && <p>Recovery · {dialog.item.draft.recovery.text}</p>}
             <Button disabled={busy} onClick={() => change(dialog.item, "review")}>Confirm target and links</Button>
           </>}
           {error && <p role="alert">{error}</p>}

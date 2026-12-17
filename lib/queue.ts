@@ -1,3 +1,4 @@
+import { checkFollow, nextFollow } from "./flow-follow";
 import { asc } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
@@ -16,6 +17,7 @@ type Queue = {
   retryAfter: number;
   active: Map<Promise<void>, number>;
   cleanup?: { task: Promise<void>; startedAt: number };
+  follow?: { task: Promise<void>; startedAt: number };
   reconciliation?: { task: Promise<void>; startedAt: number };
   expectedAt: number;
 };
@@ -38,6 +40,7 @@ export function schedulerHealthy() {
     !queue.stopping &&
     now - queue.expectedAt < 2 * 60_000 &&
     now - (queue.cleanup?.startedAt ?? now) < 15 * 60_000 &&
+    now - (queue.follow?.startedAt ?? now) < 15 * 60_000 &&
     now - (queue.reconciliation?.startedAt ?? now) < 15 * 60_000 &&
     [...queue.active.values()].every((start) => now - start < 15 * 60_000)
   );
@@ -50,7 +53,7 @@ export async function deliver(id: string) {
 export function drain() {
   queue.stopping = true;
   clearTimeout(queue.timer);
-  return Promise.allSettled([queue.running, queue.cleanup?.task, queue.reconciliation?.task, ...queue.active.keys()]);
+  return Promise.allSettled([queue.running, queue.follow?.task, queue.cleanup?.task, queue.reconciliation?.task, ...queue.active.keys()]);
 }
 
 // Wake on changes and deadlines so an idle Neon compute can suspend.
@@ -95,6 +98,15 @@ async function scan() {
     delay = await recoverStaleDeliveries();
     const free = 4 - queue.active.size;
     if (queue.stopping) return;
+    const follow = queue.follow ? undefined : await nextFollow();
+    if (queue.stopping) return;
+    if (follow) {
+      const task = checkFollow(follow).catch(backOffAfterError).finally(() => {
+        queue.follow = undefined;
+        wake();
+      });
+      queue.follow = { task, startedAt: Date.now() };
+    }
     const cleanup = queue.cleanup ? undefined : await nextR2Cleanup();
     if (queue.stopping) return;
     const reconciliation = queue.reconciliation ? undefined : await nextInstagramReconciliation();

@@ -1,5 +1,7 @@
+import { eq } from "drizzle-orm";
+import { accounts } from "./schema";
 import { z } from "zod";
-import { type Flow, type FlowNode, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
+import { type Flow, type FlowNode, followCheckLimit, profilePrompt, matchRule, nextNode, renderMessage, validateFlow } from "./flow";
 import { activeCandidates } from "./flow-candidates";
 import { listFlows } from "./flow-store";
 import { db } from "./db";
@@ -17,11 +19,12 @@ export const scenarioSchema = z.strictObject({
 
 export type Scenario = z.infer<typeof scenarioSchema>;
 
-function trace(flow: Flow, events: Scenario["events"] = []) {
+function trace(flow: Flow, handle: string, events: Scenario["events"] = []) {
   const steps: { nodeId: string; type: string; text: string; minute: number; note?: string }[] = [];
   let minute = 0;
   let expiresAt = 7 * 24 * 60;
   let linkSent = false;
+  let checks = 0;
   const prompted = new Set<string>();
   function step(nodeId: string, type: string, text: string, note?: string) {
     steps.push({ nodeId, type, text, minute, note });
@@ -67,15 +70,20 @@ function trace(flow: Flow, events: Scenario["events"] = []) {
       step(id, "reply", "Qualifying reply received.");
       waiting = advance(nextNode(flow, id, "reply"));
     } else if (waiting.type === "follow" && event.type === "follow") {
+      if (++checks > followCheckLimit) {
+        step(id, "skip", "Follow check limit reached.");
+        continue;
+      }
       const target = nextNode(flow, id, event.state);
       if (waiting.strict && event.state !== "yes") {
         if (event.state === "no" && !prompted.has(id) && target?.type === "message") {
-          step(target.id, "dm", renderMessage(target));
+          step(target.id, "dm", profilePrompt(target.text, handle));
           prompted.add(id);
         }
         step(id, "wait", (event.state === "no" ? "Not following." : "Follow status unknown.") + " Waiting for verification.");
       } else {
         step(id, "follow", "Follow check returned " + event.state + ".");
+        checks = 0;
         waiting = advance(target);
       }
     } else {
@@ -109,10 +117,11 @@ export async function simulateFlow(accountId: string, scenario: Scenario, draft?
       : winner?.flow.scope.type === "media" && item.flow.scope.type === "profile"
       ? "Media match takes priority." : "Newer match takes priority.",
   }));
+  const [account] = await db.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, accountId));
   return {
     simulated: true,
     winner: winner ? { id: winner.id, versionId: winner.versionId, scope: winner.flow.scope.type } : null,
     skipped,
-    steps: winner ? trace(winner.flow, scenario.events) : [],
+    steps: winner ? trace(winner.flow, account?.name ?? "", scenario.events) : [],
   };
 }

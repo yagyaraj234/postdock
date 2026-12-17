@@ -51,12 +51,13 @@ export async function receive(tx: FlowTransaction, accountId: string, profileId:
   const targets = candidates.flatMap(({ run, flow }) => {
     const early = run.status === "queued";
     const next = early ? nextNode(flow, run.nodeId, "next") : flow.nodes.find(n => n.id === run.nodeId);
-    const waitId = next?.type === "wait" ? next.id : null;
+    const check = early ? run.state.promptFor : next?.type === "follow" ? next.id : null;
+    const waitId = typeof check === "string" ? check : next?.type === "wait" ? next.id : null;
     if (!waitId || typeof run.state.sentAt !== "number" || run.state.sentAt > timestamp) return [];
     const match = sent.find(post => post.runId === run.id && (!postback || postback.payload === "flow:" + post.id)
       && (!quoted || quoted === post.remoteId || (early && !knownQuote))
       && (early ? post.status === "sending" && post.nodeId === run.nodeId
-        : post.status === "published" && nextNode(flow, post.nodeId!, "next")?.id === waitId));
+        : post.status === "published" && (check ? post.id === run.state.sentPost : nextNode(flow, post.nodeId!, "next")?.id === waitId)));
     return match ? [{ run, flow, waitId, early, postId: match.id }] : [];
   });
   if (targets.length !== 1) return;

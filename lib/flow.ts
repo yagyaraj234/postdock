@@ -56,6 +56,13 @@ export function renderMessage(node: Extract<FlowNode, { type: "message" }>) {
   return [node.text, ...(node.links ?? []).map(({ label, url }) => label + ": " + url)].join("\n");
 }
 
+export const followCheckLimit = 4;
+
+export function profilePrompt(text: string, handle: string) {
+  if (!/^@[a-z0-9._]{1,30}$/i.test(handle)) return text;
+  return text + "\nProfile: https://www.instagram.com/" + handle.slice(1) + "/";
+}
+
 export function previewOpener(flow: Flow) {
   const entry = flow.nodes.find((node) => node.id === flow.entry);
   return { dm: entry?.type === "message" ? renderMessage(entry) : null, publicReplies: flow.publicReplies ?? [] };
@@ -131,6 +138,9 @@ export function validateFlow(flow: Flow, accountId: string) {
     const no = nextNode(flow, node.id, "no");
     if (!no || no.type === "end") continue;
     const after = nextNode(flow, no.id, "next");
+    // Account handles can change between publication and delivery.
+    if (no.type === "message" && profilePrompt(no.text, "@" + "a".repeat(30)).length > 1000)
+      issues.push({ nodeId: no.id, message: "Keep the prompt including the profile link within 1000 characters." });
     if (no.type !== "message" || no.links?.length || containsLink.test(no.text)
       || (after && after.type !== "end") || nextNode(flow, node.id, "yes")?.id === no.id)
       issues.push({ nodeId: node.id, message: "Use only one plain text prompt on the no exit." });

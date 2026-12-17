@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { flowSchema, legacyFlow, previewOpener, sampleFlow, validateFlow } from "../../lib/flow";
+import { flowCommand, manageFlow } from "../../lib/flow-store";
 import { db } from "../../lib/db";
 import { z } from "zod";
 import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp-oauth";
@@ -127,6 +128,12 @@ export async function POST(req: Request) {
       if (issue) throw new InputError([issue.nodeId, issue.message].filter(Boolean).join(" — "));
       return previewOpener(flow);
     },
+  );
+  if (manageReplies) tool(
+    "manage_flow",
+    "List, save, publish, pause or resume Instagram flows for one account. For save supply name, draft and a fresh requestId UUID for creation or id and revision for edits. Use id and revision to pause. Publish or resume only with explicit approval. Publishing a paused flow keeps it paused.",
+    flowCommand.extend({ accountId }),
+    manageFlow,
   );
   const canSchedule = scope === "schedule" || scope === "full";
   if (canSchedule) tool(

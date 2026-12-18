@@ -11,12 +11,14 @@ export default function ({ open, login, navigate, connect, click, pick, call, st
       await login(page);
       await navigate(page, "Automations");
       await click(page, "New flow");
+      await click(page, "Guided");
       await page.getByLabel("Flow name").fill("Ad offer");
       await pick(page, "Target scope", "Instagram ad");
       await pick(page, "Ad creative", "Ad 30301 · Post 30377");
       await pick(page, "Ad event", "Click-to-DM referral");
       await page.getByRole("switch", { name: "Report consented replies" }).click();
       await click(page, "Visual");
+      await click(page, "Preview");
       await page.getByLabel("Sample ad referral").fill("Offer");
       await click(page, "Simulate ad");
       await page.getByText("Winner · draft (ad)").waitFor();

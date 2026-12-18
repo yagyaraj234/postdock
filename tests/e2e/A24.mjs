@@ -8,9 +8,10 @@ export default function ({ open, login, navigate, connect, click, pick, call, ev
     await login(page);
     await navigate(page, "Automations");
     await click(page, "New flow");
+    await click(page, "Trigger");
     await page.getByLabel("Flow name").fill("Paths");
     await page.getByLabel("Post ID", { exact: true }).fill("10177");
-    await click(page, "Visual");
+    await click(page, "Close panel");
     await click(page, "Step list");
     await click(page, "Add delay");
     await page.getByLabel("Delay in minutes").fill("8");
@@ -107,6 +108,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, ev
     await login(page);
     await navigate(page, "Automations");
     await click(page, "Edit Question");
+    await click(page, "Preview");
     const simulator = page.getByLabel("Conversation simulator");
     await simulator.getByLabel("Sample comment").fill("jobs");
     await click(simulator, "Simulate comment");

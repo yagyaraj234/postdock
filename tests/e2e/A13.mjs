@@ -113,9 +113,11 @@ export default function({ open, login, navigate, click, field, pick, connect, ca
     await login(page);
     await navigate(page, "Automations");
     await click(page, "New flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Upcoming offer");
     await pick(page, "Target scope", "Upcoming post");
     await click(page, "Visual");
+    await click(page, "Preview");
     await page.getByRole("region", { name: "Phone preview" }).getByText("Upcoming post").waitFor();
     await click(page, "Guided");
     await click(page, "Save draft");
@@ -156,6 +158,8 @@ export default function({ open, login, navigate, click, field, pick, connect, ca
   test("A13 reselecting a resumed version authorizes it again after a stale draft warning", async t => {
     const active = await offer();
     const page = await editAttached(t, active);
+    // Load the attached version before pausing it so the picker holds the original selection.
+    await page.getByText(/Visit https:\/\/example.test\/jobs/).waitFor();
     const { accountId, id, revision } = active;
     const { flows: [paused] } = await call("manage_flow", { accountId, id, revision, action: "pause" });
     await call("manage_flow", { accountId, id, revision: paused.revision, action: "resume" });

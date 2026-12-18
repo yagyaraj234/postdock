@@ -74,9 +74,10 @@ export default function ({ connect, open, login, navigate, click, pick, call, we
     await login(page);
     await navigate(page, "Automations");
     await click(page, "New flow");
+    await click(page, "Trigger");
     await page.getByLabel("Flow name").fill("Survey");
     await page.getByLabel("Post ID", { exact: true }).fill("10177");
-    await click(page, "Visual");
+    await click(page, "Close panel");
     await click(page, "Add question");
     await pick(page, "Audience field", "role");
     await page.getByLabel("Purpose").fill("Choose jobs");

@@ -33,6 +33,15 @@ test("legacy rule and direct flow preview the same private and public replies", 
   }), expected);
 });
 
+test("flow preview accepts 15 public reply variations and rejects a sixteenth", async () => {
+  const { id: accountId } = await profile();
+  const preview = (publicReplies: string[]) =>
+    call("preview_flow", { accountId, flow: { ...direct(accountId), publicReplies } });
+  const replies = Array.from({ length: 15 }, (_, i) => `Reply ${i + 1}`);
+  assert.deepEqual((await preview(replies)).publicReplies, replies);
+  await assert.rejects(preview([...replies, "Reply 16"]), /publicReplies/);
+});
+
 test("a scoped preview rejects another profile without editing saved rules", async () => {
   const { id: accountId } = await profile();
   const { id: other } = await profile("102");

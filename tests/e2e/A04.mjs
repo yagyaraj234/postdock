@@ -33,6 +33,7 @@ export default function({ open, login, navigate, click, connect, call, event, we
     await navigate(page, "Automations");
     await page.setViewportSize({ width: 360, height: 800 });
     await click(page, "Edit Example");
+    await page.getByRole("button", { name: "Preview", exact: true }).press("Enter");
     const simulator = page.getByRole("region", { name: "Conversation simulator" });
     await simulator.waitFor({ timeout: 4000 });
     await simulator.getByLabel("Sample comment").fill("jobs");

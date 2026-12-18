@@ -3074,9 +3074,70 @@ test("Instagram rules match multiple keywords once and let owners explicitly cho
   assert.deepEqual(sent().find(({ recipient }) => recipient.comment_id === "939").message, { text: dm });
 });
 
+test("A06 published Reel graph sends one public variation and follows the inserted step on replay", async (t) => {
+  const [a, b] = await instagramPair();
+  await call("save_rule", {
+    accountId: b.id, requestId: randomUUID(), mediaId: "10177", keyword: "link",
+    dm: "Other account", reply: "Other reply", enabled: true,
+  });
+  const page = await open(t);
+  await login(page);
+  await navigate(page, "Automations");
+  await pick(page, "Flow profile", /101/);
+  await click(page, "New flow");
+  await page.getByLabel("Flow name").fill("Reel jobs");
+  await click(page, "Edit trigger");
+  await click(page, "Browse recent posts and Reels");
+  await pick(page, "Recent Instagram media", /New Reel.*10177/);
+  await pick(page, "Comment trigger", "Keywords");
+  await page.getByRole("textbox", { name: "Keywords", exact: true }).fill("link");
+  await click(page, "Settings");
+  const defaults = await page.getByRole("textbox", { name: /^Public reply \d+$/ })
+    .evaluateAll(fields => fields.map(field => field.value));
+  assert.equal(defaults.length, 3);
+  await click(page, "Close panel");
+  await click(page, "Insert between response (reply) and offer");
+  await click(page, "Insert message");
+  await page.getByLabel("Message text").fill("Here are the openings.");
+  await click(page, "Save draft");
+  await click(page, "Publish");
+  await page.getByText("Active for new comments").waitFor();
+  const { flows: [saved] } = await call("manage_flow", { action: "list", accountId: a.id });
+  assert.equal(saved.enabled, true);
+  assert.deepEqual(saved.active.scope, { type: "media", mediaId: "10177" });
+  assert.deepEqual(saved.active.publicReplies, defaults);
+
+  const payload = event(a, { id: "962" }, { id: "963", text: "No match" }, { id: "964", media: { id: "10179" } });
+  assert.equal((await webhook(payload, "{}")).status, 403);
+  assert.deepEqual(await call("list_posts"), []);
+  for (const result of await Promise.all([webhook(payload), webhook(payload)])) assert.ok(result.ok);
+  const published = () => call("list_posts", { status: "published" });
+  await eventually(async () => (await published()).length === 2);
+  const opener = (await published()).find(post => post.kind === "private");
+  const sends = () => deliveries().filter(d => d.account);
+  const [dm, reply] = sends();
+  assert.deepEqual(dm.recipient, { comment_id: "962" });
+  assert.equal(dm.message.text, "Reply to get the link.");
+  assert.ok(reply.path.endsWith("/962/replies"));
+  assert.ok(defaults.includes(reply.message));
+
+  const response = JSON.stringify({ object: "instagram", entry: [{ id: a.externalId, messaging: [{
+    sender: { id: "44" }, recipient: { id: a.externalId }, timestamp: Date.now(),
+    postback: { mid: "accept", payload: "flow:" + opener.id },
+  }] }] });
+  for (const result of await Promise.all([webhook(response), webhook(response)])) assert.ok(result.ok);
+  await eventually(async () => (await published()).length === 4);
+  assert.equal((await call("list_posts")).length, 4);
+  assert.deepEqual(sends().map(d => d.account), ["101", "101", "101", "101"]);
+  const followUps = sends().slice(2);
+  assert.ok(followUps.every(d => d.recipient.id === "44"));
+  assert.equal(followUps[0].message.text, "Here are the openings.");
+  assert.match(followUps[1].message.text, /^Here is the link\.\nOpen: /);
+});
+
 test("Instagram public reply variations can be edited or removed from the dashboard", async (t) => {
   const a = await connect("instagram");
-  const publicReplies = ["Take a look at your DMs", "Just sent it over"];
+  const publicReplies = ["Take a look at your DMs", "Just sent it over.\nCheck your inbox!"];
   const input = {
     accountId: a.id, postId: "10177", keyword: "Link", dm: "https://example.test/jobs", enabled: true,
   };
@@ -3093,7 +3154,8 @@ test("Instagram public reply variations can be edited or removed from the dashbo
   const first = page.getByRole("textbox", { name: "Public reply 1" });
   assert.equal(await first.inputValue(), publicReplies[0]);
   await click(page, "Remove reply 1");
-  assert.equal(await first.inputValue(), publicReplies[1]);
+  assert.equal(await first.evaluate(el => el.type), "text");
+  assert.equal(await first.inputValue(), "Just sent it over. Check your inbox!");
   await click(page, "Add reply");
   await page.getByRole("textbox", { name: "Public reply 2" }).fill("All done, go take a look!");
   await click(page, "Save rule");

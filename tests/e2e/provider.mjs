@@ -200,16 +200,24 @@ globalThis.fetch = async (input, options = {}) => {
     }
     if (path.endsWith("/media")) {
       const user = path.split("/").at(-2);
-      return json({
-        data: [
-          {
-            id: user + "77",
-            caption: "New Reel",
-            permalink: "https://www.instagram.com/reel/example" + user + "/",
-            timestamp: "2026-11-30T12:00:00Z",
-          },
-        ],
-      });
+      const reel = {
+        id: user + "77",
+        caption: "New Reel",
+        permalink: "https://www.instagram.com/reel/example" + user + "/",
+        timestamp: "2026-11-30T12:00:00Z",
+      };
+      if (!url.searchParams.get("fields")?.split(",").includes("thumbnail_url")) return json({ data: [reel] });
+      return json({ data: [
+        { ...reel, media_type: "VIDEO", thumbnail_url: "https://cdn.example.test/reel-cover.jpg" },
+        {
+          id: user + "79",
+          caption: "Photo post",
+          permalink: "https://www.instagram.com/p/photo" + user + "/",
+          timestamp: "2026-11-29T12:00:00Z",
+          media_type: "IMAGE",
+          media_url: "https://cdn.example.test/post-cover.jpg",
+        },
+      ] });
     }
     if (path.endsWith("/replies") || path.endsWith("/messages")) {
       const account = auth.endsWith("-202") ? "202" : "101";

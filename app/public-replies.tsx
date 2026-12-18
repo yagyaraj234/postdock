@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { publicReplyLimit } from "../lib/channels";
 
 export function readPublicReplies(form: FormData) {
@@ -12,19 +12,28 @@ export function readPublicReplies(form: FormData) {
 
 export function PublicRepliesFields({ replies }: { replies?: string[] }) {
   const [values, setValues] = useState(replies?.length ? replies : [""]);
+  return <ReplyInputs values={values} onChange={setValues} addLabel="Add reply" />;
+}
+
+export function ReplyInputs({ values, onChange, addLabel }: {
+  values: string[]; onChange: (values: string[]) => void; addLabel: string;
+}) {
   const addReply = useRef<HTMLButtonElement>(null);
   return (
-    <fieldset className="grid gap-2">
-      <legend className="mb-2 text-sm font-medium">Public replies</legend>
+    <fieldset className="grid min-w-0 gap-2">
+      <legend className="mb-2 text-sm font-medium">Public replies · {values.length}/{publicReplyLimit}</legend>
       {values.map((value, index) => (
-        <div key={index} className="flex items-start gap-2">
-          <Textarea
-            name="reply"
+        <div key={index} className="flex items-center gap-2">
+          {/* Preserve existing multiline replies on form submissions until the user edits them. */}
+          {/[\r\n]/.test(value) && <input type="hidden" name="reply" value={value} />}
+          <Input
+            id={"reply-" + index}
+            name={/[\r\n]/.test(value) ? undefined : "reply"}
             aria-label={`Public reply ${index + 1}`}
             placeholder="Take a look at your DMs"
             maxLength={1000}
-            value={value}
-            onChange={(event) => setValues(values.map((reply, i) => i === index ? event.target.value : reply))}
+            value={value.replace(/\r\n?|\n/g, " ")}
+            onChange={(event) => onChange(values.map((reply, i) => i === index ? event.target.value : reply))}
           />
           <Button
             type="button"
@@ -32,7 +41,7 @@ export function PublicRepliesFields({ replies }: { replies?: string[] }) {
             variant="ghost"
             aria-label={`Remove reply ${index + 1}`}
             onClick={() => {
-              setValues(values.filter((_, i) => i !== index));
+              onChange(values.filter((_, i) => i !== index));
               requestAnimationFrame(() => addReply.current?.focus());
             }}
           >
@@ -47,11 +56,11 @@ export function PublicRepliesFields({ replies }: { replies?: string[] }) {
         className="justify-self-start"
         ref={addReply}
         disabled={values.length >= publicReplyLimit}
-        onClick={() => setValues([...values, ""])}
+        onClick={() => onChange([...values, ""])}
       >
-        <Plus /> Add reply
+        <Plus /> {addLabel}
       </Button>
-      <small>Postdock picks one reply per comment. When a private message is configured, the reply waits for its delivery receipt.</small>
+      <small>One reply per comment, up to 1,000 characters each. If you send a DM, the public reply waits for its delivery receipt.</small>
     </fieldset>
   );
 }

@@ -41,7 +41,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
   const [items, setItems] = useState<StoredFlow[]>([]);
   const [posts, setPosts] = useState<Record<string, FlowPost>>({});
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState<StoredFlow | "new" | "direct">();
+  const [editing, setEditing] = useState<{ accountId: string; initial?: StoredFlow; preset?: "direct" | "conversation" }>();
   const [dialog, setDialog] = useState<{ item: StoredFlow; action: "review" | "copy"; requestId?: string }>();
   const [busy, setBusy] = useState(false);
   const [destinationId, setDestinationId] = useState("");
@@ -110,7 +110,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
     return [{ item, owner, state, target, draftTarget, post }];
   }).sort((a, b) => sort === "name" ? a.item.name.localeCompare(b.item.name) :
     b.item.lastActivity.getTime() - a.item.lastActivity.getTime());
-  const editorAccount = typeof editing === "object" ? accounts.find(a => a.id === editing.accountId) : account;
+  const editorAccount = accounts.find(a => a.id === editing?.accountId);
 
   return (
     <section aria-label="Conversation flows" className="border-b">
@@ -123,8 +123,8 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
             {accounts.map(a => <AccountOption key={a.id} account={a} />)}
           </SelectContent>
         </Select>
-        <Button disabled={!account} onClick={() => setEditing("new")}>New flow</Button>
-        <Button disabled={!account} variant="outline" onClick={() => setEditing("direct")}>New direct flow</Button>
+        <Button disabled={!account} onClick={() => account && setEditing({ accountId: account.id })}>New flow</Button>
+        <Button disabled={!account} variant="outline" onClick={() => account && setEditing({ accountId: account.id, preset: "direct" })}>New direct flow</Button>
         {account && <PrivateAudience key={account.id} account={account} />}
         {account && <FlowFaq key={"faq:" + account.id} account={account} />}
         {account && <FlowPacing key={"pacing:" + account.id} account={account} />}
@@ -174,7 +174,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
           {!item.archivedAt && <>
             {owner.instagramCapabilities?.textOpener === "Simulated" &&
               <FlowRecovery key={item.revision} item={item} profile={owner.name} />}
-            <Button className="max-w-full" disabled={busy} variant="outline" onClick={() => setEditing(item)}>
+            <Button className="max-w-full" disabled={busy} variant="outline" onClick={() => setEditing({ accountId: item.accountId, initial: item })}>
               <span className="truncate">Edit {item.name}</span>
             </Button>
             <Button disabled={busy} variant="outline" aria-label={"Copy " + item.name} onClick={() => {
@@ -225,8 +225,8 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
           {error && <p role="alert">{error}</p>}
         </DialogContent>
       </Dialog>}
-      {editing && editorAccount && <FlowEditor key={editorAccount.id} account={editorAccount} initial={typeof editing === "object" ? editing : undefined}
-        preset={editing === "direct" ? "direct" : "conversation"} onClose={() => setEditing(undefined)}
+      {editing && editorAccount && <FlowEditor key={editorAccount.id} account={editorAccount} initial={editing.initial}
+        preset={editing.preset} onClose={() => setEditing(undefined)}
         onSaved={save} />}
     </section>
   );

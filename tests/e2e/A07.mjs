@@ -10,6 +10,38 @@ export default function ({ open, login, navigate, connect, click, pick, call, se
     return saved;
   }
 
+  test("A07 browser history preserves the open draft and its original profile", async t => {
+    const a = await connect("instagram");
+    const b = await connect("instagram", { token: secret() + "-202", externalId: "202" });
+    const page = await open(t);
+    await login(page);
+    await navigate(page, "Automations");
+    await pick(page, "Flow profile", /101$/);
+    await pick(page, "Flow profile", /202$/);
+    await click(page, "New flow");
+    const name = page.getByLabel("Flow name");
+    await name.fill("Bangalore links");
+    await click(page, "Trigger");
+    const post = page.getByLabel("Post ID", { exact: true });
+    await post.fill("20277");
+
+    const filter = page.locator('[aria-label="Flow profile"]');
+    await page.goBack();
+    await filter.getByText(/· 101$/).waitFor();
+    assert.equal(await name.inputValue(), "Bangalore links");
+    assert.equal(await post.inputValue(), "20277");
+    await page.getByRole("dialog").getByText(/· 202$/).waitFor();
+    await page.goForward();
+    await filter.getByText(/· 202$/).waitFor();
+    await click(page, "Save draft");
+    await page.getByText("Saved · revision 1", { exact: true }).waitFor();
+    const drafts = async accountId => (await call("manage_flow", { action: "list", accountId })).flows;
+    assert.equal((await drafts(a.id)).length, 0);
+    const [saved] = await drafts(b.id);
+    assert.equal(saved.name, "Bangalore links");
+    assert.deepEqual(saved.draft.scope, { type: "media", mediaId: "20277" });
+  });
+
   test("A07 combined filters survive clear, Back and reload with the correct permalink", async t => {
     const account = await connect("instagram");
     await save(account.id, "Hiring");

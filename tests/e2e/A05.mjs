@@ -11,6 +11,14 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     return page;
   }
 
+  const replies = page => page.getByRole("textbox", { name: /^Public reply \d+$/ });
+  async function checkDefaults(page) {
+    const fields = await replies(page).evaluateAll(inputs => inputs.map(el => [el.type, el.value]));
+    assert.equal(fields.length, 3);
+    assert.ok(fields.every(([type, value]) => type === "text" && value.trim()));
+    assert.equal(new Set(fields.map(([, value]) => value.trim())).size, 3);
+  }
+
   test("A05 guided opener edits preserve locked visual paths and positions", async (t) => {
     const { id: accountId } = await connect("instagram");
     const draft = {
@@ -36,7 +44,9 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     await call("manage_flow", { action: "save", requestId: randomUUID(), accountId, name: "Welcome", draft });
     const page = await dashboard(t);
     await click(page, "Edit Welcome");
+    await click(page, "Guided");
     await page.getByText(/custom paths.*locked/i).waitFor();
+    assert.equal(await replies(page).count(), 0);
     await page.getByLabel("Opening DM", { exact: true }).fill("Reply with Jobs");
     await click(page, "Save draft");
     await page.getByText("Saved · revision 2", { exact: true }).waitFor();
@@ -50,6 +60,7 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     const { id: accountId } = await connect("instagram");
     const page = await dashboard(t);
     await click(page, "New flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Review");
     const post = page.getByLabel("Post ID", { exact: true });
     await post.fill("9988");
@@ -73,12 +84,14 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     await page.setViewportSize({ width: 360, height: 820 });
     const enter = name => page.getByRole("button", { name, exact: true }).press("Enter");
     await enter("New flow");
+    await enter("Guided");
     await page.getByLabel("Flow name").fill("City jobs");
     await page.getByLabel("Post ID", { exact: true }).fill("10177");
     await page.getByLabel("Offer message link 1 label").fill("Hyderabad");
     await page.getByLabel("Offer message link 1 URL").fill("https://jobs.example.test/hyd");
     await enter("Visual");
     await page.getByRole("region", { name: "Visual editor" }).waitFor();
+    await enter("Preview");
     const preview = page.getByRole("region", { name: "Phone preview" });
     const text = await preview.innerText();
     assert.ok(text.includes(account.name));
@@ -89,6 +102,7 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     await page.getByText("Saved · revision 1", { exact: true }).waitFor();
     await page.reload();
     await enter("Edit City jobs");
+    await enter("Preview");
     assert.equal(await preview.innerText(), text);
     assert.ok(await page.getByRole("dialog").evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.equal(deliveries().filter(row => row.recipient).length, 0);
@@ -98,6 +112,7 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     const { id: accountId } = await connect("instagram");
     const page = await dashboard(t);
     await click(page, "New flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Verified");
     await page.getByLabel("Post ID", { exact: true }).fill("10177");
     await page.getByLabel("Offer message link 1 URL").fill("https://jobs.example.test/hyd");
@@ -123,13 +138,14 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     const { id: accountId } = await connect("instagram");
     const page = await dashboard(t);
     await click(page, "New direct flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Direct");
     await pick(page, "Target scope", "All posts and Reels");
     await pick(page, "Comment trigger", "Keywords");
     await page.getByRole("textbox", { name: "Keywords", exact: true }).fill("jobs\nlinks");
-    await click(page, "Add public reply");
+    await checkDefaults(page);
+    await click(page, "Remove reply 3");
     await page.getByLabel("Public reply 1").fill("See DMs");
-    await click(page, "Add public reply");
     await page.getByLabel("Public reply 2").fill("Sent");
     await click(page, "Add link");
     await page.getByLabel("Opening DM link 1 label").fill("Jobs");
@@ -144,10 +160,61 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     assert.deepEqual(draft.nodes[0].links, [{ label: "Jobs", url: "https://jobs.example.test" }]);
   });
 
+  test("A05 Visual starts with three public replies and Guided reopens all fifteen edits", async t => {
+    await connect("instagram");
+    const page = await dashboard(t);
+    await click(page, "New flow");
+    await page.getByLabel("Flow name").fill("Reply variations");
+    await click(page, "Settings");
+    await checkDefaults(page);
+    const add = page.getByRole("button", { name: "Add public reply", exact: true });
+    const values = Array.from({ length: 15 }, (_, i) => "Thanks for commenting " + (i + 1));
+    for (const [i, text] of values.entries()) {
+      if (i >= 3) await add.click();
+      await replies(page).nth(i).fill(text);
+    }
+    assert.equal(await add.isDisabled(), true);
+    await click(page, "Save draft");
+    await page.getByText("Saved · revision 1", { exact: true }).waitFor();
+    await page.reload();
+    await click(page, "Edit Reply variations");
+    await click(page, "Guided");
+    assert.deepEqual(await replies(page).evaluateAll(inputs => inputs.map(el => el.value)), values);
+    await click(page, "Remove reply 1");
+    assert.equal(await replies(page).first().inputValue(), values[1]);
+    assert.equal(await add.isEnabled(), true);
+  });
+
+  test("A05 only untouched reply presets follow scope changes and removed replies stay removed", async t => {
+    await connect("instagram");
+    const page = await dashboard(t);
+    await click(page, "New direct flow");
+    await click(page, "Guided");
+    await page.getByLabel("Flow name").fill("DM only");
+    await pick(page, "Target scope", "Incoming DM");
+    assert.equal(await replies(page).count(), 0);
+    await pick(page, "Target scope", "One post or Reel");
+    await checkDefaults(page);
+    await replies(page).first().fill("Custom reply");
+    await pick(page, "Target scope", "Incoming DM");
+    assert.equal(await replies(page).first().inputValue(), "Custom reply");
+    for (let i = 3; i > 0; i--) await click(page, "Remove reply " + i);
+    await pick(page, "Target scope", "One post or Reel");
+    await page.getByLabel("Post ID", { exact: true }).fill("10177");
+    assert.equal(await replies(page).count(), 0);
+    await click(page, "Save draft");
+    await page.getByText("Saved · revision 1", { exact: true }).waitFor();
+    await page.reload();
+    await click(page, "Edit DM only");
+    await click(page, "Guided");
+    assert.equal(await replies(page).count(), 0);
+  });
+
   test("A05 pause and resume target the published version while edits stay private", async t => {
     const account = await connect("instagram");
     const page = await dashboard(t);
     await click(page, "New flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Offer");
     await page.getByLabel("Post ID", { exact: true }).fill(account.externalId + "77");
     await click(page, "Save draft");
@@ -182,6 +249,7 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     await connect("instagram");
     const page = await dashboard(t);
     await click(page, "New flow");
+    await page.getByRole("button", { name: "Trigger", exact: true }).press("Enter");
     const scope = page.getByRole("combobox", { name: "Target scope" });
     await scope.press("Enter");
     const focused = name => eventually(() => page.getByRole("option", { name })
@@ -205,6 +273,7 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     const page = await dashboard(t);
     await click(page, "New flow");
     await page.getByLabel("Flow name").fill("Jobs");
+    await click(page, "Trigger");
     await page.getByLabel("Post ID", { exact: true }).fill("10177");
     await pick(page, "Comment trigger", "Keywords");
     const input = page.getByRole("textbox", { name: "Keywords" });
@@ -221,7 +290,9 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     const page = await dashboard(t);
     await click(page, "New flow");
     await page.getByLabel("Flow name").fill("Jobs");
+    await click(page, "Trigger");
     await page.getByLabel("Post ID", { exact: true }).fill("10177");
+    await click(page, "Settings");
     await page.getByRole("switch", { name: "Unclicked link reminder" }).click();
     await page.getByLabel("Unclicked link reminder text").fill("Still looking?");
     const delay = page.getByLabel("Unclicked link delay in minutes");
@@ -237,10 +308,9 @@ export default function ({ open, login, navigate, connect, click, call, deliveri
     await connect("instagram");
     const page = await dashboard(t);
     await click(page, "New flow");
+    await click(page, "Guided");
     await page.getByLabel("Opening DM", { exact: true }).fill("Send me a reply");
-    await click(page, "Add public reply");
     await page.getByLabel("Public reply 1").fill("See DMs");
-    await click(page, "Add public reply");
     await page.getByLabel("Public reply 2").fill("Sent");
     const text = await page.getByRole("region", { name: "Phone preview" }).innerText();
     assert.match(text, /Send me a reply.*One possible public reply.*See DMs.*Recipient replies/s);

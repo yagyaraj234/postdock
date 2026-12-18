@@ -1,9 +1,12 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
-import { VariationEditor } from "./flow-variation";
-import { RichMessage } from "./flow-rich";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import type { Viewport } from "@xyflow/react";
+import type { EditorPanel } from "./flow-canvas";
+import { MessageFields } from "./flow-message-fields";
+import { ListChecks, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -13,16 +16,20 @@ import { personalize } from "../lib/flow-variation";
 import { variants, questionPrompt, flowSchema, inboxTarget, nextNode, postPath, renderMessage, sampleFlow, validateFlow, validFlowLink, type Flow } from "../lib/flow";
 import type { StoredFlow } from "../lib/flow-store";
 import type { Account } from "../lib/schema";
-import { publicReplyLimit } from "../lib/channels";
-import { FlowTarget, scopeLabel } from "./flow-target";
+import { ReplyInputs } from "./public-replies";
+import { FlowTarget, PostCover, scopeLabel, useFlowMedia, type FlowPost } from "./flow-target";
 import { branchLabel } from "./flow-branches";
 import { FlowPublic } from "./flow-public";
 import { manageFlow } from "./flow-actions";
 
-const FlowSimulator = dynamic(() => import("./flow-simulator"));
-const FlowCanvas = dynamic(() => import("./flow-canvas"));
+const FlowSimulator = dynamic(() => import("./flow-simulator"), {
+  loading: () => <p role="status">Loading simulator…</p>,
+});
+const FlowCanvas = dynamic(() => import("./flow-canvas"), {
+  loading: () => <p className="p-4" role="status">Loading canvas…</p>,
+});
 
-function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
+function PhonePreview({ account, flow, post }: { account: Account; flow: Flow; post?: FlowPost }) {
   const path: Flow["nodes"] = [];
   let step = flow.nodes.find(n => n.id === flow.entry);
   while (step && !path.includes(step) && step.type !== "end") {
@@ -45,6 +52,7 @@ function PhonePreview({ account, flow }: { account: Account; flow: Flow }) {
       <h3 className="border-b pb-2 text-center font-medium">{account.name}
         <small className="block">{scopeLabel(flow.scope)}</small>
       </h3>
+      <PostCover post={post} />
       {opening}
       {!!flow.publicReplies?.length && <small>
         {flow.publicReplies.length > 1 ? "One possible public reply" : "Public reply"} · {flow.publicReplies[0]}
@@ -92,26 +100,7 @@ function Reminders({ flow, update }: Fields) {
   );
 }
 
-function PublicReplies({ flow, update }: Fields) {
-  const replies = flow.publicReplies ?? [];
-  const set = (publicReplies: string[]) => update({ ...flow, publicReplies });
-  return (
-    <div className="grid gap-2">
-      <h3 className="font-medium">Public replies · {replies.length}/{publicReplyLimit}</h3>
-      {replies.map((reply, index) => (
-        <div key={index} className="flex gap-2">
-          <Textarea id={"reply-" + index} aria-label={"Public reply " + (index + 1)} value={reply} maxLength={1000}
-            onChange={e => set(replies.map((r, i) => i === index ? e.target.value : r))} />
-          <Button variant="ghost" aria-label={"Remove reply " + (index + 1)}
-            onClick={() => set(replies.filter((_, i) => i !== index))}>Remove</Button>
-        </div>
-      ))}
-      <Button variant="outline" className="justify-self-start" disabled={replies.length >= publicReplyLimit}
-        onClick={() => set([...replies, ""])}>Add public reply</Button>
-      <small>One variation per comment. Up to 1000 characters each.</small>
-    </div>
-  );
-}
+const defaultReplies = ["Check your DMs!", "Just sent you a message.", "Thanks! Take a look in your inbox."];
 
 function Guided({ flow, update, showVisual }: Fields & { showVisual: () => void }) {
   const simple = flow.entry === "open" && flow.nodes.length === 3 && flow.edges.length === 2 &&
@@ -139,44 +128,8 @@ function Guided({ flow, update, showVisual }: Fields & { showVisual: () => void 
         </p>}
       {flow.nodes.map(node => {
         if (node.type !== "message") return null;
-        const label = node.id === flow.entry ? "Opening DM" : node.id === "offer" ? "Offer message" :
-          node.id === "prompt" ? "Follow prompt" : node.id;
-        const patch = (changes: Partial<typeof node>) =>
-          update({ ...flow, nodes: flow.nodes.map(n => n === node ? { ...node, ...changes } : n) });
-        const links = node.links ?? [];
-        const prompt = flow.nodes.some(n => n.type === "follow" && n.strict && nextNode(flow, n.id, "no") === node);
-        return (
-          <fieldset key={node.id} className="grid min-w-0 gap-2">
-            <label>{label}
-              <Textarea id={"message-" + node.id} aria-label={label} value={node.text} maxLength={1000}
-                onChange={e => patch({ text: e.target.value })} />
-            </label>
-            <small>{renderMessage(node).length}/1000 characters including links</small>
-            <VariationEditor node={node} patch={patch} />
-            {!prompt && node.id !== flow.entry && <RichMessage accountId={flow.accountId} node={node} patch={patch} />}
-            {links.map((link, index) => (
-              <div key={index} className="grid min-w-0 gap-2 sm:grid-cols-[1fr_2fr]">
-                <label>Link {index + 1} label
-                  <Input id={"label-" + node.id + "-" + index} aria-label={label + " link " + (index + 1) + " label"}
-                    value={link.label} maxLength={80}
-                    onChange={e => patch({ links: links.map(l => l === link ? { ...l, label: e.target.value } : l) })} />
-                </label>
-                <label>Link {index + 1} URL
-                  <Input id={"url-" + node.id + "-" + index} aria-label={label + " link " + (index + 1) + " URL"}
-                    value={link.url} maxLength={2048}
-                    onChange={e => patch({ links: links.map(l => l === link ? { ...l, url: e.target.value } : l) })} />
-                </label>
-                <Button size="sm" variant="ghost" aria-label={label + " remove link " + (index + 1)}
-                  onClick={() => patch({ links: links.filter(l => l !== link) })}>Remove link</Button>
-              </div>
-            ))}
-            {!prompt && <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" disabled={links.length >= 3}
-                onClick={() => patch({ links: [...links, { label: "", url: "" }] })}>Add link</Button>
-              <small>{links.length}/3 links</small>
-            </div>}
-          </fieldset>
-        );
+        return <MessageFields key={node.id} flow={flow} node={node}
+          update={step => update({ ...flow, nodes: flow.nodes.map(n => n === node ? step : n) })} />;
       })}
     </>
   );
@@ -189,10 +142,15 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   onClose: () => void;
   onSaved: (saved: StoredFlow) => void;
 }) {
-  const [visual, setVisual] = useState(false);
+  const [visual, setVisual] = useState(true);
+  const [panel, showPanel] = useState<EditorPanel>(null);
+  const viewport = useRef<Viewport | null>(null);
   const [saved, setSaved] = useState(initial);
   const [name, setName] = useState(initial?.name ?? "");
-  const [flow, update] = useState(() => initial?.draft ?? sampleFlow(account.id, preset));
+  const [flow, update] = useState<Flow>(() => initial?.draft ?? {
+    ...sampleFlow(account.id, preset), publicReplies: defaultReplies,
+  });
+  const library = useFlowMedia(flow);
   const [requestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -217,15 +175,19 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
   }, [dirty]);
 
   function check() {
-    if (invalid?.path[1] === "cooldownSeconds") return document.getElementById("flow-cooldown")?.focus();
+    function focus(id: string) {
+      if (visual) flushSync(() => showPanel(/^(delay-|reply-)/.test(id) ? "Settings" : "Trigger"));
+      document.getElementById(id)?.focus();
+    }
+    if (invalid?.path[1] === "cooldownSeconds") return focus("flow-cooldown");
     if (invalid?.path[1] === "exclusions" || flow.trigger.exclusions?.some(k => !k.trim()))
-      return document.getElementById("flow-exclusions")?.focus();
-    if (invalid?.path[0] === "trigger") return document.getElementById("flow-keywords")?.focus();
+      return focus("flow-exclusions");
+    if (invalid?.path[0] === "trigger") return focus("flow-keywords");
     if (invalid?.path[2] === "delayMinutes")
-      return document.getElementById("delay-" + String(invalid.path[1]))?.focus();
+      return focus("delay-" + String(invalid.path[1]));
     const node = flow.nodes.find(n => n.id === issue?.nodeId);
     if (visual && node) {
-      const step = document.getElementById("step-" + node.id);
+      const step = document.getElementById("list-step-" + node.id) ?? document.getElementById("step-" + node.id);
       step?.click();
       step?.focus();
       return;
@@ -238,6 +200,7 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
       flow.scope.type === "unset" || ((flow.scope.type === "media" || flow.scope.type === "share") && !/^\d+$/.test(flow.scope.mediaId)) ? "flow-media" :
       flow.trigger.type === "keywords" && (!flow.trigger.keywords.length || flow.trigger.keywords.some(k => !k.trim() || k.trim() === "*"))
         ? "flow-keywords" : "reply-" + flow.publicReplies?.findIndex(r => !r.trim());
+    if (!node) return focus(target);
     const fieldElement = document.getElementById(target);
     if (fieldElement) fieldElement.focus();
     else if (node) setVisual(true);
@@ -265,32 +228,90 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
     }
   }
 
+  function updateTarget(next: Flow) {
+    // Only untouched presets follow scope changes. Keep custom replies for explicit review.
+    if (!saved && (next.publicReplies === defaultReplies || next.publicReplies === undefined)) {
+      update({ ...next, publicReplies: inboxTarget(next.scope) ? undefined : defaultReplies });
+    } else update(next);
+  }
+
+  const target = <FlowTarget flow={flow} update={updateTarget} library={library} />;
+  const settings = <>
+    {(!inboxTarget(flow.scope) || !!flow.publicReplies?.length) &&
+      <ReplyInputs values={flow.publicReplies ?? []} addLabel="Add public reply"
+        onChange={publicReplies => update({ ...flow, publicReplies })} />}
+    {(!inboxTarget(flow.scope) || flow.includeThreads || flow.oncePerPost || flow.publicCap || flow.recovery) &&
+      <FlowPublic account={account} flow={flow} update={update} />}
+    <Reminders flow={flow} update={update} />
+    <div className="grid gap-1 border-t pt-3 text-muted-foreground">
+      <small>Publishing updates the offer for new conversations. Resume uses the published version.</small>
+      {account.instagramCapabilities && <small>
+        Instagram opener · {account.instagramCapabilities.textOpener} · Follow check · {account.instagramCapabilities.followLookup}
+        {" · "}Verified-follow policy · {account.instagramCapabilities.strictPolicy}
+      </small>}
+    </div>
+  </>;
+  const preview = <PhonePreview flow={flow} account={account} post={library.post} />;
+  const simulator = <FlowSimulator flow={flow} flowId={saved?.id} />;
+
   return (
     <Dialog open onOpenChange={() => { if (!busy && (!dirty || confirm("Discard unsaved changes?"))) onClose(); }}>
-      <DialogContent className="max-h-[95dvh] grid-cols-1 overflow-auto sm:max-w-6xl">
-        <DialogTitle>Instagram flow</DialogTitle>
-        <DialogDescription>{account.name} · {account.externalId}</DialogDescription>
-        <fieldset className="grid min-w-0 gap-4" disabled={busy}>
-          <label>Flow name
-            <Input maxLength={100} value={name} onChange={e => setName(e.target.value)} />
-          </label>
-          <FlowTarget flow={flow} update={update} />
-          <div className="flex gap-1">
-            <Button variant={visual ? "outline" : "secondary"} aria-pressed={!visual} onClick={() => setVisual(false)}>Guided</Button>
-            <Button variant={visual ? "secondary" : "outline"} aria-pressed={visual} onClick={() => setVisual(true)}>Visual</Button>
+      <DialogContent
+        onEscapeKeyDown={event => {
+          if (visual && panel) {
+            event.preventDefault();
+            showPanel(null);
+          }
+        }}
+        className="h-dvh max-w-none grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-none p-0 sm:max-w-none">
+        <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2 pr-11 sm:gap-4 sm:px-5 sm:pr-12">
+          <div className="min-w-0 flex-1">
+            <DialogTitle className="sr-only">Instagram flow</DialogTitle>
+            <Input aria-label="Flow name" placeholder="Untitled flow" maxLength={100} disabled={busy}
+              className="h-7 max-w-md border-transparent px-1 text-base font-semibold shadow-none hover:border-input"
+              value={name} onChange={e => setName(e.target.value)} />
+            <DialogDescription className="truncate px-1 text-xs">{account.name} · {account.externalId}</DialogDescription>
           </div>
-          <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
-            <div className="grid min-w-0 content-start gap-3">
-              {(!inboxTarget(flow.scope) || !!flow.publicReplies?.length) && <PublicReplies flow={flow} update={update} />}
-              {(!inboxTarget(flow.scope) || flow.includeThreads || flow.oncePerPost || flow.publicCap || flow.recovery) &&
-                <FlowPublic account={account} flow={flow} update={update} />}
-              {visual ? <FlowCanvas flow={flow} onChange={update} /> : <Guided flow={flow} update={update} showVisual={() => setVisual(true)} />}
-              <Reminders flow={flow} update={update} />
-            </div>
-            <PhonePreview account={account} flow={flow} />
+          <div role="group" aria-label="Editor view" className="flex gap-1 rounded-lg bg-muted p-1">
+            <Button size="sm" variant={visual ? "outline" : "ghost"} aria-pressed={visual} onClick={() => setVisual(true)}>
+              <Workflow /> Visual
+            </Button>
+            <Button size="sm" variant={visual ? "ghost" : "outline"} aria-pressed={!visual}
+              onClick={() => { showPanel(null); setVisual(false); }}>
+              <ListChecks /> Guided
+            </Button>
           </div>
-        </fieldset>
-        <div className="grid gap-1">
+          <div className="flex items-center gap-2 max-sm:-mr-8 max-sm:basis-full sm:justify-end lg:flex-1">
+            <Button variant="outline" onClick={() => save("save")} disabled={busy || !dirty || !name.trim() || !!invalid}>Save draft</Button>
+            {saved?.active && (
+              <Button variant="outline" disabled={busy || dirty}
+                onClick={() => save(saved.enabled ? "pause" : "resume")}>{saved.enabled ? "Pause" : "Resume"}</Button>
+            )}
+            <Button onClick={() => save("publish")} disabled={busy || dirty || !!issue || needsReview}>Publish</Button>
+          </div>
+        </header>
+        {visual ? (
+          <fieldset className="relative min-h-0 min-w-0 disabled:pointer-events-none" disabled={busy}>
+            <FlowCanvas flow={flow} post={library.post} onChange={update} panel={panel} showPanel={showPanel} viewport={viewport}>
+              {panel === "Trigger" && target}
+              {panel === "Settings" && settings}
+              {panel === "Preview" && <><div>{preview}</div>{simulator}</>}
+            </FlowCanvas>
+          </fieldset>
+        ) : (
+          <div className="overflow-auto">
+            <fieldset disabled={busy} className="mx-auto grid min-w-0 max-w-5xl grid-cols-1 gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+              <div className="@container grid min-w-0 content-start gap-4">
+                {target}
+                <Guided flow={flow} update={update} showVisual={() => setVisual(true)} />
+                {settings}
+                {simulator}
+              </div>
+              {preview}
+            </fieldset>
+          </div>
+        )}
+        <footer className="flex max-h-[20dvh] flex-wrap items-center gap-x-4 gap-y-1 overflow-auto border-t px-4 py-2 text-xs">
           <strong>{!saved?.active ? "Private draft" : saved.enabled ?
             saved.active.scope.type === "ad" ? "Active for simulated ad " + saved.active.scope.event + "s" :
             saved.active.scope.type === "dm" ? "Active for incoming DMs" :
@@ -300,26 +321,14 @@ export function FlowEditor({ account, preset = "conversation", initial, onClose,
               "Waiting for the next eligible publication." :
             saved.active.scope.type === "attachment" ? "Available for attachment" : "Active for new comments" :
             "Paused · existing conversations continue"}</strong>
-          <small>Publishing updates the offer for new conversations. Resume uses the published version.</small>
-          {account.instagramCapabilities && <small>
-            Instagram opener · {account.instagramCapabilities.textOpener} · Follow check · {account.instagramCapabilities.followLookup}
-            {" · "}Verified-follow policy · {account.instagramCapabilities.strictPolicy}
-          </small>}
-        </div>
-        {needsReview && <p>Save your draft and review the target and links in Conversation flows before publishing.</p>}
-        {issue && <p role="alert">{issue.nodeId && issue.nodeId + " · "}{issue.message}</p>}
-        {error && <p role="alert">{error}</p>}
-        <div className="flex flex-wrap items-center gap-2">
           <span role="status">{busy ? "Saving…" : dirty ? "Unsaved changes" : "Saved · revision " + saved?.revision}</span>
-          {issue ? <Button variant="outline" onClick={check}>Check flow</Button> : <small>Flow validated</small>}
-          <Button onClick={() => save("save")} disabled={busy || !dirty || !name.trim() || !!invalid}>Save draft</Button>
-          {saved?.active && (
-            <Button variant="outline" disabled={busy || dirty}
-              onClick={() => save(saved.enabled ? "pause" : "resume")}>{saved.enabled ? "Pause" : "Resume"}</Button>
-          )}
-          <Button onClick={() => save("publish")} disabled={busy || dirty || !!issue || needsReview}>Publish</Button>
-        </div>
-        <FlowSimulator flow={flow} flowId={saved?.id} />
+          {visual && !!flow.publicReplies?.length && <button type="button" className="cursor-pointer underline underline-offset-2"
+            onClick={() => showPanel("Settings")}>Public reply · 1 of {flow.publicReplies.length}</button>}
+          {issue ? <Button size="sm" variant="outline" onClick={check}>Check flow</Button> : <small>Flow validated</small>}
+          {needsReview && <p>Save your draft and review the target and links in Conversation flows before publishing.</p>}
+          {issue && <p role="alert" className="wrap-anywhere">{issue.nodeId && issue.nodeId + " · "}{issue.message}</p>}
+          {error && <p role="alert" className="text-destructive">{error}</p>}
+        </footer>
       </DialogContent>
     </Dialog>
   );

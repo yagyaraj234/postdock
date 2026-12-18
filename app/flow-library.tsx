@@ -15,7 +15,7 @@ import { AccountOption } from "./collections";
 import { manageFlow } from "./flow-actions";
 import { FlowFaq } from "./flow-faq";
 import { FlowPacing } from "./flow-pacing";
-import { scopeLabel } from "./flow-target";
+import { PostCover, scopeLabel, type FlowPost } from "./flow-target";
 import { FlowCampaigns } from "./flow-campaigns";
 import { PrivateAudience } from "./flow-audience";
 import { FlowRecovery } from "./flow-recovery";
@@ -39,7 +39,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
   const sort = params.get("flowSort") || "activity";
   const query = params.get("flowQuery") || "";
   const [items, setItems] = useState<StoredFlow[]>([]);
-  const [posts, setPosts] = useState<Record<string, { permalink: string; thumbnail?: string }>>({});
+  const [posts, setPosts] = useState<Record<string, FlowPost>>({});
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<StoredFlow | "new" | "direct">();
   const [dialog, setDialog] = useState<{ item: StoredFlow; action: "review" | "copy"; requestId?: string }>();
@@ -158,8 +158,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
       {error && !dialog && <p role="alert">{error}</p>}
       {rows.map(({ item, owner, state, target, draftTarget, post }) => (
         <div key={item.id} className="flex flex-wrap items-center gap-3 border-t p-3">
-          {post?.thumbnail?.startsWith("https://") &&
-            <img alt="" referrerPolicy="no-referrer" className="size-12 rounded object-cover" src={post.thumbnail} />}
+          <PostCover decorative post={post} className="size-12 rounded object-cover" />
           <div className="min-w-40 flex-1 wrap-anywhere">
             <strong>{item.name} · {state}</strong>
             <p>{owner.name} · {post?.permalink.startsWith("https://www.instagram.com/") ?
@@ -226,7 +225,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
           {error && <p role="alert">{error}</p>}
         </DialogContent>
       </Dialog>}
-      {editing && editorAccount && <FlowEditor account={editorAccount} initial={typeof editing === "object" ? editing : undefined}
+      {editing && editorAccount && <FlowEditor key={editorAccount.id} account={editorAccount} initial={typeof editing === "object" ? editing : undefined}
         preset={editing === "direct" ? "direct" : "conversation"} onClose={() => setEditing(undefined)}
         onSaved={save} />}
     </section>

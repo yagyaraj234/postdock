@@ -30,6 +30,7 @@ export default function({ open, login, connect, call, webhook, event, deliveries
     await login(page);
     await navigate(page, "Automations");
     await click(page, "New flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Reviewed offer");
     await page.getByLabel("Post ID", { exact: true }).fill("10177");
     await page.getByLabel("Opening DM", { exact: true }).fill("Hello {{name|there}} from {{profile|us}}");
@@ -44,6 +45,7 @@ export default function({ open, login, connect, call, webhook, event, deliveries
     assert.ok(await page.getByRole("button", { name: "Save draft" }).isDisabled());
     await click(page, "Approve for draft");
     await click(page, "Visual");
+    await click(page, "Message · open");
     const alternate = page.getByLabel("Variant B for open");
     assert.ok((await alternate.inputValue()).includes("Hello"));
     await alternate.fill("Hi {{name|friend}}");

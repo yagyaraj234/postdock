@@ -37,6 +37,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
     await login(page);
     await navigate(page, "Automations");
     await click(page, "Edit Careers");
+    await click(page, "Guided");
     for (const [step, file] of [["map", png], ["guide", pdf]]) {
       await page.getByLabel(step + " upload", { exact: true }).setInputFiles(file);
       await page.getByText(step + " · Uploaded").waitFor();
@@ -158,6 +159,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
     await save(draft);
     await navigate(page, "Automations");
     await click(page, "Edit Careers");
+    await click(page, "Guided");
     await click(page, "Reuse offer upload");
     await pick(page, "offer library", /Video/);
     await click(page, "Visual");
@@ -187,6 +189,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
     await login(page);
     await navigate(page, "Automations");
     await click(page, "Edit Careers");
+    await click(page, "Guided");
     await click(page, "Preview map");
     const image = page.getByRole("img", { name: "Our office" });
     await image.waitFor();
@@ -240,6 +243,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, we
       await navigate(page, "Automations");
       await page.getByRole("heading", { name: "Conversation flows" }).waitFor();
       await click(page, "New flow");
+      await click(page, "Guided");
       const video = await readFile(new URL("./fixtures/red-frame.mp4", import.meta.url));
       const result = await page.request.post(base + "/api/flow-media?accountId=" + id, {
         data: video, headers: { "content-type": "video/mp4", origin: base },

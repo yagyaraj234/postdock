@@ -1,10 +1,14 @@
+import { useEffect, useState } from "react";
+import { Clapperboard } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { media } from "./actions";
 import { AdTarget } from "./flow-ads";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { StoryTarget } from "./flow-story";
-import type { Flow } from "../lib/flow";
+import { postPath, type Flow } from "../lib/flow";
 
 export function scopeLabel(scope: Flow["scope"]) {
   if (scope.type === "ad") return "Ad " + (scope.adId || "unselected") + " · " + scope.event;
@@ -19,11 +23,84 @@ export function scopeLabel(scope: Flow["scope"]) {
   return scope.type === "unset" ? "Choose a post" : "Upcoming post";
 }
 
-export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) => void }) {
+export function anyTriggerLabel(scope: Flow["scope"]) {
+  return scope.type === "ad" ? "Any ad " + scope.event : scope.type === "dm" ? "Any DM" :
+    scope.type === "share" ? "Any share of this post" : scope.type === "story" ? "Any " + scope.event : "Any comment";
+}
+
+type Recent = Awaited<ReturnType<typeof media>>;
+export type FlowPost = NonNullable<Recent["items"]>[number];
+
+export function useFlowMedia({ accountId, scope }: Flow) {
+  const [recent, setRecent] = useState<Recent>();
+  const [requested, setRequested] = useState(false);
+  const id = scope.type === "media" || scope.type === "share" ? scope.mediaId : "";
+  const path = scope.type === "permalink" && postPath(scope.permalink);
+  const loading = !recent && !!(requested || id || path);
+  useEffect(() => {
+    if (!loading) return;
+    let cancelled = false;
+    media(accountId, true).then(result => {
+      if (!cancelled) setRecent(result);
+    }).catch(() => {
+      if (!cancelled) setRecent({ error: "Could not load posts. Retry or enter a post ID." });
+    });
+    return () => { cancelled = true; };
+  }, [accountId, loading]);
+  const post = recent?.items?.find(item => path ? postPath(item.permalink) === path : item.id === id);
+  return { post, recent, loading, browse() { setRequested(true); setRecent(undefined); } };
+}
+
+export function PostCover({ post, decorative, className = "max-h-56 w-full rounded-xl bg-muted object-contain" }: {
+  post?: FlowPost; decorative?: boolean; className?: string;
+}) {
+  const [failed, setFailed] = useState<string>();
+  const src = post?.thumbnail;
+  if (!post || !src?.startsWith("https://") || failed === src) return null;
+  return <img src={src} alt={decorative ? "" : post.permalink.includes("/reel/") ? "Reel cover" : "Post image"}
+    referrerPolicy="no-referrer" draggable={false} className={className} onError={() => setFailed(src)} />;
+}
+
+type FlowMedia = ReturnType<typeof useFlowMedia>;
+
+function PostTarget({ library: { recent, loading, browse }, id, select }: {
+  library: FlowMedia; id: string; select: (id: string) => void;
+}) {
+  return <>
+    {recent?.items?.length ? (
+      <Select value={recent.items.some(item => item.id === id) ? id : ""} onValueChange={select}>
+        <SelectTrigger aria-label="Recent Instagram media" className="w-full min-w-0 [&_[data-slot=select-value]]:truncate">
+          <SelectValue placeholder="Choose a recent post or Reel" />
+        </SelectTrigger>
+        <SelectContent position="popper" className="w-(--radix-select-trigger-width)">
+          {recent.items.map(item => (
+            <SelectItem key={item.id} value={item.id}>
+              <PostCover decorative post={item} className="size-7 rounded object-cover" />
+              <span className="line-clamp-2 wrap-anywhere">
+                {item.permalink.includes("/reel/") ? "Reel" : "Post"} · {item.caption?.slice(0, 55) || new Date(item.timestamp).toLocaleDateString()} · {item.id}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    ) : (
+      <Button type="button" variant="outline" disabled={loading} onClick={browse}>
+        <Clapperboard /> {loading ? "Loading…" : "Browse recent posts and Reels"}
+      </Button>
+    )}
+    {recent?.error && <small role="alert">{recent.error}</small>}
+    {recent?.items?.length === 0 && <small>No recent posts or Reels found.</small>}
+    <label>Post ID
+      <Input id="flow-media" inputMode="numeric" maxLength={100} value={id} onChange={e => select(e.target.value)} />
+    </label>
+  </>;
+}
+
+export function FlowTarget({ flow, update, library }: { flow: Flow; update: (flow: Flow) => void; library: FlowMedia }) {
   const { scope, trigger } = flow;
   const label = scope.type === "ad" ? "Ad trigger" : scope.type === "dm" ? "DM trigger" : scope.type === "share" ? "Share trigger" : scope.type === "story" ? "Story trigger" : "Comment trigger";
   return (
-    <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+    <div className="grid min-w-0 gap-3 @lg:grid-cols-2">
       <div className="grid min-w-0 content-start gap-2">
         Target scope
         <Select value={scope.type === "unset" ? "media" : scope.type}
@@ -78,11 +155,9 @@ export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) 
             </label>
             <small>Choose one of the last 25 published posts on this profile.</small>
           </> :
-          <label>Post ID
-            <Input id="flow-media" inputMode="numeric" maxLength={100} value={scope.type === "media" ? scope.mediaId : ""}
-              onChange={e => update({ ...flow, scope: e.target.value ?
-                { type: "media", mediaId: e.target.value } : { type: "unset" } })} />
-          </label>}
+          <PostTarget library={library} id={scope.type === "media" ? scope.mediaId : ""}
+            select={mediaId => update({ ...flow, scope: mediaId ? { type: "media", mediaId } : { type: "unset" } })} />}
+        <PostCover post={library.post} />
       </div>
       <div className="grid min-w-0 content-start gap-2">
         {label}
@@ -90,9 +165,9 @@ export function FlowTarget({ flow, update }: { flow: Flow; update: (flow: Flow) 
           ...flow, trigger: v === "keywords" ? { type: "keywords", keywords: [], exclusions: trigger.exclusions }
             : { type: "any_comment", exclusions: trigger.exclusions },
         })}>
-          <SelectTrigger className="w-full" aria-label={label}><SelectValue /></SelectTrigger>
+          <SelectTrigger id="flow-trigger" className="w-full" aria-label={label}><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="any_comment">{scope.type === "ad" ? "Any ad " + scope.event : scope.type === "dm" ? "Any DM" : scope.type === "share" ? "Any share of this post" : scope.type === "story" ? "Any " + scope.event : "Any comment"}</SelectItem>
+            <SelectItem value="any_comment">{anyTriggerLabel(scope)}</SelectItem>
             <SelectItem value="keywords">Keywords</SelectItem>
           </SelectContent>
         </Select>

@@ -21,7 +21,7 @@ export const postKinds = ["text", "image", "video", "carousel"] as const;
 export const kinds = [...postKinds, "reply", "private"] as const;
 export const carouselLimit = 20;
 export const instagramJpegLimit = 8_000_000;
-export const publicReplyLimit = 10;
+export const publicReplyLimit = 15;
 export function postLimit(channel: Channel, kind: (typeof kinds)[number]) {
   return channel === "telegram" && kind !== "text" ? 1024 : limits[channel];
 }

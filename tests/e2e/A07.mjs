@@ -48,9 +48,11 @@ export default function ({ open, login, navigate, connect, click, pick, call, se
     await page.getByLabel("Copy name").fill("Bangalore");
     await click(page, "Create disabled copy");
     await click(page, "Edit Bangalore");
+    await click(page, "Trigger");
     const post = page.getByLabel("Post ID", { exact: true });
     assert.equal(await post.inputValue(), "");
     await post.fill("20277");
+    await click(page, "Close panel");
     await click(page, "Save draft");
     await page.getByText("Saved · revision 2").waitFor();
     assert.equal(await page.getByRole("button", { name: "Publish", exact: true }).isDisabled(), true);

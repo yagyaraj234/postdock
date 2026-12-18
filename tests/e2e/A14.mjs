@@ -30,6 +30,7 @@ export default function({ open, connect, login, navigate, click, call, event, we
     await login(page);
     await navigate(page, "Automations");
     await click(page, "New flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Hyderabad");
     await pick(page, "Target scope", "Upcoming post");
     const original = "https://jobs.example.test/hyd";
@@ -40,6 +41,7 @@ export default function({ open, connect, login, navigate, click, call, event, we
       await page.getByLabel(label + " reminder text").fill(label);
     }
     await click(page, "Visual");
+    await click(page, "Preview");
     const preview = page.getByRole("region", { name: "Phone preview" });
     await preview.getByText(/Verified follower/).waitFor();
     assert.ok((await preview.innerText()).includes(original));
@@ -85,10 +87,13 @@ export default function({ open, connect, login, navigate, click, call, event, we
     }] }));
     const sent = () => deliveries().filter(d => d.recipient);
     await Promise.all([webhook(comment("14101")), webhook(comment("14101"))]);
-    await eventually(async () => (await posts("published")).length === 2);
+    await eventually(async () => (await posts("published")).length === 3);
     assert.deepEqual(sent().map(d => [d.account, d.recipient.comment_id]), [["101", "5514101"]]);
     await webhook(comment("14102"));
-    await eventually(async () => (await posts("published")).length === 3);
+    await eventually(async () => (await posts("published")).length === 5);
+    const replies = (await posts("published")).filter(p => p.kind === "reply");
+    assert.deepEqual(replies.map(p => p.commentId).sort(), ["5514101", "5514102"]);
+    assert.ok(replies.every(p => draft.publicReplies.includes(p.body)));
     const { flows: [paused] } = await flow("pause", { id, revision });
     link(draft).url = "https://jobs.example.test/replacement";
     const { flows: [edit] } = await flow("save", { id, name, revision: paused.revision, draft });
@@ -101,7 +106,7 @@ export default function({ open, connect, login, navigate, click, call, event, we
     assert.equal(sent().length, 2);
     await reply("14101");
     await reply("14102");
-    await eventually(async () => (await posts("published")).length === 5);
+    await eventually(async () => (await posts("published")).length === 7);
     const offers = sent().filter(d => d.recipient.id);
     assert.equal(offers.length, 2);
     const clicked = offers.find(d => d.recipient.id === "14101").message.text.split("Open: ")[1];
@@ -122,7 +127,7 @@ export default function({ open, connect, login, navigate, click, call, event, we
     try {
       await start({ MCP_SCOPE: "full", MCP_ACCOUNT_IDS: accountId });
       await assert.rejects(flow("report", { accountId: blr.id }), /account|denied|scope/i);
-      await eventually(async () => (await posts("published")).length === 6 && (await posts("cancelled")).length === 1);
+      await eventually(async () => (await posts("published")).length === 8 && (await posts("cancelled")).length === 1);
       assert.deepEqual(sent().slice(4).map(d => [d.recipient.id, d.message.text]), [["14102", "Unclicked link"]]);
       const { report } = await flow("report", { mediaId: "701" });
       assert.equal(report.length, 1);

@@ -9,6 +9,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, ev
     await navigate(page, "Automations");
     await page.setViewportSize({ width: 375, height: 850 });
     await click(page, "New direct flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Jobs");
     await pick(page, "Target scope", "Instagram permalink");
     const permalink = "https://www.instagram.com/reel/example101/";
@@ -22,7 +23,9 @@ export default function ({ open, login, navigate, connect, click, pick, call, ev
     await pick(page, "Keyword matching", "Whole word");
     await page.getByLabel("Excluded phrases").fill("skip");
     await click(page, "Visual");
+    await click(page, "Trigger");
     await page.getByRole("switch", { name: "Allow typos" }).press("Space");
+    await click(page, "Preview");
     await page.getByLabel("Sample comment").fill("skip job");
     await click(page, "Simulate comment");
     await page.getByText(/Excluded phrase matched before/).waitFor();
@@ -39,6 +42,7 @@ export default function ({ open, login, navigate, connect, click, pick, call, ev
     });
     await page.reload();
     await click(page, "Edit Jobs");
+    await click(page, "Trigger");
     assert.equal(await page.getByLabel("Post or Reel link").inputValue(), permalink);
     assert.ok(await page.getByRole("dialog").evaluate(el => el.scrollWidth <= el.clientWidth));
   });
@@ -49,9 +53,11 @@ export default function ({ open, login, navigate, connect, click, pick, call, ev
     await login(page);
     await navigate(page, "Automations");
     await click(page, "New direct flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Once");
     await pick(page, "Target scope", "Next publication");
     await click(page, "Visual");
+    await click(page, "Preview");
     await page.getByRole("region", { name: "Phone preview" }).getByText("Next publication").waitFor();
     await click(page, "Save draft");
     await page.getByText("Saved · revision 1", { exact: true }).waitFor();

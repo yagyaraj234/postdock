@@ -8,6 +8,7 @@ export default function ({ open, login, navigate, connect, click, pick, call }) 
     await login(page);
     await navigate(page, "Automations");
     await click(page, "New direct flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Story resource");
     await pick(page, "Target scope", "Instagram Story");
     await pick(page, "Story event", "Reaction");
@@ -15,6 +16,7 @@ export default function ({ open, login, navigate, connect, click, pick, call }) 
     await pick(page, "Story trigger", "Keywords");
     await page.getByRole("textbox", { name: "Keywords", exact: true }).fill("🔥");
     await click(page, "Visual");
+    await click(page, "Preview");
     await page.getByLabel("Sample Story reaction").fill("🔥");
     await click(page, "Simulate Story");
     await page.getByText("Winner · draft (story)").waitFor();

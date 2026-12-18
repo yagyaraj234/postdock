@@ -8,11 +8,13 @@ export default function ({ open, login, navigate, connect, click, call }) {
     await login(page);
     await navigate(page, "Automations");
     await click(page, "New flow");
+    await click(page, "Guided");
     await page.getByLabel("Flow name").fill("Limited replies");
     const toggle = name => page.getByRole("switch", { name }).press("Space");
     assert.equal(await page.getByRole("switch", { name: "Once per person per post" }).count(), 1);
     await toggle("Once per person per post");
     await click(page, "Visual");
+    await click(page, "Settings");
     await toggle("Include threaded comments");
     await toggle("Recover rejected DMs");
     await page.getByLabel("Recovery keyword").fill("JOBS");

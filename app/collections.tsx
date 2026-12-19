@@ -32,6 +32,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyHeader, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Artwork, Icon } from "./art";
 import { channels, names, type Channel } from "../lib/channels";
 import { commentTriggerLabel } from "./comment-trigger";
@@ -44,13 +52,15 @@ export function SearchBox({
   placeholder,
   query,
   change,
+  className = "",
 }: {
+  className?: string;
   placeholder: string;
   query: string;
   change: (s: string) => void;
 }) {
   return (
-    <InputGroup className="min-w-32 flex-1 sm:max-w-72">
+    <InputGroup className={"min-w-32 flex-1 " + (className || "sm:max-w-72")}>
       <InputGroupInput
         aria-label={placeholder}
         placeholder={placeholder}
@@ -230,106 +240,183 @@ export function Accounts({
         <Table className="records">
           <Columns labels={["Account", "Platform", "Status"]} />
           <TableBody>
-            {rows.map((a) => {
-              const status = accountStatus(a);
-              const capabilities = a.socialCapabilities;
-              return (
-                <TableRow key={a.id}>
-                  <TableCell className="max-[700px]:w-full">
-                    <div className="flex items-center gap-3">
-                      <Avatar aria-hidden>
-                        <AvatarFallback>{Array.from(a.name.replace(/^@/, ""))[0]?.toUpperCase()}</AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0">
-                        <strong className="font-medium">{a.name}</strong>
-                        <small className="block font-mono">{a.externalId}</small>
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <span className="flex items-center gap-2">
-                      <Icon channel={a.channel} />
-                      {names[a.channel]}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <span className="status" data-state={status}>{status}</span>
-                    {a.expiresAt && (
-                      <small className="block">
-                        {status === "Expired" ? "Expired" : "Expires"} {a.expiresAt.toLocaleString()}
-                      </small>
-                    )}
-                    {capabilities && <details className="mt-1 max-w-80 whitespace-normal text-sm">
-                      <summary>Channel capabilities</summary>
-                      <p>Formats: {capabilities.formats.join(", ")}</p>
-                      <p>Access and quota depend on provider approval. Check your provider dashboard for costs.</p>
-                      <dl>{Object.entries(capabilities.operations).map(([name, operation]) => <div key={name}>
-                        <dt className="font-medium capitalize">{name.replace(/([A-Z])/g, " $1").toLowerCase()} · {operation.status}</dt>
-                        <dd>{operation.reason}</dd>
-                      </div>)}</dl>
-                    </details>}
-                    {a.instagramCapabilities && (
-                      <details className="mt-1 text-sm whitespace-normal">
-                        <summary className="cursor-pointer">Messaging capabilities</summary>
-                        <p>{a.instagramCapabilities.login}</p>
-                        <small>{a.instagramCapabilities.checkedAt
-                          ? "Checked " + a.instagramCapabilities.checkedAt.slice(0, 10) + " UTC"
-                          : "Subscriptions not checked."}</small>
-                        <dl className="grid grid-cols-[auto_auto] gap-x-3">
-                          {Object.entries({
-                            "Comment subscription": a.instagramCapabilities.comments,
-                            "Message subscription": a.instagramCapabilities.messages,
-                            "Postback subscription": a.instagramCapabilities.postbacks,
-                            "Text opener": a.instagramCapabilities.textOpener,
-                            "Button opener": a.instagramCapabilities.buttonOpener,
-                            "Typed replies": a.instagramCapabilities.typedReplies,
-                            "Consent": a.instagramCapabilities.consent,
-                            "Follow lookup": a.instagramCapabilities.followLookup,
-                            "Required follow policy": a.instagramCapabilities.strictPolicy,
-                            "Rich media": a.instagramCapabilities.media,
-                            "Rejection detection": a.instagramCapabilities.rejection,
-                          }).map(([label, value]) => (
-                            <div key={label} className="contents"><dt>{label}</dt><dd>{value}</dd></div>
-                          ))}
-                        </dl>
-                        <p className="mt-1 max-w-72 text-muted-foreground">
-                          {a.instagramCapabilities.recovery} Only verified actions can go live. A required follow check also needs policy clearance.
-                        </p>
-                      </details>
-                    )}
-                    {a.refreshFailedAt && (
-                      <small className="block text-destructive">
-                        Renewal failed {a.refreshFailedAt.toLocaleString()}
-                      </small>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {(status !== "Connected" || a.refreshFailedAt) && (
-                      <Button variant="outline" size="sm" onClick={() => connect(a.channel)}>
-                        Reconnect
-                      </Button>
-                    )}
-                    {a.connected && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => remove({
-                          action: "disconnect",
-                          id: a.id,
-                          name: [names[a.channel], a.externalId, a.name].join(" · "),
-                        })}
-                      >
-                        Disconnect
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
+            {rows.map((a) => (
+              <AccountRow key={a.id} account={a} connect={connect} remove={remove} />
+            ))}
           </TableBody>
         </Table>
       )}
     </>
+  );
+}
+
+const capabilityLabels = {
+  comments: "Comment subscription",
+  messages: "Message subscription",
+  postbacks: "Postback subscription",
+  textOpener: "Text opener",
+  buttonOpener: "Button opener",
+  typedReplies: "Typed replies",
+  consent: "Consent",
+  followLookup: "Follow lookup",
+  strictPolicy: "Required follow policy",
+  media: "Rich media",
+  rejection: "Rejection detection",
+} as const;
+const ready = (v: string) => v === "Verified" || v === "Simulated";
+
+function AccountRow({ account: a, connect, remove }: {
+  account: Account;
+  connect: (c?: Channel) => void;
+  remove: (r: Removal) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const status = accountStatus(a);
+  const caps = a.instagramCapabilities;
+  const social = a.socialCapabilities;
+  const operations = social ? Object.entries(social.operations) : [];
+  const values = caps ? Object.keys(capabilityLabels).map((k) => caps[k as keyof typeof capabilityLabels]) : [];
+  const days = a.expiresAt ? Math.ceil((+a.expiresAt - Date.now()) / 864e5) : Infinity;
+  const reconnect = status !== "Connected" || !!a.refreshFailedAt;
+  const disconnect = () => remove({
+    action: "disconnect",
+    id: a.id,
+    name: [names[a.channel], a.externalId, a.name].join(" · "),
+  });
+  return (
+    <TableRow>
+      <TableCell className="max-[700px]:w-full">
+        <button type="button" className="flex items-center gap-2.5 text-left" onClick={() => setOpen(true)}>
+          <Avatar aria-hidden className="size-6 text-[11px]">
+            <AvatarFallback>{Array.from(a.name.replace(/^@/, ""))[0]?.toUpperCase()}</AvatarFallback>
+          </Avatar>
+          <strong className="truncate font-medium">{a.name}</strong>
+        </button>
+      </TableCell>
+      <TableCell>
+        <span className="flex items-center gap-2">
+          <Icon channel={a.channel} />
+          {names[a.channel]}
+        </span>
+      </TableCell>
+      <TableCell>
+        <span className="flex flex-wrap items-center gap-x-2">
+          <span className="status" data-state={status}>{status}</span>
+          {a.refreshFailedAt ? <small className="text-destructive">Renewal failed</small>
+            : status === "Connected" && days <= 14 && (
+              <small className="text-amber-700 dark:text-amber-400">Expires in {days}d</small>
+            )}
+          {caps && (
+            <button type="button" onClick={() => setOpen(true)}
+              className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+              Messaging capabilities · {values.filter(ready).length}/{values.length} ready
+            </button>
+          )}
+          {social && (
+            <button type="button" onClick={() => setOpen(true)}
+              className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+              Channel capabilities · {operations.filter(([, o]) => o.status === "supported").length}/{operations.length} supported
+            </button>
+          )}
+        </span>
+      </TableCell>
+      <TableCell>
+        {reconnect && (
+          <Button variant="outline" size="sm" onClick={() => connect(a.channel)}>Reconnect</Button>
+        )}
+        {a.connected && <Button variant="ghost" size="sm" onClick={disconnect}>Disconnect</Button>}
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent className="gap-5 text-left sm:max-w-md">
+            <DialogHeader className="flex-row items-center gap-3">
+              <Avatar aria-hidden>
+                <AvatarFallback>{Array.from(a.name.replace(/^@/, ""))[0]?.toUpperCase()}</AvatarFallback>
+              </Avatar>
+              <div className="min-w-0">
+                <DialogTitle className="truncate">{a.name}</DialogTitle>
+                <DialogDescription className="font-mono text-xs">{names[a.channel]} · {a.externalId}</DialogDescription>
+              </div>
+            </DialogHeader>
+            <dl className="grid grid-cols-[8rem_1fr] gap-y-1.5 text-sm">
+              <dt className="text-muted-foreground">Status</dt>
+              <dd><span className="status" data-state={status}>{status}</span></dd>
+              {a.expiresAt && (
+                <>
+                  <dt className="text-muted-foreground">{status === "Expired" ? "Expired" : "Expires"}</dt>
+                  <dd>{a.expiresAt.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</dd>
+                </>
+              )}
+              {a.refreshFailedAt && (
+                <>
+                  <dt className="text-muted-foreground">Renewal failed</dt>
+                  <dd className="text-destructive">{a.refreshFailedAt.toLocaleString()}</dd>
+                </>
+              )}
+            </dl>
+            {caps && (
+              <section className="grid gap-2">
+                <header className="flex items-baseline justify-between">
+                  <h3 className="font-medium">Messaging capabilities</h3>
+                  <small>{caps.checkedAt ? "Checked " + caps.checkedAt.slice(0, 10) + " UTC" : "Not checked yet"}</small>
+                </header>
+                <small>{caps.login}</small>
+                <dl className="grid grid-cols-[1fr_auto] overflow-hidden rounded-lg border text-[13px]">
+                  {Object.entries(capabilityLabels).map(([key, label]) => {
+                    const value = caps[key as keyof typeof capabilityLabels];
+                    return (
+                      <div key={key} className="contents [&>*]:border-b [&:last-child>*]:border-b-0">
+                        <dt className="px-3 py-1.5">{label}</dt>
+                        <dd className="px-3 py-1.5 text-right">
+                          <span className="status" data-state={ready(value) ? "Active" : value === "Missing" ? "failed" : value}>
+                            {value}
+                          </span>
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {caps.recovery} Only verified actions can go live. A required follow check also needs policy clearance.
+                </p>
+              </section>
+            )}
+            {social && (
+              <section className="grid gap-2">
+                <header className="flex items-baseline justify-between">
+                  <h3 className="font-medium">Channel capabilities</h3>
+                  <small>{social.formats.join(", ")}</small>
+                </header>
+                <dl className="grid overflow-hidden rounded-lg border text-[13px]">
+                  {operations.map(([name, operation]) => (
+                    <div key={name} className="grid grid-cols-[1fr_auto] gap-x-3 border-b px-3 py-1.5 last:border-b-0">
+                      <dt className="capitalize">{name.replace(/([A-Z])/g, " $1").toLowerCase()}</dt>
+                      <dd className="text-right">
+                        <span className="status" data-state={operation.status === "supported" ? "Active" : operation.status === "access-blocked" ? "failed" : operation.status}>
+                          {operation.status.replace("-", " ")}
+                        </span>
+                      </dd>
+                      <dd className="col-span-2 text-xs text-muted-foreground">{operation.reason}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Access and quota depend on provider approval. Check your provider dashboard for costs.
+                </p>
+              </section>
+            )}
+            {(reconnect || a.connected) && (
+              <DialogFooter>
+                {a.connected && (
+                  <Button variant="ghost" className="text-destructive sm:mr-auto" onClick={() => { setOpen(false); disconnect(); }}>
+                    Disconnect
+                  </Button>
+                )}
+                {reconnect && <Button onClick={() => { setOpen(false); connect(a.channel); }}>Reconnect</Button>}
+              </DialogFooter>
+            )}
+          </DialogContent>
+        </Dialog>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -425,18 +512,18 @@ export function Automations({
           <SelectItem value="any_comment">Any comment</SelectItem>
           <SelectItem value="keywords">Keywords</SelectItem>
         </RuleFilter>
-        {filtered && (
-          <Button variant="ghost" size="sm" onClick={() => {
+        {/* Always mounted so the controls after it never shift; hidden when there's nothing to clear. */}
+        <Button variant="ghost" size="sm" className={filtered ? "" : "invisible"} aria-hidden={!filtered}
+          tabIndex={filtered ? undefined : -1} onClick={() => {
             setQuery("");
             setAccountId("all");
             setStatusFilter("all");
             setTrigger("all");
           }}>
-            <X /> Clear filters
-          </Button>
-        )}
+          <X /> Clear filters
+        </Button>
         {needsAccount && <Button onClick={connect}>Reconnect Instagram</Button>}
-        <small aria-live="polite">
+        <small aria-live="polite" className="tabular-nums">
           {rows.length} of {rules.length}
         </small>
       </div>

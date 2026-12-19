@@ -226,14 +226,14 @@ export function MediaLibrary(props: MediaLibraryProps) {
             <small role="status">Preview unavailable. Check the format and URL.</small>
           ) : kind !== "video" ? (
             <img
-              className="max-h-56 w-full object-contain"
+              className="h-56 w-full rounded bg-muted object-contain"
               alt={kind === "cover" ? "Cover preview" : "Image preview"}
               src={mediaUrl}
               onError={() => setFailed(mediaUrl)}
             />
           ) : (
             <video
-              className="max-h-56 w-full"
+              className="h-56 w-full rounded bg-muted"
               controls
               preload="metadata"
               aria-label="Video preview"

@@ -9,36 +9,43 @@
   width: 16px;
 }
 .tools {
-  @apply flex flex-wrap items-center gap-2 border-b px-3 py-3 sm:px-5;
+  @apply flex flex-wrap items-center gap-2 border-b px-3 py-2 sm:px-5;
 }
 .tools [data-slot="select-trigger"] {
   max-width: min(16rem, 100%);
 }
-.week {
-  @apply grid grid-cols-7 divide-x overflow-hidden rounded-lg border bg-card;
+.chip {
+  @apply inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1.5 text-[11px] whitespace-nowrap text-muted-foreground;
 }
-.week button {
-  @apply relative h-16 min-w-0 flex-col gap-0.5 rounded-none border-none p-0;
+/* Calendar event: tinted by account hue, dimmed once it is no longer upcoming. */
+.event {
+  --tint: oklch(0.62 0.14 var(--hue));
+  @apply flex size-full flex-col overflow-hidden rounded-[4px] border-l-[3px] px-1.5 py-0.5 text-left text-[11px] leading-4;
+  border-left-color: var(--tint);
+  background: color-mix(in oklch, var(--tint) 16%, var(--paper));
+  transition: transform 120ms var(--ease-out), box-shadow 150ms ease;
 }
-.week button[aria-current] b {
-  color: var(--highlight);
+.event:hover {
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 }
-.week button[aria-pressed="true"] {
-  background: var(--wash);
-  box-shadow: inset 0 -2px var(--brand);
+.event:active {
+  transform: scale(0.98);
 }
-.week button:focus-visible {
-  outline: 2px solid var(--highlight);
-  outline-offset: -3px;
+.event[data-past] {
+  background: color-mix(in oklch, var(--tint) 7%, var(--paper));
+  border-left-style: dashed;
 }
-.week i {
-  @apply absolute bottom-1 size-1 rounded-full bg-primary;
+.event[data-past] b {
+  color: var(--subtle);
 }
-.posts small {
-  @apply mt-1 block wrap-anywhere;
+.event[data-state="failed"] {
+  --tint: var(--brand);
 }
-.posts p {
-  @apply mt-2 whitespace-pre-wrap;
+.event b {
+  @apply font-medium;
+}
+.event span {
+  @apply text-muted-foreground;
 }
 .status {
   @apply inline-flex items-center gap-1.5 text-xs capitalize;
@@ -57,13 +64,13 @@
   background: light-dark(#306ac6, #90bafd);
 }
 .records th {
-  @apply h-9 bg-muted/40 font-mono text-xs tracking-wide text-muted-foreground uppercase;
+  @apply h-8 text-xs font-normal text-muted-foreground;
 }
 .records :is(td, th) {
   @apply px-5;
 }
 .records td {
-  @apply max-w-72 py-3 whitespace-normal wrap-anywhere;
+  @apply h-11 max-w-72 py-1.5 whitespace-normal wrap-anywhere;
 }
 .records td:last-child {
   @apply text-right;
@@ -86,12 +93,17 @@
 .mcp pre {
   @apply min-w-0 overflow-auto rounded-lg border bg-card p-4 font-mono text-xs;
 }
-.editor[data-slot="sheet-content"] {
-  width: min(100%, 32rem);
+.editor[data-slot="dialog-content"] {
+  display: flex;
+  flex-direction: column;
+  width: min(calc(100% - 2rem), 36rem);
   max-width: none;
+  max-height: min(90dvh, 52rem);
+  padding: 0;
   gap: 0;
+  overflow: hidden;
 }
-.editor [data-slot="sheet-header"] {
+.editor [data-slot="dialog-header"] {
   @apply border-b px-5 py-4;
 }
 .editor form {

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { socialRuleAction, listSocialRulesAction, dmSocialEngagement, readSocialEngagement, replySocialEngagement } from "./engagement-actions";
@@ -32,7 +32,7 @@ const metrics = {
   ],
 };
 
-export function SocialEngagement({accountId, postId, channel}: {accountId: string; postId: string; channel: keyof typeof metrics}) {
+export function SocialEngagement({accountId, postId, channel, autoLoad = false}: {accountId: string; postId: string; channel: keyof typeof metrics; autoLoad?: boolean}) {
   const [data, setData] = useState<Awaited<ReturnType<typeof readSocialEngagement>>>();
   const [rule, setRule] = useState<Awaited<ReturnType<typeof listSocialRulesAction>>[number] | null>();
   const [busy, setBusy] = useState(false);
@@ -44,6 +44,9 @@ export function SocialEngagement({accountId, postId, channel}: {accountId: strin
     catch { setStatus("Could not load engagement. Check account access and retry."); }
     finally { setBusy(false); }
   }
+  // Opened from a dialog the person asked for, so load straight away instead of asking twice.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (autoLoad) load(); }, []);
   return <section aria-label="Post engagement">
     <Button type="button" variant="outline" disabled={busy} onClick={load}>{data ? "Refresh engagement" : "View engagement"}</Button>
     {data && <>

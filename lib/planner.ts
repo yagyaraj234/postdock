@@ -12,6 +12,7 @@ const input = z.object({
   newest: z.boolean(),
   boundaries: z.array(z.date()).length(8),
   day: z.int().min(0).max(6).optional(),
+  week: z.boolean().optional(),
   offset: z.int().nonnegative(),
 });
 const states: Record<(typeof plannerTabs)[number], Post["status"][]> = {
@@ -39,7 +40,7 @@ export function postPage(
 }
 
 export async function readPlanner(value: z.input<typeof input>) {
-  const { tab, filter, query, newest, boundaries, day, offset, accountsAvailable } = input.parse(value);
+  const { tab, filter, query, newest, boundaries, day, week, offset, accountsAvailable } = input.parse(value);
   const channel = channels.find((c) => c === filter);
   const accountName = accountsAvailable
     ? sql`(select ${accounts.name} from ${accounts} where ${accounts.id} = ${posts.accountId})`
@@ -84,16 +85,23 @@ export async function readPlanner(value: z.input<typeof input>) {
       const upcoming = totals.filter((row) => states.Upcoming.includes(row.status));
       const days = dates.map((_, i) => upcoming.reduce((sum, row) => sum + row.days[i], 0));
       const next = Math.min(...upcoming.filter((r) => r.next != null).map((r) => Number(r.next)));
-      const selected = tab === "Upcoming" ? day : undefined;
-      const total = selected === undefined ? counts[tab] : days[selected];
+      const selected = tab === "Upcoming" && !week ? day : undefined;
+      const span = week && tab === "Upcoming"
+        ? and(gte(posts.scheduledAt, boundaries[0]), lt(posts.scheduledAt, boundaries[7]))
+        : undefined;
+      let total = span ? days.reduce((a, b) => a + b, 0) : selected === undefined ? counts[tab] : days[selected];
       const start = Math.min(offset, Math.max(0, Math.floor((total - 1) / pageSize)) * pageSize);
+      // The week grid also shows what already went out, like a calendar.
+      const shown = span ? [...states.Upcoming, ...states.Published, ...states.Failed] : states[tab];
       const where = and(
         matches,
-        inArray(posts.status, states[tab]),
+        inArray(posts.status, shown),
         selected === undefined ? undefined : dates[selected],
+        span,
       );
       const order = (newest ? desc : asc)(sql`coalesce(${posts.scheduledAt}, ${posts.updatedAt})`);
       const rows = await postPage(tx, where, order, start);
+      if (span) [{ total }] = await tx.select({ total: count() }).from(posts).where(where);
       return { rows, counts, days, next, total, start, pageSize };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },

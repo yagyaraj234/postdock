@@ -51,6 +51,21 @@ export async function redditPublish(token: string, post: {subreddit:string;title
   if (!/^[A-Za-z0-9_]{2,21}$/.test(post.subreddit) || !post.title.trim() || post.title.length > 300)
     throw new InputError("Enter a valid subreddit and a title of up to 300 characters.");
   if (post.url && !/^https?:\/\//i.test(post.url)) throw new InputError("Enter an HTTP or HTTPS link.");
+  const community = "/r/" + post.subreddit;
+  const [about, rules] = await Promise.all([
+    request(token, community + "/about"),
+    request(token, "/api/v1/" + post.subreddit + "/post_requirements"),
+  ]);
+  const kind = post.url ? "link" : "self";
+  if (["self", "link"].includes(about.data?.submission_type) && about.data.submission_type !== kind)
+    throw new ProviderRejectedError("This community does not accept this post format.");
+  if (rules.is_flair_required && !post.flairId)
+    throw new ProviderRejectedError("This community requires flair.");
+  if (post.title.length < (rules.title_text_min_length ?? 0) || post.title.length > (rules.title_text_max_length ?? 300))
+    throw new ProviderRejectedError("The title length does not meet this community's requirements.");
+  if (kind === "self" && ((rules.body_restriction_policy === "required" && !post.text?.trim()) ||
+      (rules.body_restriction_policy === "notAllowed" && post.text)))
+    throw new ProviderRejectedError("The post body does not meet this community's requirements.");
   const data = (await request(token,"/api/submit",{
     sr:post.subreddit,title:post.title,...(post.url ? {kind:"link",url:post.url} : {kind:"self",text:post.text || ""}),
     ...(post.flairId ? {flair_id:post.flairId} : {}),
@@ -72,7 +87,9 @@ export async function redditComments(token:string,receipt:string) {
 export async function redditMetrics(token:string,receipt:string) {
   submissionId(receipt);
   const item = (await request(token,"/api/info?id=" + receipt)).data?.children?.[0]?.data;
-  return {score:item?.score ?? null,comments:item?.num_comments ?? null};
+  const moderation = item?.removed_by_category === "automod_filtered" ? "awaiting moderation"
+    : item?.removed_by_category ? "removed" : item?.approved_at_utc ? "approved" : "unconfirmed";
+  return {score:item?.score ?? null,comments:item?.num_comments ?? null,moderation};
 }
 
 export async function redditReply(token:string,parentFullname:string,text:string) {

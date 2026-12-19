@@ -15,7 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { batchLimit, newRow, prepareBatch, type BatchRow } from "../lib/batch";
-import { names } from "../lib/channels";
+import { socialFormats } from "../lib/social/capabilities";
+import { postLimit, names } from "../lib/channels";
 import type { Account } from "../lib/schema";
 import { AttachmentPicker } from "./attachment-picker";
 import { scheduleBatch } from "./batch-actions";
@@ -160,6 +161,9 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
               })
             : rows.map((row, i) => {
                 const account = accounts.find((a) => a.id === row.accountId);
+                const formats = account && socialFormats(account.channel);
+                const options = row.providerOptions ?? {};
+                const updateOptions = (changes: typeof options) => edit(row, {providerOptions: {...options, ...changes}});
                 return (
                   <fieldset
                     key={row.requestId}
@@ -172,13 +176,15 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                         value={account?.id ?? ""}
                         onValueChange={(accountId) => {
                           const channel = accounts.find((a) => a.id === accountId)?.channel;
-                          const kind =
+                          const supported = channel && socialFormats(channel);
+                          const first = supported?.find(k => k !== "carousel");
+                          const kind = first && !supported?.includes(row.kind) ? first :
                             channel === "linkedin"
                               ? "text"
                               : channel === "instagram" && row.kind === "text"
                                 ? "image"
                                 : row.kind;
-                          edit(row, { accountId, kind, flowVersionId: undefined });
+                          edit(row, { accountId, kind, flowVersionId: undefined, providerOptions: channel === account?.channel ? options : channel === "youtube" ? {privacyStatus:"private",madeForKids:false} : undefined });
                         }}
                       >
                         <SelectTrigger aria-label="Account" className="w-full min-w-0">
@@ -199,10 +205,26 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                         onChange={(e) => edit(row, { time: e.target.value })}
                       />
                     </div>
+                    {(account?.channel === "reddit" || account?.channel === "youtube") &&
+                      <label>Title<Input value={options.title ?? ""} onChange={e => updateOptions({title:e.target.value})} /></label>}
+                    {account?.channel === "reddit" && <>
+                      <label>Subreddit<Input value={options.subreddit ?? ""} onChange={e => updateOptions({subreddit:e.target.value})} /></label>
+                      <label>Flair ID (optional)<Input value={options.flairId ?? ""} onChange={e => updateOptions({flairId:e.target.value})} /></label>
+                      <label>Submission link (optional)<Input type="url" value={options.linkUrl ?? ""} onChange={e => updateOptions({linkUrl:e.target.value})} /></label>
+                    </>}
+                    {account?.channel === "youtube" && <>
+                      <Select value={options.privacyStatus ?? "private"} onValueChange={(privacyStatus: "public"|"private"|"unlisted") => updateOptions({privacyStatus})}>
+                        <SelectTrigger aria-label="Visibility"><SelectValue /></SelectTrigger>
+                        <SelectContent>{["private","public","unlisted"].map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent>
+                      </Select>
+                      <label><input type="checkbox" checked={!!options.madeForKids} onChange={e => updateOptions({madeForKids:e.target.checked})} /> Made for kids</label>
+                    </>}
+                    {(account?.channel === "x" || account?.channel === "bluesky") && row.kind === "image" &&
+                      <label>Image description<Input value={options.altText ?? ""} onChange={e => updateOptions({altText:e.target.value})} /></label>}
                     <Textarea
                       aria-label="Post content"
                       placeholder="Post content"
-                      maxLength={4096}
+                      maxLength={account ? postLimit(account.channel, row.kind) : undefined}
                       value={row.body}
                       onChange={(e) => edit(row, { body: e.target.value })}
                     />
@@ -215,13 +237,13 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent position="popper">
-                          {account?.channel !== "instagram" && (
+                          {(formats ? formats.includes("text") : account?.channel !== "instagram") && (
                             <SelectItem value="text">Text</SelectItem>
                           )}
-                          {account?.channel !== "linkedin" && (
+                          {(formats ? formats.includes("image") : account?.channel !== "linkedin") && (
                             <SelectItem value="image">Image</SelectItem>
                           )}
-                          {account?.channel !== "linkedin" && (
+                          {(formats ? formats.includes("video") : account?.channel !== "linkedin") && (
                             <SelectItem value="video">
                               {account?.channel === "instagram" ? "Reel" : "Video"}
                             </SelectItem>
@@ -255,7 +277,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                           aria-label="Public media URL"
                           placeholder="Public HTTPS media URL"
                           type="url"
-                          maxLength={4096}
+                          maxLength={account ? postLimit(account.channel, row.kind) : undefined}
                           value={row.mediaUrl}
                           onChange={(e) => edit(row, { mediaUrl: e.target.value, filename: undefined })}
                         />
@@ -266,7 +288,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                         aria-label="Reel cover URL"
                         placeholder="Optional cover · Public HTTPS JPEG URL"
                         type="url"
-                        maxLength={4096}
+                        maxLength={account ? postLimit(account.channel, row.kind) : undefined}
                         value={row.coverUrl}
                         onChange={(e) => edit(row, { coverUrl: e.target.value })}
                       />

@@ -36,9 +36,24 @@ echo "Deploying $revision to https://postdock.yagyaraj.com"
 
 umask 077
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-aws lightsail get-instance-access-details --region ap-southeast-2 \
-  --instance-name postdock-vm --protocol ssh --output json |
+instance=(--region ap-southeast-2 --instance-name postdock-vm)
+temporary_rule=
+cleanup() {
+  local status=$?
+  rm -rf "$tmp"
+  if [[ -n $temporary_rule ]]; then
+    if ! aws lightsail close-instance-public-ports "${instance[@]}" --port-info "$temporary_rule" >/dev/null; then
+      echo "Could not confirm SSH rule cleanup. Check TCP port 22 for $ip/32 on postdock-vm." >&2
+      status=1
+    fi
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+aws lightsail get-instance-access-details "${instance[@]}" --protocol ssh --output json |
   node --input-type=module -e '
     import { readFileSync, writeFileSync } from "node:fs";
     const raw = readFileSync(0, "utf8");
@@ -53,6 +68,29 @@ aws lightsail get-instance-access-details --region ap-southeast-2 \
 echo '52.63.122.134 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICey1nIFIxbHK3nJNOe3el7QsooK3VnP4d74XMigzORC' > "$tmp/known_hosts"
 echo "Building on Lightsail. This can take a few minutes."
 git archive --format=tar.gz --output="$tmp/source.tar.gz" "$revision" -- . ':(exclude,glob)**/.env*'
+ip=$(curl -4fsS --max-time 10 https://checkip.amazonaws.com)
+rule_needed=$(aws lightsail get-instance-port-states "${instance[@]}" --output json |
+  node --input-type=module -e '
+    import { BlockList, isIPv4 } from "node:net";
+    import { readFileSync } from "node:fs";
+    const ip = process.argv[1];
+    if (!isIPv4(ip)) throw Error("Could not determine public IPv4 address.");
+    const allowed = new BlockList();
+    for (const rule of JSON.parse(readFileSync(0, "utf8")).portStates) {
+      if (rule.state !== "open") continue;
+      if (rule.protocol !== "all" && !(rule.protocol === "tcp" && rule.fromPort <= 22 && rule.toPort >= 22)) continue;
+      for (const cidr of rule.cidrs) {
+        const [address, prefix] = cidr.split("/");
+        allowed.addSubnet(address, Number(prefix));
+      }
+    }
+    console.log(allowed.check(ip) ? "no" : "yes");
+  ' -- "$ip")
+if [[ $rule_needed == yes ]]; then
+  # Arm cleanup first in case AWS accepts the request but the response is lost.
+  temporary_rule="fromPort=22,toPort=22,protocol=tcp,cidrs=$ip/32"
+  aws lightsail open-instance-public-ports "${instance[@]}" --port-info "$temporary_rule" >/dev/null
+fi
 ssh -i "$tmp/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=12 \
   -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" \
   ubuntu@52.63.122.134 '

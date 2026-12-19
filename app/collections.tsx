@@ -1,4 +1,3 @@
-import { socialCapabilities } from "../lib/social/capabilities";
 import { useState } from "react";
 import { Ellipsis, Plus, Search, SquarePen, Trash2, X } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -233,7 +232,7 @@ export function Accounts({
           <TableBody>
             {rows.map((a) => {
               const status = accountStatus(a);
-              const capabilities = socialCapabilities(a.channel, a.connected, a.expiresAt, a.grantedScope);
+              const capabilities = a.socialCapabilities;
               return (
                 <TableRow key={a.id}>
                   <TableCell className="max-[700px]:w-full">

@@ -58,10 +58,10 @@ export const accountFields = {
   name: accounts.name,
   expiresAt: accounts.expiresAt,
   refreshFailedAt: accounts.refreshFailedAt,
-  grantedScope: accounts.grantedScope,
   connected: sql<boolean>`${accounts.token} is not null`,
 };
 export type Account = SelectResultFields<typeof accountFields> & {
+  socialCapabilities?: ReturnType<typeof import("./social/capabilities").socialCapabilities>;
   instagramCapabilities?: import("./accounts").InstagramCapabilities;
 };
 const time = (name: string) => timestamp(name, { withTimezone: true });

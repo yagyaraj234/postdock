@@ -11,6 +11,7 @@ import { channels, type Channel } from "./channels";
 
 const capabilityFields = {
   ...accountFields,
+  grantedScope: accounts.grantedScope,
   unified: sql<boolean>`${accounts.instagramConfigId} is not null`,
   evidence: accounts.instagramEvidence,
 };
@@ -73,8 +74,8 @@ export async function requireInstagramCapabilities(
 export async function listAccounts() {
   const rows = await db.select(capabilityFields).from(accounts).orderBy(accounts.name);
   return rows.map((account) => {
-    const { unified, evidence, ...row } = account;
-    const report = socialCapabilities(row.channel, row.connected, row.expiresAt, row.grantedScope);
+    const { unified, evidence, grantedScope, ...row } = account;
+    const report = socialCapabilities(row.channel, row.connected, row.expiresAt, grantedScope);
     if (report) return { ...row, socialCapabilities: report };
     return row.channel === "instagram" ? { ...row, instagramCapabilities: capabilities(account) } : row;
   });

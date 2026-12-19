@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { readSocialEngagement, replySocialEngagement } from "./engagement-actions";
+import { dmSocialEngagement, readSocialEngagement, replySocialEngagement } from "./engagement-actions";
 
 export function SocialEngagement({accountId, postId}: {accountId: string; postId: string}) {
   const [data, setData] = useState<Awaited<ReturnType<typeof readSocialEngagement>>>();
@@ -29,15 +29,19 @@ export function SocialEngagement({accountId, postId}: {accountId: string; postId
         if (!text || busy) return;
         setBusy(true);
         try {
-          await replySocialEngagement(accountId, postId, comment.id, text);
+          const submitter = (event.nativeEvent as SubmitEvent).submitter;
+          const privateMessage = submitter instanceof HTMLButtonElement && submitter.value === "dm";
+          const send = privateMessage ? dmSocialEngagement : replySocialEngagement;
+          await send(accountId, postId, comment.id, text);
           form.reset();
-          setStatus("Reply sent.");
+          setStatus(privateMessage ? "Direct message sent." : "Reply sent.");
         } catch { setStatus("Could not confirm delivery. Check the conversation before retrying."); }
         finally { setBusy(false); }
       }}>
         <blockquote>{comment.text}</blockquote>
-        <label>Public reply<Textarea required name="reply" /></label>
-        <Button disabled={busy} type="submit">Send reply</Button>
+        <label>Message<Textarea required name="reply" /></label>
+        <Button disabled={busy} type="submit">Reply publicly</Button>
+        {comment.recipientId && <Button disabled={busy} type="submit" value="dm">Message comment author privately</Button>}
       </form>)}
     </>}
     <p role="status">{status}</p>

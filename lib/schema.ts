@@ -381,6 +381,7 @@ export const socialReplyRules = pgTable("social_reply_rules", {
   reply: text().notNull(),
   enabled: boolean().notNull().default(false),
   activatedAt: time("activated_at").notNull().defaultNow(),
+  cursor: text(),
   nextPoll: time("next_poll").notNull().defaultNow(),
 });
 export const socialReplyEvents = pgTable("social_reply_events", {

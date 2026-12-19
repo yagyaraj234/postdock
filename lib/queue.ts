@@ -1,4 +1,4 @@
-import { pollSocialRules } from "./social-rules";
+import { nextSocialRulePoll, pollSocialRules } from "./social-rules";
 import { scanDelay } from "./flow-branches";
 import { scanExports } from "./flow-exports";
 import { purgeExpiredAnswers } from "./flow-audience";
@@ -23,6 +23,7 @@ type Queue = {
   retryAfter: number;
   active: Map<Promise<void>, number>;
   cleanup?: { task: Promise<void>; startedAt: number };
+  socialPoll?: { task: Promise<void>; startedAt: number };
   follow?: { task: Promise<void>; startedAt: number };
   reconciliation?: { task: Promise<void>; startedAt: number };
   expectedAt: number;
@@ -46,6 +47,7 @@ export function schedulerHealthy() {
     !queue.stopping &&
     now - queue.expectedAt < 2 * 60_000 &&
     now - (queue.cleanup?.startedAt ?? now) < 15 * 60_000 &&
+    now - (queue.socialPoll?.startedAt ?? now) < 15 * 60_000 &&
     now - (queue.follow?.startedAt ?? now) < 15 * 60_000 &&
     now - (queue.reconciliation?.startedAt ?? now) < 15 * 60_000 &&
     [...queue.active.values()].every((start) => now - start < 15 * 60_000)
@@ -59,7 +61,7 @@ export async function deliver(id: string) {
 export function drain() {
   queue.stopping = true;
   clearTimeout(queue.timer);
-  return Promise.allSettled([queue.running, queue.follow?.task, queue.cleanup?.task, queue.reconciliation?.task, ...queue.active.keys()]);
+  return Promise.allSettled([queue.running, queue.socialPoll?.task, queue.follow?.task, queue.cleanup?.task, queue.reconciliation?.task, ...queue.active.keys()]);
 }
 
 // Wake on changes and deadlines so an idle Neon compute can suspend.
@@ -167,8 +169,17 @@ async function scan() {
         });
       queue.active.set(task, Date.now());
     }
-    const ruleDelay = await pollSocialRules();
-    if (ruleDelay !== undefined) delay = Math.min(delay ?? Infinity, ruleDelay);
+    const socialDue = queue.socialPoll ? undefined : await nextSocialRulePoll();
+    if (socialDue && !queue.stopping) {
+      if (+socialDue > Date.now()) delay = Math.min(delay ?? Infinity, +socialDue-Date.now());
+      else {
+        const task = pollSocialRules().then(() => {}).catch(backOffAfterError).finally(() => {
+          queue.socialPoll = undefined;
+          wake();
+        });
+        queue.socialPoll = {task,startedAt:Date.now()};
+      }
+    }
     const expiry = await purgeExpiredComments();
     if (expiry) delay = Math.min(delay ?? Infinity, Math.max(0, +expiry - Date.now()));
     if (cleanup && !queue.cleanup)

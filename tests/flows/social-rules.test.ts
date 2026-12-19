@@ -25,6 +25,9 @@ test("overlapping account rules dispatch one public reply for a replayed comment
     await saveSocialRule({...target,keyword:"LINK",reply:"Here you go",enabled:true});
   }
   await assert.rejects(saveSocialRule({...destinations[0],postId:destinations[1].postId,keyword:"link",reply:"wrong",enabled:true}));
+  const unchanged = {...destinations[0],keyword:"LINK",reply:"Here you go",enabled:true};
+  const original = await saveSocialRule(unchanged);
+  assert.equal(+(await saveSocialRule(unchanged)).activatedAt,+original.activatedAt);
   const sent: string[] = [];
   const at = new Date(Date.now()+1).toISOString();
   t.mock.method(globalThis,"fetch", async (url: string, options:RequestInit) => {
@@ -32,6 +35,9 @@ test("overlapping account rules dispatch one public reply for a replayed comment
     if (endpoint.pathname.endsWith("/videos")) return Response.json({items:[{statistics:{}}]});
     if (endpoint.pathname.endsWith("/commentThreads")) {
       const ownPost = endpoint.searchParams.get("videoId") === "owner-a-video";
+      if (ownPost && !endpoint.searchParams.get("pageToken")) return Response.json({
+        nextPageToken:"next",items:[{snippet:{topLevelComment:{id:"irrelevant",snippet:{textDisplay:"no"}}}}],
+      });
       return Response.json({items:ownPost ? [{snippet:{topLevelComment:{id:"comment-1",snippet:{
         textDisplay:"Link",textOriginal:"Link",authorChannelId:{value:"viewer"},publishedAt:at,
       }}}}] : []});
@@ -41,7 +47,7 @@ test("overlapping account rules dispatch one public reply for a replayed comment
     sent.push(new Headers(options.headers).get("authorization")!);
     return Response.json({id:"reply-1"});
   });
-  for (let i=0;i<3;i++) {
+  for (let i=0;i<6;i++) {
     await db.update(socialReplyRules).set({nextPoll:new Date(0)}).where(eq(socialReplyRules.postId,destinations[i%2].postId));
     await pollSocialRules();
   }

@@ -55,7 +55,7 @@
 @layer base {
   :root {
     color-scheme: light;
-    --canvas: light-dark(#faf9f7, #161615);
+    --canvas: light-dark(#fff, #161615);
     --paper: light-dark(#fff, #20201f);
     --wash: light-dark(#eeedea, #30302e);
     --ink: light-dark(#1d1c1a, #f6f5f2);

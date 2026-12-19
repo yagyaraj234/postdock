@@ -2820,13 +2820,33 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   await page.getByText("Write a public reply or a private message.").waitFor();
   await field(page, "reply").fill("Sent");
   await field(page, "dm").fill("Private details");
-  await checkPending(page, base + "/automations", button(page, "Browse recent posts and Reels"), "Loading recent posts");
-  const recent = page.getByRole("combobox", { name: "Recent Instagram media" });
-  await pick(page, "Recent Instagram media", /10177$/);
+  const cover = "https://cdn.example.test/reel-cover.jpg";
+  await page.route(cover, route => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="200"><rect width="120" height="200" fill="red"/></svg>',
+  }));
+  await Promise.all([
+    page.waitForEvent("requestfailed", req => req.url() === "https://cdn.example.test/post-cover.jpg"),
+    checkPending(page, base + "/automations", button(page, "Browse recent posts and Reels"), "Loading recent posts"),
+  ]);
+  const recent = page.getByRole("radiogroup", { name: "Recent Instagram media" });
+  const reel = page.getByRole("radio", { name: /10177$/ });
+  const photo = page.getByRole("radio", { name: /10179$/ });
+  const image = recent.locator("label").filter({ has: reel }).locator("img");
+  assert.equal(await image.getAttribute("src"), cover);
+  await eventually(() => image.evaluate(img => img.naturalWidth > 0));
+  await recent.locator("label").filter({ has: photo }).locator("svg").waitFor();
+  await image.click();
+  assert.equal(await field(page, "mediaId").inputValue(), "10177");
+  await reel.press("ArrowRight");
+  await eventually(() => photo.isChecked());
+  assert.equal(await field(page, "mediaId").inputValue(), "10179");
+  await photo.press("Tab");
+  assert.equal(await recent.evaluate(group => group.contains(document.activeElement)), false);
   await pick(page, "Account", two.name + " · " + two.externalId);
   assert.equal(await field(page, "mediaId").inputValue(), "");
   await click(page, "Browse recent posts and Reels");
-  await pick(page, "Recent Instagram media", /20277$/);
+  await recent.getByRole("radio", { name: /20277$/ }).click();
   await click(page, "Save rule");
   await row(page, "20277").waitFor();
   const search = page.getByLabel("Search rules");
@@ -2863,8 +2883,11 @@ test("Instagram rule lifecycle keeps a manual media ID distinct from all posts w
   assert.equal((await call("list_rules"))[0].enabled, true);
   await chooseAction(page, "Edit rule");
   await click(page, "Browse recent posts and Reels");
-  assert.equal(await recent.innerText(), "Manual media ID · 8899");
-  await pick(page, "Recent Instagram media", "All posts and Reels");
+  const manual = recent.getByRole("radio", { name: "Manual media ID · 8899", exact: true });
+  assert.ok(await manual.isChecked());
+  await manual.click();
+  assert.ok(await enabled.isChecked());
+  await recent.getByRole("radio", { name: "All posts and Reels", exact: true }).click();
   assert.equal(await field(page, "mediaId").inputValue(), "");
   assert.equal(await enabled.isChecked(), false);
   await click(page, "Save rule");

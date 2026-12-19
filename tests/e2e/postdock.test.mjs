@@ -3550,7 +3550,7 @@ test("an open editor cannot undo an MCP pause or a change of destination", async
   assert.deepEqual(await call("list_rules"), [paused]);
 });
 
-test("MCP sends a DM only to the author of a reviewed comment on the selected published post", async () => {
+test("MCP sends a DM only to the author of a reviewed comment on the selected published post", async t => {
   const sql = postgres(target.href);
   const { seal, credentialIdentity } = await tsImport("../../lib/security.ts", import.meta.url);
   const previousKey = process.env.ACCOUNT_KEY;
@@ -3570,6 +3570,15 @@ test("MCP sends a DM only to the author of a reviewed comment on the selected pu
     const input = {accountId:account.id,postId:post.id};
     const result = await call("list_social_engagement",input);
     assert.equal(result.metrics.like_count,0);
+    const page = await open(t);
+    await login(page);
+    await click(page, "Published");
+    await click(page, "View engagement");
+    const engagement = page.getByRole("region", {name:"Post engagement"});
+    await engagement.getByText("Likes", {exact:true}).waitFor();
+    assert.equal(await engagement.locator("dl div").filter({has:page.getByText("Likes",{exact:true})}).locator("dd").first().innerText(), "0");
+    await engagement.getByText("Times people liked this post.").waitFor();
+    assert.equal(await engagement.locator("dl div").filter({has:page.getByText("Bookmarks",{exact:true})}).locator("dd").first().innerText(), "Unavailable");
     assert.deepEqual(result.comments.map(({id,recipientId}) => [id,recipientId]), [["3303","4404"]]);
     await assert.rejects(call("send_social_dm",{...input,parentId:"4404",text:"Approved reply"}),/visible author/i);
     assert.ok(await call("send_social_dm",{...input,parentId:"3303",text:"Approved reply"}));

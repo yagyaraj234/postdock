@@ -4,7 +4,35 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { socialRuleAction, listSocialRulesAction, dmSocialEngagement, readSocialEngagement, replySocialEngagement } from "./engagement-actions";
 
-export function SocialEngagement({accountId, postId, rulesAvailable}: {accountId: string; postId: string; rulesAvailable: boolean}) {
+const metrics = {
+  youtube: [
+    ["privacyStatus","Verified visibility","Audience setting currently reported by YouTube."],
+    ["viewCount","Views","Video views counted by YouTube."],
+    ["likeCount","Likes","Times people liked this video."],
+    ["commentCount","Comments","Comments counted on this video."],
+  ],
+  reddit: [
+    ["score","Score","Submission score reported by Reddit, based on votes."],
+    ["comments","Comments","Comments counted on this submission."],
+    ["moderation","Moderation status","Latest moderation state available for this submission."],
+  ],
+  bluesky: [
+    ["likeCount","Likes","Times people liked this post."],
+    ["repostCount","Reposts","Times this post was reposted."],
+    ["replyCount","Replies","Replies counted on this post."],
+    ["quoteCount","Quotes","Posts that quote this post."],
+  ],
+  x: [
+    ["like_count","Likes","Times people liked this post."],
+    ["retweet_count","Reposts","Times this post was reposted."],
+    ["reply_count","Replies","Replies counted on this post."],
+    ["quote_count","Quotes","Posts that quote this post."],
+    ["bookmark_count","Bookmarks","Times this post was bookmarked."],
+    ["impression_count","Impressions","Times X recorded this post being seen."],
+  ],
+};
+
+export function SocialEngagement({accountId, postId, channel}: {accountId: string; postId: string; channel: keyof typeof metrics}) {
   const [data, setData] = useState<Awaited<ReturnType<typeof readSocialEngagement>>>();
   const [rule, setRule] = useState<Awaited<ReturnType<typeof listSocialRulesAction>>[number] | null>();
   const [busy, setBusy] = useState(false);
@@ -21,8 +49,11 @@ export function SocialEngagement({accountId, postId, rulesAvailable}: {accountId
     {data && <>
       {data.warnings.map(message => <p key={message}>{message}</p>)}
       <p>Updated {new Date(data.refreshedAt).toLocaleString()}</p>
-      <dl>{Object.entries(data.metrics ?? {}).map(([name,value]) =>
-        <div key={name}><dt>{name}</dt><dd>{value == null ? "Unavailable" : String(value)}</dd></div>)}</dl>
+      <dl>{metrics[channel].map(([key, name, definition]) => {
+        const result = data.metrics as Record<string, unknown> | null;
+        const value = result?.[key];
+        return <div key={key}><dt>{name}</dt><dd>{value == null ? "Unavailable" : String(value)}</dd><dd className="text-muted-foreground">{definition}</dd></div>;
+      })}</dl>
       {!data.comments.length && <p>No comments returned.</p>}
       {data.comments.map(comment => <form key={comment.id} onSubmit={async event => {
         event.preventDefault();
@@ -46,7 +77,7 @@ export function SocialEngagement({accountId, postId, rulesAvailable}: {accountId
         {comment.recipientId && <Button disabled={busy} type="submit" value="dm">Message comment author privately</Button>}
       </form>)}
     </>}
-    {rulesAvailable && <Button variant="outline" type="button" disabled={busy} onClick={async () => {
+    {channel !== "x" && <Button variant="outline" type="button" disabled={busy} onClick={async () => {
       setBusy(true);
       try { setRule((await listSocialRulesAction(accountId)).find(item => item.postId === postId) ?? null); }
       catch { setStatus("Could not load the reply rule."); }

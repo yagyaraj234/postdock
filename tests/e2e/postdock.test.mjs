@@ -1121,6 +1121,26 @@ test("the Instagram composer uploads and schedules a manual Trial Reel", async (
   assert.deepEqual(JSON.parse(container.trial_params), { graduation_strategy: "MANUAL" });
 });
 
+test("switching the composer away from a Reel drops the hidden Trial Reel setting", async (t) => {
+  await connect("instagram");
+  const page = await open(t);
+  await login(page);
+  await click(page, "New post");
+  const dialog = page.getByRole("dialog");
+  const trial = dialog.getByRole("switch", { name: "Trial Reel" });
+  await click(dialog, "Reel");
+  await trial.click();
+  assert.equal(await trial.isChecked(), true);
+  await dialog.locator("button[aria-pressed]", { hasText: /^image$/i }).click();
+  assert.equal(await trial.count(), 0);
+  await field(dialog, "body").fill("Trial switched to photo");
+  await click(dialog, "Save draft");
+  await row(page, "Trial switched to photo").waitFor();
+  const draft = (await call("list_posts", { status: "draft" })).find(({ body }) => body === "Trial switched to photo");
+  assert.equal(draft.kind, "image");
+  assert.equal(draft.isTrialReel, false);
+});
+
 test("Trial Reel conflicts never replay as a standard reel, and rejection has no fallback", async () => {
   const ig = await connect("instagram");
   const input = {
@@ -1132,7 +1152,8 @@ test("Trial Reel conflicts never replay as a standard reel, and rejection has no
   await assert.rejects(call("save_post", { ...input, channel: "threads" }), /only available for Instagram Reels/);
   const trial = await call("save_post", input);
   const failed = await status(trial.id, "failed");
-  assert.match(failed.error, /No standard Reel was sent/);
+  assert.match(failed.error, /HTTP 403/);
+  assert.match(failed.error, /no standard Reel was sent/);
   assert.equal((await call("save_post", input)).id, trial.id);
   await assert.rejects(call("save_post", { ...input, isTrialReel: false }), /different post/);
   const standardInput = { ...input, isTrialReel: undefined, requestId: randomUUID(), body: "Standard control" };
@@ -3911,8 +3932,8 @@ test("a held Instagram schedule survives restart and needs a new time", async (t
   const caption = "Review missed Instagram schedule";
   const original = new Date(Date.now() - 600_000).toISOString();
   const input = {
-    channel: "instagram", accountId: ig.id, kind: "video", body: caption,
-    mediaUrl: "https://example.test/held.mp4", isAiGenerated: true, isTrialReel: true, action: "schedule",
+    channel: "instagram", accountId: ig.id, kind: "image", body: caption,
+    mediaUrl: "https://example.test/held.jpg", isAiGenerated: true, action: "schedule",
     automation: { trigger: { type: "keywords", keywords: ["link"] }, dm: "https://example.test/jobs", enabled: true },
     scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
   };
@@ -3950,8 +3971,44 @@ test("a held Instagram schedule survives restart and needs a new time", async (t
     assert.ok(rescheduled.revision > held.revision);
     assert.equal(rescheduled.mediaUrl, held.mediaUrl);
     assert.equal(rescheduled.isAiGenerated, true);
-    assert.equal(rescheduled.isTrialReel, true);
     assert.equal(rescheduled.automation?.dm, input.automation.dm);
+    assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
+  } finally {
+    await sql.end();
+  }
+});
+
+test("a held Trial Reel keeps its trial intent when rescheduled from the planner", async (t) => {
+  const ig = await connect("instagram");
+  const caption = "Review missed Trial Reel";
+  const original = new Date(Date.now() - 600_000).toISOString();
+  const saved = await call("save_post", {
+    channel: "instagram", accountId: ig.id, kind: "video", body: caption,
+    mediaUrl: "https://example.test/held-trial.mp4", isTrialReel: true, action: "schedule",
+    scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
+  });
+  const sql = postgres(target.href);
+  await stop();
+  try {
+    const deadline = new Date(Date.parse(original) + 300_000).toISOString();
+    await sql`update posts set scheduled_at = ${original}, hold_after = ${deadline} where id = ${saved.id}`;
+    await start();
+    const held = await status(saved.id, "held");
+    assert.equal(held.isTrialReel, true);
+
+    const page = await open(t);
+    await login(page);
+    await page.getByRole("tab", { name: /Failed/ }).click();
+    const post = row(page, caption);
+    await post.getByText("Trial Reel · manual sharing").waitFor();
+    await click(post, "Post actions");
+    await page.getByRole("menuitem", { name: "Reschedule" }).click();
+    const dialog = page.getByRole("dialog");
+    assert.equal(await dialog.getByRole("switch", { name: "Trial Reel" }).isChecked(), true);
+    await field(dialog, "time").fill("2035-10-05T12:00");
+    await click(dialog, "Reschedule post");
+    const rescheduled = await status(held.id, "scheduled");
+    assert.equal(rescheduled.isTrialReel, true);
     assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
   } finally {
     await sql.end();

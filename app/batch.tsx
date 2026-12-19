@@ -228,7 +228,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                     <Textarea
                       aria-label="Post content"
                       placeholder="Post content"
-                      maxLength={account ? postLimit(account.channel, row.kind) : undefined}
+                      maxLength={account && !["x","bluesky"].includes(account.channel) ? postLimit(account.channel, row.kind) : undefined}
                       value={row.body}
                       onChange={(e) => edit(row, { body: e.target.value })}
                     />
@@ -281,7 +281,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                           aria-label="Public media URL"
                           placeholder="Public HTTPS media URL"
                           type="url"
-                          maxLength={account ? postLimit(account.channel, row.kind) : undefined}
+                          maxLength={4096}
                           value={row.mediaUrl}
                           onChange={(e) => edit(row, { mediaUrl: e.target.value, filename: undefined })}
                         />
@@ -292,7 +292,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                         aria-label="Reel cover URL"
                         placeholder="Optional cover · Public HTTPS JPEG URL"
                         type="url"
-                        maxLength={account ? postLimit(account.channel, row.kind) : undefined}
+                        maxLength={4096}
                         value={row.coverUrl}
                         onChange={(e) => edit(row, { coverUrl: e.target.value })}
                       />

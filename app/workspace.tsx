@@ -46,6 +46,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { bodyLength } from "../lib/batch";
 import { socialFormats } from "../lib/social/capabilities";
 import { DashboardLoading } from "./dashboard-loading";
 import { AttachmentPicker } from "./attachment-picker";
@@ -932,7 +933,7 @@ export function Dashboard(props: Props) {
                         );
                       })}
                       <small>
-                        {body.length} / {max}
+                        {bodyLength(channel, body)} / {max}
                       </small>
                     </div>
                     {!!retainedMedia && (

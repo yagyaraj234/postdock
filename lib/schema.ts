@@ -169,6 +169,11 @@ export const posts = pgTable(
     retryAt: time("retry_at"),
     retryCount: integer("retry_count").notNull().default(0),
     updatedAt: time("updated_at").defaultNow().notNull(),
+    providerOptions: jsonb("provider_options").$type<{
+      title?: string; privacyStatus?: "private" | "unlisted" | "public"; madeForKids?: boolean;
+      subreddit?: string; flairId?: string; linkUrl?: string; altText?: string; altTexts?: string[];
+    }>(),
+    permalink: text("permalink"),
     remoteId: text("remote_id"),
     instagramContainerId: text("instagram_container_id"),
     instagramPublishStartedAt: time("instagram_publish_started_at"),

@@ -260,7 +260,7 @@ export const rules = pgTable("rules", {
 export type Post = typeof posts.$inferSelect;
 export type Rule = typeof rules.$inferSelect;
 
-export const mcpGrantScopes = ["read", "schedule", "schedule_with_replies", "schedule_and_manage_replies"] as const;
+export const mcpGrantScopes = ["read", "schedule", "schedule_with_replies", "schedule_and_manage_replies", "schedule_and_manage_social"] as const;
 export const mcpOAuthGrants = pgTable("mcp_oauth_grants", {
   id: uuid().defaultRandom().primaryKey(),
   requestHash: text("request_hash").notNull().unique(),

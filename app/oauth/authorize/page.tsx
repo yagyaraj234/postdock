@@ -102,6 +102,17 @@ export default async function Authorize({
                 </span>
               </label>
               <label className="flex items-start gap-3">
+                <input type="radio" name="scope" value="schedule_and_manage_social"
+                  className="mt-1 accent-primary" aria-labelledby="social-label" aria-describedby="social-description" />
+                <span>
+                  <span id="social-label">Schedule and manage social engagement</span>
+                  <span id="social-description" className="block text-sm text-muted-foreground">
+                    Schedule, edit and cancel pending posts. Send public replies on YouTube, Reddit, Bluesky and X,
+                    message eligible Bluesky and X comment authors, and manage supported post-specific reply rules.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-3">
                 <input
                   type="radio"
                   name="scope"

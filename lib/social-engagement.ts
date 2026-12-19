@@ -42,7 +42,9 @@ async function engagement({token,channel,id}: Awaited<ReturnType<typeof destinat
         const item = thread.snippet?.topLevelComment;
         if (item?.id) comments.push({id:item.id,text:item.snippet?.textDisplay ?? "",createdAt:item.snippet?.publishedAt,authorId:item.snippet?.authorChannelId?.value});
       }
-      return {metrics:post?.statistics ?? null,comments,warnings};
+      const privacyStatus = post?.status?.privacyStatus;
+      const metrics = privacyStatus ? {...post?.statistics, privacyStatus} : post?.statistics ?? null;
+      return {metrics,comments,warnings};
     }
     case "reddit": {
       const {metrics,items,warnings} = await readParts(redditMetrics(token,id), redditComments(token,id));

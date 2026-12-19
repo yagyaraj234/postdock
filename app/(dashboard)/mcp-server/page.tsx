@@ -31,6 +31,7 @@ export default async function McpServerPage() {
                   <p className="m-0 font-medium">{{
                     read: "View only",
                     schedule: "View and schedule",
+                    schedule_and_manage_social: "Schedule and manage social engagement",
                     schedule_with_replies: "Schedule with comment replies",
                     schedule_and_manage_replies: "Schedule and manage comment replies",
                   }[scope]}</p>

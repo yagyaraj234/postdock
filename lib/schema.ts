@@ -162,6 +162,7 @@ export const posts = pgTable(
     r2CleanupError: text("r2_cleanup_error"),
     r2MediaRecoverable: boolean("r2_media_recoverable").default(false).notNull(),
     isAiGenerated: boolean("is_ai_generated").notNull().default(false),
+    isTrialReel: boolean("is_trial_reel").notNull().default(false),
     status: text({ enum: statuses }).notNull(),
     scheduledAt: time("scheduled_at"),
     holdAfter: time("hold_after"),
@@ -199,6 +200,7 @@ export const posts = pgTable(
   },
   (t) => [
     unique().on(t.runId, t.nodeId, t.kind),
+    check("posts_trial_reel", sql`not ${t.isTrialReel} or (${t.channel} = 'instagram' and ${t.kind} = 'video')`),
     check("posts_run_target", sql`${t.runId} is null or (${t.accountId} is not null and ${t.nodeId} is not null)`),
     foreignKey({ name: "posts_run", columns: [t.accountId, t.runId], foreignColumns: [flowRuns.accountId, flowRuns.id] }),
     index("account_reply_starts").on(t.accountId, t.replyStartedAt).where(sql`${t.replyStartedAt} is not null`),

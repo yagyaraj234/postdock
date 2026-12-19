@@ -332,6 +332,7 @@ export function Dashboard(props: Props) {
   const [coverUrl, setCoverUrl] = useState<string>();
   const [carouselUrls, setCarouselUrls] = useState("");
   const [isAiGenerated, setIsAiGenerated] = useState(false);
+  const [isTrialReel, setIsTrialReel] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const uploading = uploadingMedia || uploadingCover;
@@ -432,6 +433,7 @@ export function Dashboard(props: Props) {
     setCoverUrl(p?.coverUrl ?? undefined);
     setCarouselUrls(p?.mediaUrls?.join("\n") ?? "");
     setIsAiGenerated(p?.isAiGenerated ?? false);
+    setIsTrialReel(p?.isTrialReel ?? false);
     setEditing(p);
     setAttach(!!p?.automation);
     setFlowVersionId(p?.automation?.flowVersionId);
@@ -495,6 +497,7 @@ export function Dashboard(props: Props) {
       coverUrl: p.coverUrl ?? undefined,
       mediaUrls: p.kind === "carousel" ? p.mediaUrls ?? [] : undefined,
       isAiGenerated: p.channel === "instagram" ? p.isAiGenerated : undefined,
+      isTrialReel: p.isTrialReel,
       accountId: active.find((a) => a.id === p.accountId)?.id,
       action: "draft", requestId: crypto.randomUUID(),
     });
@@ -510,6 +513,8 @@ export function Dashboard(props: Props) {
     const form = new FormData(e.currentTarget);
     const value = (key: string) => String(form.get(key) || "").trim() || undefined;
     if (busy || uploading || disabled || pickingProvider) return;
+    if (modal === "post" && isTrialReel && !reel)
+      return setError("Switch back to Instagram Reel and turn off Trial Reel before changing the post type.");
     if (modal === "account") {
       if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
         go("Accounts");
@@ -557,6 +562,7 @@ export function Dashboard(props: Props) {
           coverUrl: reel && coverUrl !== undefined ? coverUrl.trim() || null : undefined,
           mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
           isAiGenerated: channel === "instagram" && kind !== "text" ? isAiGenerated : undefined,
+          isTrialReel,
           automation: attach && flowVersionId
             ? attachmentChanged ? { enabled: true, flowVersionId } : undefined
             : attach && !draft && channel === "instagram"
@@ -961,6 +967,16 @@ export function Dashboard(props: Props) {
                             />
                             <MediaLibrary kind="cover" mediaUrl={coverUrl ?? ""}
                               onChange={setCoverUrl} onBusy={setUploadingCover} />
+                          </Field>
+                        )}
+                        {reel && (
+                          <Field>
+                            <div className="flex items-center gap-2">
+                              <Switch id="trial-reel" checked={isTrialReel} onCheckedChange={setIsTrialReel}
+                                aria-describedby="trial-reel-help" />
+                              <FieldLabel htmlFor="trial-reel">Trial Reel</FieldLabel>
+                            </div>
+                            <small id="trial-reel-help">Instagram shows trials to non-followers first. Check that Trial is available in the Instagram app for this profile. Share with everyone manually in Instagram.</small>
                           </Field>
                         )}
                         {kind !== "text" && (

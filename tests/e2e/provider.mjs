@@ -137,7 +137,7 @@ globalThis.fetch = async (input, options = {}) => {
   }
   if (["graph.threads.net", "graph.instagram.com"].includes(host)) {
     if ((path.endsWith("/media") && options.method === "POST") || path.endsWith("/threads")) {
-      const { caption, text, image_url, video_url, cover_url, media_type, is_carousel_item, children, is_ai_generated } = Object.fromEntries(body);
+      const { caption, text, image_url, video_url, cover_url, media_type, is_carousel_item, children, is_ai_generated, trial_params, share_to_feed } = Object.fromEntries(body);
       let fixtureChildId;
       const media = { image_url, video_url, cover_url };
       for (const [key, mediaUrl] of Object.entries(media)) {
@@ -152,7 +152,8 @@ globalThis.fetch = async (input, options = {}) => {
           media[key] = asset.origin + asset.pathname;
         }
       }
-      record({ path, caption, text, ...media, media_type, is_carousel_item, children, is_ai_generated });
+      record({ path, caption, text, ...media, media_type, is_carousel_item, children, is_ai_generated, trial_params, share_to_feed });
+      if (caption === "Trial rejected" && trial_params) return deny();
       if (is_carousel_item === "true") return json({ id: fixtureChildId ?? image_url.match(/slide-(\d+)/)?.[1] ?? "799" });
       if (media_type === "CAROUSEL") return json({ id: "720" });
       return json({ id: "700" });

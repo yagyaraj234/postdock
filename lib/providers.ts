@@ -176,6 +176,8 @@ export function cancelPreparations(id: string) {
 
 export async function preparePublication(post: Post, account: ProviderAccount): Promise<PreparedPublication | undefined> {
   const { channel, kind } = post;
+  if (post.isTrialReel && (channel !== "instagram" || kind !== "video"))
+    throw new InputError("Trial mode requires an Instagram Reel.");
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
     return (participantId) => sendDirect(post, account, participantId);
 
@@ -245,12 +247,20 @@ async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortS
   }
   if (ig && kind === "video") {
     params.media_type = "REELS";
+    if (post.isTrialReel) params.trial_params = JSON.stringify({ graduation_strategy: "MANUAL" });
     const cover = privateMedia?.find(({ role }) => role === "cover");
     const coverUrl = cover ? await signR2Media(cover.id, cover.locationId) : post.coverUrl;
     if (coverUrl) params.cover_url = coverUrl;
   }
   if (ig && isAiGenerated) params.is_ai_generated = "true";
-  const creation_id = await createContainer(params);
+  let creation_id: string;
+  try {
+    creation_id = await createContainer(params);
+  } catch (error) {
+    if (post.isTrialReel && error instanceof ProviderRejectedError)
+      throw new InputError("Instagram rejected this Trial Reel. Check that Trial is available in your Instagram app and review the media and account permissions. No standard Reel was sent.");
+    throw error;
+  }
   if (ig && !/^\d{1,50}$/.test(creation_id)) throw new InputError("Instagram did not return a valid container ID.");
   await waitForContainers([creation_id]);
   const publish = async () => {

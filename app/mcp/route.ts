@@ -220,7 +220,7 @@ export async function POST(req: Request) {
     );
     tool(
       "save_post",
-      "Create or edit a post. Edits require id and revision from list_posts and preserve omitted settings. To clear a public media URL or carousel list pass null or [] respectively. draft saves privately. schedule queues for ISO scheduledAt. To reschedule a held post, explicitly set action schedule and supply a new future ISO scheduledAt with offset. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Instagram Reels use kind video with optional coverUrl or coverUploadToken. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
+      "Create or edit a post. Edits require id and revision from list_posts and preserve omitted settings. To clear a public media URL or carousel list pass null or [] respectively. draft saves privately. schedule queues for ISO scheduledAt. To reschedule a held post, explicitly set action schedule and supply a new future ISO scheduledAt with offset. publish queues immediately. Set accountId for delivery and a fresh requestId UUID for each new delivery. Reuse requestId only for identical retries. Instagram carousels use kind carousel and ordered mediaUrls. Instagram Reels use kind video with optional coverUrl or coverUploadToken. Set isTrialReel true to publish a Trial Reel with manual sharing to followers. Use public HTTPS media for Instagram, text for LinkedIn. On Instagram schedule or publish, replies can activate for the resulting media after publication." + postAutomationHelp,
       postInput,
       savePost,
     );
@@ -248,12 +248,12 @@ export async function POST(req: Request) {
       "save_post",
       (canSchedule ? "Create or edit a pending post. Edits require its id, revision and current accountId from list_posts. Omitted settings are retained. Edits cannot publish immediately. Allowed actions: " : "Create a new draft only. Allowed actions: ") +
         action.options.join(", ") +
-        ". Include a fresh requestId UUID for new deliveries. For schedule, supply a future ISO scheduledAt with offset. To reschedule held posts, explicitly set action schedule and supply a new future scheduledAt. Instagram carousels use kind carousel and ordered mediaUrls. Instagram Reels use kind video with optional coverUrl or coverUploadToken." +
+        ". Include a fresh requestId UUID for new deliveries. For schedule, supply a future ISO scheduledAt with offset. To reschedule held posts, explicitly set action schedule and supply a new future scheduledAt. Instagram carousels use kind carousel and ordered mediaUrls. Instagram Reels use kind video with optional coverUrl or coverUploadToken. Set isTrialReel true to publish a Trial Reel with manual sharing to followers." +
         (attachReplies ? postAutomationHelp : ""),
       postInput.pick({
         requestId: true, channel: true, body: true, kind: true, scheduledAt: true,
         mediaUrl: true, mediaUrls: true, mediaUploadToken: true, mediaUploadTokens: true,
-        coverUrl: true, coverUploadToken: true, isAiGenerated: true,
+        coverUrl: true, coverUploadToken: true, isAiGenerated: true, isTrialReel: true,
         ...(canSchedule ? { id: true, revision: true } as const : {}),
         ...(attachReplies ? { automation: true } as const : {}),
       }).extend({

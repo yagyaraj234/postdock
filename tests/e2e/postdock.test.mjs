@@ -1075,6 +1075,77 @@ test("the Instagram composer uploads and removes a Reel cover independently of t
   assert.equal(scheduled.mediaUrl, mediaUrl);
 });
 
+test("the Instagram composer uploads and schedules a manual Trial Reel", async (t) => {
+  const ig = await connect("instagram");
+  const page = await open(t);
+  await login(page);
+  await click(page, "New post");
+  const dialog = page.getByRole("dialog");
+  const trial = dialog.getByRole("switch", { name: "Trial Reel" });
+  assert.equal(await trial.count(), 0);
+  await click(dialog, "Reel");
+  assert.equal(await trial.isChecked(), false);
+  await trial.click();
+  await field(dialog, "body").fill("Trial Reel composer");
+  const bytes = Buffer.from("000000186674797069736f6d0000000069736f6d6d703431", "hex");
+  await dialog.locator('input[type=file]').first().setInputFiles({
+    name: "trial.mp4", mimeType: "video/mp4", buffer: bytes,
+  });
+  await eventually(async () => (await field(dialog, "mediaUrl").inputValue()).endsWith(".mp4"));
+  // The local owner upload is a draft asset; dispatch uses a synthetic HTTPS fixture.
+  await click(dialog, "Save draft");
+  const draftRow = row(page, "Trial Reel composer");
+  await draftRow.getByText("Trial Reel · manual sharing").waitFor();
+  const [draft] = await call("list_posts", { status: "draft" });
+  assert.equal(draft.isTrialReel, true);
+  assert.match(draft.mediaUrl, /api\/media\/.*\.mp4$/);
+
+  await chooseAction(page, "Edit post");
+  assert.equal(await trial.isChecked(), true);
+  await field(dialog, "mediaUrl").fill("https://example.test/trial.mp4");
+  await click(dialog, "Schedule post");
+  const scheduled = await status(draft.id, "scheduled");
+  assert.equal(scheduled.isTrialReel, true);
+  assert.equal(scheduled.accountId, ig.id);
+  assert.deepEqual(deliveries(), []);
+  const sql = postgres(target.href);
+  try {
+    await sql`update posts set scheduled_at = now() - interval '1 second' where id = ${draft.id}`;
+    await stop();
+    await start();
+    await status(draft.id, "published");
+  } finally { await sql.end(); }
+  const [container] = deliveries().filter((d) => d.media_type === "REELS");
+  assert.equal(container.video_url, "https://example.test/trial.mp4");
+  assert.equal(container.share_to_feed, undefined);
+  assert.deepEqual(JSON.parse(container.trial_params), { graduation_strategy: "MANUAL" });
+});
+
+test("Trial Reel conflicts never replay as a standard reel, and rejection has no fallback", async () => {
+  const ig = await connect("instagram");
+  const input = {
+    accountId: ig.id, channel: "instagram", kind: "video", body: "Trial rejected",
+    mediaUrl: "https://example.test/rejection.mp4", action: "publish",
+    requestId: randomUUID(), isTrialReel: true,
+  };
+  await assert.rejects(call("save_post", { ...input, kind: "image" }), /only available for Instagram Reels/);
+  await assert.rejects(call("save_post", { ...input, channel: "threads" }), /only available for Instagram Reels/);
+  const trial = await call("save_post", input);
+  const failed = await status(trial.id, "failed");
+  assert.match(failed.error, /No standard Reel was sent/);
+  assert.equal((await call("save_post", input)).id, trial.id);
+  await assert.rejects(call("save_post", { ...input, isTrialReel: false }), /different post/);
+  const standardInput = { ...input, isTrialReel: undefined, requestId: randomUUID(), body: "Standard control" };
+  const standard = await call("save_post", standardInput);
+  await status(standard.id, "published");
+  assert.equal((await call("save_post", { ...standardInput, isTrialReel: false })).id, standard.id);
+  const requests = deliveries().filter((d) => d.media_type === "REELS");
+  assert.deepEqual(requests.map(({ caption, trial_params }) => [caption, trial_params && JSON.parse(trial_params)]), [
+    ["Trial rejected", { graduation_strategy: "MANUAL" }],
+    ["Standard control", undefined],
+  ]);
+});
+
 test("the Instagram composer uploads ordered carousel slides and schedules them with the AI label", async (t) => {
   const profile = await connect("instagram");
   const page = await open(t);
@@ -3840,8 +3911,8 @@ test("a held Instagram schedule survives restart and needs a new time", async (t
   const caption = "Review missed Instagram schedule";
   const original = new Date(Date.now() - 600_000).toISOString();
   const input = {
-    channel: "instagram", accountId: ig.id, kind: "image", body: caption,
-    mediaUrl: "https://example.test/held.jpg", isAiGenerated: true, action: "schedule",
+    channel: "instagram", accountId: ig.id, kind: "video", body: caption,
+    mediaUrl: "https://example.test/held.mp4", isAiGenerated: true, isTrialReel: true, action: "schedule",
     automation: { trigger: { type: "keywords", keywords: ["link"] }, dm: "https://example.test/jobs", enabled: true },
     scheduledAt: "2035-10-04T12:00:00+05:30", requestId: randomUUID(),
   };
@@ -3879,6 +3950,7 @@ test("a held Instagram schedule survives restart and needs a new time", async (t
     assert.ok(rescheduled.revision > held.revision);
     assert.equal(rescheduled.mediaUrl, held.mediaUrl);
     assert.equal(rescheduled.isAiGenerated, true);
+    assert.equal(rescheduled.isTrialReel, true);
     assert.equal(rescheduled.automation?.dm, input.automation.dm);
     assert.deepEqual(deliveries().filter(({ path }) => path?.includes("/media")), []);
   } finally {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { instagram, preparePublication } from "../lib/providers";
+import { facebookGraph, instagram, preparePublication } from "../lib/providers";
 import { prepareR2Upload, readR2Upload } from "../lib/r2-media";
 import type { Post } from "../lib/schema";
 
@@ -35,4 +35,26 @@ test("Instagram Reels sign private covers independently of the video", async (t)
   const signed = new URL(covers.get("Reel")!);
   assert.equal(signed.pathname, `/uploads/postdock/media/${id}`);
   assert.ok(signed.searchParams.has("X-Amz-Signature"));
+});
+
+test("Trial Reel intent uses the same manual container settings on both Instagram login paths", async (t) => {
+  const post = {
+    channel: "instagram", kind: "video", body: "Synthetic trial", isTrialReel: true,
+    mediaUrl: "https://example.test/trial.mp4",
+  } as Post;
+  const requests = new Map<string, URLSearchParams>();
+  t.mock.method(globalThis, "fetch", async (url: string, { body }: RequestInit) => {
+    if (!body) return Response.json({ status_code: "FINISHED" });
+    assert.ok(body instanceof URLSearchParams);
+    requests.set(url, body);
+    return Response.json({ id: "700" });
+  });
+  for (const graph of [facebookGraph, instagram])
+    assert.ok(await preparePublication(post, { graph, externalId: "101", token: "fixture" }));
+  for (const graph of [facebookGraph, instagram]) {
+    const request = requests.get(graph + "/101/media");
+    assert.equal(request?.get("media_type"), "REELS");
+    assert.deepEqual(JSON.parse(request!.get("trial_params")!), { graduation_strategy: "MANUAL" });
+    assert.equal(request?.has("share_to_feed"), false);
+  }
 });

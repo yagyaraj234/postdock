@@ -107,6 +107,10 @@ With an authorized management grant, use `manage_flow` with `action: "report"` a
 
 Install `ffmpeg` and Poppler's `pdfinfo` on the process PATH in development, CI and the owner service before testing private media. Check with `ffmpeg -version` and `pdfinfo -v`. Missing tools block the corresponding audio, video or PDF upload. Store conversation assets under private `MEDIA_DIR/flows/<account>` and back them up with the database. The limit is 8 MiB per asset. After 30 days an asset expires and the next upload for the profile cleans up expired files without draft or version references.
 
+### Trial Reel rollout and rollback
+
+Apply migration `0032` before starting the updated app and worker. Upgrade all workers that can claim the same queue before exposing Trial Reel scheduling. An older worker does not understand trial intent and could send a normal Reel. Before downgrading, stop new writes and keep the compatible worker until every pending, held, retrying, preparing, sending or uncertain trial has been resolved, cancelled where safe, or reconciled. Older app versions can also edit drafts without showing trial intent: retain a compatible app when Trial Reel drafts remain. Do not drop the trial column or convert pending trials into regular Reels.
+
 ### Upgrade and rollback for conversations
 
 1. Back up the database, private media, account encryption key and origin settings. Before upgrading, pause legacy starts, let pending direct replies finish and reconcile uncertain sends against provider receipts. Earlier rows lack the participant binding needed to enforce STOP. Schedule a maintenance window for migrations. Migration `0029` builds a partial index on posts that can block writes.
@@ -134,6 +138,8 @@ Before rolling back to a build that predates migration `0014`, pause rules that 
 ## Scheduling and hosting
 
 Run one persistent Node process. Use `npm start -- -H 127.0.0.1` locally behind an HTTPS reverse proxy for remote access. Forward the original host. Keep request logs free of authorization headers, OAuth codes and webhook query strings. Serve the app and MCP only to trusted clients. Instagram needs a publicly reachable HTTPS webhook.
+
+For an Instagram Reel, turn on **Trial Reel** in the composer to reach non-followers first on a profile that supports Trial Reels. Upload or select the video, then schedule or publish normally. Trials are not private. Postdock uses manual sharing: if you decide to share it with everyone later, do that in Instagram. Check that the Trial toggle exists in Instagram for the selected profile. A rejected trial is not retried as a standard Reel.
 
 The browser displays local time. Postgres stores instants. Editing a caption preserves the exact delivery instant unless you change the local time field. Newly scheduled Instagram posts have five minutes to begin preparation after their scheduled time. A post that misses that window before starting appears as **Held** in the planner’s **Failed** tab and keeps its media and settings. Use **Reschedule** in the planner or send `save_post` with the current `id`, `revision`, `action: "schedule"` and a new future `scheduledAt`. Existing schedules without a deadline keep their original behavior. Rate limits, connection failures before transmission and temporary media preparation errors get up to three retries after 30 seconds, 2 minutes and 10 minutes. The planner and MCP show the next attempt in `retryAt` and preserve `scheduledAt`. Editing a post resets the retry count.
 
@@ -187,6 +193,8 @@ Verify with `list_accounts` only. Once verified, you can try creating a private 
 ```
 
 For scheduling, use a connected `accountId`, `action: "schedule"`, a future `scheduledAt` with an explicit offset and a fresh UUID in `requestId`. Use `action: "publish"` only for immediate delivery. Both new delivery actions require a fresh `requestId`. A draft can omit it. On a lost response, retry with the same UUID, action, destination, content and scheduled instant. UUIDs are case-insensitive. This returns the original row in its current state, even after editing. A conflicting request or a key predating request fingerprints is rejected. Check `list_posts` before doing anything else.
+
+For an Instagram Reel, add `"isTrialReel":true` to request a Trial Reel. Omit the field on edits to keep the saved setting; pass `false` to explicitly turn it off. Check `list_posts` for the saved trial intent and delivery status. Postdock doesn't report whether the creator later shared the trial with everyone.
 
 For an Instagram carousel, send `"kind":"carousel"` and `"mediaUrls":["https://example.org/slide-1.jpg","https://example.org/slide-2.jpg"]` in slide order. Set `"isAiGenerated":true` to request Instagram’s AI info label.
 

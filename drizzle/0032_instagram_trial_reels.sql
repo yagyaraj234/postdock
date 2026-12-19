@@ -1,2 +1,2 @@
 ALTER TABLE "posts" ADD COLUMN "is_trial_reel" boolean DEFAULT false NOT NULL;--> statement-breakpoint
-ALTER TABLE "posts" ADD CONSTRAINT "posts_trial_reel" CHECK (not "posts"."is_trial_reel" or ("posts"."channel" = 'instagram' and "posts"."kind" = 'video'));
+ALTER TABLE "posts" ADD CONSTRAINT "posts_trial_reel" CHECK (not "posts"."is_trial_reel" or ("posts"."channel" = 'instagram' and "posts"."kind" = 'video')) NOT VALID;

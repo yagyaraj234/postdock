@@ -33,9 +33,11 @@ After a definitively unpublished failure or a cancellation before publication, u
 
 Use `discard_media_upload` only when the owner explicitly authorizes deleting an unattached file. Send its original `accountId` and `mediaUploadToken` after the upload URL has been expired for one minute. Retry with the same token if deletion is pending. Check cleanup errors in `list_posts` for published posts.
 
-## Instagram automations
+## Instagram Trial Reels
 
 If the user explicitly requests a Trial Reel, call `save_post` with Instagram, `kind: "video"`, and `isTrialReel: true`. Confirm the selected account supports Trial Reels in Instagram. Trials reach non-followers first; the user shares with everyone manually in Instagram. Include the trial choice in the review and verify it in `list_posts`. Do not retry as a standard Reel unless the user explicitly approves the different audience.
+
+## Instagram automations
 
 With explicit approval to activate replies, include `automation` with `enabled: true` on an Instagram `save_post` request. Use `action: "schedule"` with a comment replies grant. Unrestricted bearer clients can also use `action: "publish"`. Set `trigger` to `{"type":"keywords","keywords":["Link","Jobs"]}` for case-insensitive substring matching or `{"type":"any_comment"}` for all comments. Fill in `dm`, `publicReplies` with up to 15 public reply variations, or both. If both are set, the public reply waits for the private delivery receipt. The rule only activates for the resulting media ID after publication. Omit automation when editing a scheduled post to keep the rule. Pass `automation: null` to clear it, or `isAiGenerated: false` to turn off the AI label request. Saving as a draft clears attached comment automation. Verify the saved post in `list_posts` and the active rule in `list_rules` after publication.
 

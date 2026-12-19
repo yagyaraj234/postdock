@@ -257,8 +257,11 @@ async function prepareMedia(post: Post, account: ProviderAccount, signal: AbortS
   try {
     creation_id = await createContainer(params);
   } catch (error) {
+    // Keep the provider's status and the rejected classification; Postdock can't tell a trial refusal from other 4xx.
     if (post.isTrialReel && error instanceof ProviderRejectedError)
-      throw new InputError("Instagram rejected this Trial Reel. Check that Trial is available in your Instagram app and review the media and account permissions. No standard Reel was sent.");
+      throw new ProviderRejectedError(
+        error.message + " Instagram refused the Trial Reel request, so no standard Reel was sent. If Trial isn't available for this profile, turn off Trial Reel to send a standard Reel.",
+      );
     throw error;
   }
   if (ig && !/^\d{1,50}$/.test(creation_id)) throw new InputError("Instagram did not return a valid container ID.");

@@ -513,8 +513,6 @@ export function Dashboard(props: Props) {
     const form = new FormData(e.currentTarget);
     const value = (key: string) => String(form.get(key) || "").trim() || undefined;
     if (busy || uploading || disabled || pickingProvider) return;
-    if (modal === "post" && isTrialReel && !reel)
-      return setError("Switch back to Instagram Reel and turn off Trial Reel before changing the post type.");
     if (modal === "account") {
       if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
         go("Accounts");
@@ -562,7 +560,8 @@ export function Dashboard(props: Props) {
           coverUrl: reel && coverUrl !== undefined ? coverUrl.trim() || null : undefined,
           mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
           isAiGenerated: channel === "instagram" && kind !== "text" ? isAiGenerated : undefined,
-          isTrialReel,
+          // The toggle only shows for a Reel, so a hidden toggle never carries trial intent.
+          isTrialReel: reel && isTrialReel,
           automation: attach && flowVersionId
             ? attachmentChanged ? { enabled: true, flowVersionId } : undefined
             : attach && !draft && channel === "instagram"

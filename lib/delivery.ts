@@ -7,7 +7,8 @@ import { deferReply, directEligibility, markHandled, retainPreviousStart } from 
 import { queueRecovery } from "./flow-public";
 import { db } from "./db";
 import { accounts, flowRuns, posts, rules, type Post } from "./schema";
-import { activeAccount, activeCredential, instagramSimulation, withAccountLock } from "./accounts";
+import { activeAccount, activeCredential, activeWorkspaceAccount, instagramSimulation, withAccountLock } from "./accounts";
+import { ensureLegacyWorkspace, getWorkspace } from "./workspace";
 import { sendAlert } from "./health-alert";
 import { preparePublication, ProviderRejectedError, RecipientRejectedError, readInstagramContainerStatus, RetryableError } from "./providers";
 import { InputError } from "./security";
@@ -97,8 +98,12 @@ export async function deliver(id: string) {
   const accountId = post.accountId!;
   let preparation;
   try {
+    const workspace = post.workspaceId
+      ? await getWorkspace(post.workspaceId)
+      : await ensureLegacyWorkspace();
+    if (!workspace) throw new InputError("Workspace unavailable for this delivery.");
     preparation = await withAccountLock(accountId, async () => {
-      const account = await activeAccount(accountId, post.channel);
+      const account = await activeWorkspaceAccount(workspace, accountId, post.channel);
       const [current] = await db.select({ missed: sql<boolean | null>`${missed}` }).from(posts).where(preparing);
       if (!current) return;
       // Preparation has not started if waiting for this account exhausted the window.
@@ -291,6 +296,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
             .where(and(eq(accounts.id, accountId), activeCredential()));
           await tx.insert(rules).values({
             accountId,
+            workspaceId: post.workspaceId,
             keyword: ruleKeyword(keyword, trigger),
             trigger,
             reply,
@@ -304,6 +310,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
           if (!post.runId && (await directEligibility(tx, accountId, commentId)).error) return rows;
           await tx.insert(posts).values({
             accountId,
+            workspaceId: post.workspaceId,
             channel: "instagram",
             kind: "reply",
             body: publicReplyAfterDm,
@@ -379,7 +386,11 @@ export async function reconcileInstagramPublish({ id, accountId, revision }: Ins
     if (!post.instagramContainerId) throw new InputError("No Instagram publication attempt is available to check.");
     if (post.instagramContainerStatus === "REJECTED" || post.instagramContainerStatus === "ERROR" ||
         post.instagramContainerStatus === "EXPIRED") return post;
-    const account = await activeAccount(accountId, "instagram");
+    const workspace = post.workspaceId
+      ? await getWorkspace(post.workspaceId)
+      : await ensureLegacyWorkspace();
+    if (!workspace) throw new InputError("Workspace unavailable for this delivery.");
+    const account = await activeWorkspaceAccount(workspace, accountId, "instagram");
     const status = await readInstagramContainerStatus(post.instagramContainerId, account);
     const terminal = status === "PUBLISHED" || status === "ERROR" || status === "EXPIRED";
     const error = status === "PUBLISHED"

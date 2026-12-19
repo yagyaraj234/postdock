@@ -15,6 +15,7 @@ import { db } from "../../lib/db";
 import { z } from "zod";
 import { oauthIssuer, oauthMcpScope, protectedResourcePath } from "../../lib/mcp-oauth";
 import { equal, InputError } from "../../lib/security";
+import { assertSingleOwnerWorkspace, McpWorkspaceGuardError } from "../../lib/mcp-workspace-guard";
 import { listAccounts, disconnect, recentMedia, requireAccount } from "../../lib/accounts";
 import {
   discardMediaUpload, discardMediaUploadInput, recoverPostMedia, recoverPostMediaInput,
@@ -56,6 +57,13 @@ export async function POST(req: Request) {
       status: 401,
       headers: { "WWW-Authenticate": `Bearer resource_metadata="${oauthIssuer() + protectedResourcePath}"` },
     });
+  try {
+    await assertSingleOwnerWorkspace();
+  } catch (error) {
+    if (error instanceof McpWorkspaceGuardError)
+      return new Response(error.message, { status: 403, headers: { "Cache-Control": "no-store" } });
+    throw error;
+  }
   const policy = z
     .object({
       scope: z.enum(["read", "draft", "schedule", "full"]).default("full"),

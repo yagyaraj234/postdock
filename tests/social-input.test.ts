@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test from "node:test";
+import test, { mock } from "node:test";
 process.env.DATABASE_URL = "postgres://127.0.0.1:1/postdock_test";
 process.env.MCP_TOKEN = randomUUID();
+mock.module("../lib/mcp-workspace-guard", {
+  namedExports: {
+    assertSingleOwnerWorkspace: async () => {},
+    McpWorkspaceGuardError: class McpWorkspaceGuardError extends Error {},
+  },
+});
 const { POST } = await import("../app/mcp/route");
 
 test("MCP exposes destination-specific post options", async () => {

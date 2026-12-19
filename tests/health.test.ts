@@ -13,7 +13,7 @@ test("renewal warnings preserve usable access and expired rules no longer show a
     connected: true, expiresAt: null, refreshFailedAt: new Date(),
   };
   const rule: Rule = {
-    id: "r", accountId: account.id, enabled: true, keyword: "*", reply: "Hi",
+    id: "r", accountId: account.id, workspaceId: null, enabled: true, keyword: "*", reply: "Hi",
     dm: null, mediaId: null, trigger: null, publicReplies: null, revision: 1, createdAt: new Date(),
   };
   const props = { accounts: [account], remove: () => {} };

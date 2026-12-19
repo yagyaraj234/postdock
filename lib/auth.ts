@@ -23,7 +23,26 @@ function sign(exp: string) {
 export async function signedIn() {
   const jar = await cookies();
   const [exp, mac] = (jar.get(name)?.value ?? jar.get(legacyName)?.value ?? "").split(".");
-  return Number(exp) > Date.now() && !!mac && equal(mac, sign(exp));
+  if (!(Number(exp) > Date.now() && !!mac && equal(mac, sign(exp)))) return false;
+  // Legacy owner mode is global. Owner membership or another workspace disables
+  // it everywhere so the owner must use the scoped Better Auth membership path.
+  const [{ ensureLegacyWorkspace }, { db }, { workspaces, workspaceMembers }, { eq, ne }] = await Promise.all([
+    import("./workspace"),
+    import("./db"),
+    import("./schema"),
+    import("drizzle-orm"),
+  ]);
+  const owner = await ensureLegacyWorkspace();
+  const [membership] = await db.select({ userId: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(eq(workspaceMembers.workspaceId, owner.id))
+    .limit(1);
+  if (membership) return false;
+  const [other] = await db.select({ id: workspaces.id })
+    .from(workspaces)
+    .where(ne(workspaces.id, owner.id))
+    .limit(1);
+  return !other;
 }
 const callerCookie = "postdock_attempt";
 // Share both limits across Next.js bundles in the same process.

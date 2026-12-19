@@ -3,6 +3,7 @@ import { z } from "zod";
 import { channels, plannerTabs } from "./channels";
 import { db } from "./db";
 import { accounts, posts, type Post } from "./schema";
+import { workspaceCondition, type WorkspaceContext } from "./workspace";
 
 const input = z.object({
   tab: z.enum(plannerTabs),
@@ -39,14 +40,21 @@ export function postPage(
     .offset(offset);
 }
 
-export async function readPlanner(value: z.input<typeof input>) {
+async function readPlannerScoped(value: z.input<typeof input>, workspace: WorkspaceContext | null) {
   const { tab, filter, query, newest, boundaries, day, week, offset, accountsAvailable } = input.parse(value);
+  const scope = workspace ? workspaceCondition(posts.workspaceId, workspace) : undefined;
   const channel = channels.find((c) => c === filter);
   const accountName = accountsAvailable
-    ? sql`(select ${accounts.name} from ${accounts} where ${accounts.id} = ${posts.accountId})`
+    ? workspace
+      ? sql`(select ${accounts.name} from ${accounts} where ${and(
+          eq(accounts.id, posts.accountId),
+          workspaceCondition(accounts.workspaceId, workspace),
+        )})`
+      : sql`(select ${accounts.name} from ${accounts} where ${accounts.id} = ${posts.accountId})`
     : sql`null`;
   const matches = and(
     plannerPost,
+    scope,
     channel ? eq(posts.channel, channel) : filter ? eq(posts.accountId, filter) : undefined,
     z.uuid().safeParse(query).success ? eq(posts.id, query) : query
       ? sql`strpos(lower(concat_ws(' ', ${posts.body}, ${posts.channel},
@@ -108,4 +116,13 @@ export async function readPlanner(value: z.input<typeof input>) {
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
+}
+
+export async function readPlanner(value: z.input<typeof input>) {
+  return readPlannerScoped(value, null);
+}
+
+/** Every post count, page and account-name subquery is restricted to the workspace. */
+export async function readWorkspacePlanner(workspace: WorkspaceContext, value: z.input<typeof input>) {
+  return readPlannerScoped(value, workspace);
 }

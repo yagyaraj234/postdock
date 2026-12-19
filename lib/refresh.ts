@@ -6,6 +6,8 @@ import { sendAlert } from "./health-alert";
 import { api, linkedinTokenUrl } from "./providers";
 import { accounts } from "./schema";
 import { credentialIdentity, open, seal } from "./security";
+import { getWorkspace, type WorkspaceContext } from "./workspace";
+import { openWorkspaceCredential, sealWorkspaceCredential } from "./workspace-crypto";
 
 const refreshed = z.object({
   access_token: z.string().min(8).max(8192).regex(/^\S+$/),
@@ -14,7 +16,7 @@ const refreshed = z.object({
   scope: z.string().optional(),
 });
 
-async function renew(account: typeof accounts.$inferSelect) {
+async function renewLegacy(account: typeof accounts.$inferSelect) {
   const { channel, externalId, token, refreshToken, expiresAt } = account;
   if (!token || channel === "telegram") return;
   const identity = credentialIdentity(channel, externalId);
@@ -67,6 +69,72 @@ async function renew(account: typeof accounts.$inferSelect) {
       grantedScope: data.scope,
     })
     .where(and(eq(accounts.id, account.id), eq(accounts.token, token)));
+}
+
+async function renewWorkspace(
+  account: typeof accounts.$inferSelect,
+  workspace: WorkspaceContext,
+) {
+  const { id, channel, externalId, token, refreshToken, expiresAt } = account;
+  if (!token || channel === "telegram") return;
+  const openCredential = (value: string, kind: "access" | "refresh" = "access") =>
+    openWorkspaceCredential(workspace, id, channel, externalId, value, kind);
+  const sealCredential = (value: string, kind: "access" | "refresh" = "access") =>
+    sealWorkspaceCredential(workspace, id, channel, externalId, value, kind);
+  let response;
+  const provider = socialProvider(channel);
+  if (provider) {
+    if (!provider.refresh || !refreshToken) {
+      if (expiresAt) throw Error("Reconnect required");
+      return;
+    }
+    response = await provider.refresh(openCredential(refreshToken, "refresh"));
+  } else if (channel === "linkedin") {
+    const { LINKEDIN_APP_ID: client_id, LINKEDIN_APP_SECRET: client_secret } = process.env;
+    if (!refreshToken && !expiresAt) return;
+    if (!refreshToken || !client_id || !client_secret) throw Error("LinkedIn renewal unavailable");
+    response = await api(linkedinTokenUrl, undefined, {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id,
+        client_secret,
+        refresh_token: openCredential(refreshToken, "refresh"),
+      }),
+    });
+  } else {
+    if (expiresAt && expiresAt <= new Date()) throw Error("Account expired");
+    const ig = channel === "instagram";
+    const url = new URL(
+      "/refresh_access_token",
+      ig ? "https://graph.instagram.com" : "https://graph.threads.net",
+    );
+    url.search = new URLSearchParams({
+      grant_type: ig ? "ig_refresh_token" : "th_refresh_token",
+      access_token: openCredential(token),
+    }).toString();
+    response = await api(url.href);
+  }
+  const data = refreshed.parse(response);
+  await db.update(accounts).set({
+    token: sealCredential(data.access_token),
+    refreshToken:
+      (provider || channel === "linkedin") && data.refresh_token
+        ? sealCredential(data.refresh_token, "refresh")
+        : refreshToken,
+    expiresAt: new Date(Date.now() + data.expires_in * 1000),
+    refreshFailedAt: null,
+    grantedScope: data.scope,
+  }).where(and(eq(accounts.id, id), eq(accounts.token, token)));
+}
+
+async function renew(account: typeof accounts.$inferSelect) {
+  // Null rows are legacy-owner rows awaiting backfill. Keep their existing
+  // crypto path during rolling deploys; assigned rows always use workspace keys.
+  if (account.workspaceId == null) return renewLegacy(account);
+  const workspace = await getWorkspace(account.workspaceId);
+  if (!workspace) throw Error("Workspace unavailable for credential renewal");
+  return renewWorkspace(account, workspace);
 }
 
 const runtime = globalThis as typeof globalThis & { postdockRenewals?: Map<string, Promise<void>> };

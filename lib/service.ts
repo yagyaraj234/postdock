@@ -8,7 +8,8 @@ import { reviewAttachment } from "./flow-attachment";
 import { plannerPost, postPage } from "./planner";
 import { posts, r2MediaDiscards, rules, ruleRequests, type Post } from "./schema";
 import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, statuses } from "./channels";
-import { requireAccount, verifyInstagramMedia } from "./accounts";
+import { requireAccount, requireWorkspaceAccount, verifyInstagramMedia } from "./accounts";
+import { workspaceCondition, type WorkspaceContext } from "./workspace";
 import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
 import { checkReelCover, serveMedia } from "./media";
@@ -113,7 +114,14 @@ export const postInput = z.object({
   action: z.enum(["draft", "schedule", "publish"]).optional(),
   scheduledAt: z.iso.datetime({ offset: true }).optional(),
 });
-export async function savePost(input: z.infer<typeof postInput>, expectedAccountId?: string, canAttach = true) {
+const foundationChannels: readonly string[] = ["instagram", "threads", "linkedin"];
+
+async function savePostScoped(
+  input: z.infer<typeof postInput>,
+  expectedAccountId: string | undefined,
+  canAttach: boolean,
+  workspace: WorkspaceContext | null,
+) {
   const parsed = postInput.parse(input);
   const { id, revision, requestId, mediaUploadToken, mediaUploadTokens, coverUploadToken } = parsed;
   const edit = editTarget(id, revision, "list_posts");
@@ -123,6 +131,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const target = edit && and(
     eq(posts.id, edit.id), eq(posts.revision, edit.revision),
     expectedAccountId ? eq(posts.accountId, expectedAccountId) : undefined,
+    workspace ? workspaceCondition(posts.workspaceId, workspace) : undefined,
     inArray(posts.status, ["draft", "scheduled", "held"]), inArray(posts.kind, postKinds),
   );
   const [previous] = target ? await db.select().from(posts).where(target) : [];
@@ -136,6 +145,8 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const action = parsed.action ?? (previous && (previous.status === "draft" ? "draft" : "schedule"));
   if (!channel || !kind || !action || (!body && channel !== "youtube" && channel !== "reddit" && !((channel === "x" || channel === "bluesky") && kind !== "text")))
     throw new InputError("Provide a channel, post content, media kind and action.");
+  if (workspace && !foundationChannels.includes(channel))
+    throw new InputError("This channel is not available in this workspace yet.");
   const draft = action === "draft";
   const scheduledAt = parsed.scheduledAt ?? (action === "schedule" ? previous?.scheduledAt?.toISOString() : undefined);
   const sameAccount = !!previous && (previous.accountId ?? undefined) === accountId && previous.channel === channel;
@@ -163,6 +174,8 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     throw new InputError("Trial mode is only available for Instagram Reels. Turn it off before changing the post type.");
   const automation: Post["automation"] | undefined = parsed.automation === undefined && sameAccount
     ? previous.automation : parsed.automation;
+  if (workspace && automation)
+    throw new InputError("Automation and flows are not available in this workspace yet.");
   if (previous?.automation?.flowVersionId && !sameAccount && parsed.automation === undefined)
     throw new InputError("Review a flow for the new account or clear automation explicitly.");
   if (automation?.flowVersionId && !canAttach && !draft && previous?.status !== "scheduled")
@@ -275,7 +288,10 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
   async function existingRequest() {
     if (!requestId) return;
-    const [existing] = await db.select().from(posts).where(eq(posts.requestId, requestId));
+    const [existing] = await db.select().from(posts).where(and(
+      eq(posts.requestId, requestId),
+      workspace ? workspaceCondition(posts.workspaceId, workspace) : undefined,
+    ));
     if (existing && existing.requestHash !== requestHash)
       throw new InputError(
         "This request ID belongs to a different post. Check the original before retrying.",
@@ -314,7 +330,10 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     }
   }
   const [post] = await db.transaction(async (tx) => {
-    if (accountId) await requireAccount(accountId, channel, tx);
+    if (accountId) {
+      if (workspace) await requireWorkspaceAccount(workspace, accountId, channel, tx);
+      else await requireAccount(accountId, channel, tx);
+    }
     if (automation?.flowVersionId) {
       if (!accountId) throw new InputError("Select an Instagram account.");
       data.automation = await reviewAttachment(tx, accountId, automation.flowVersionId);
@@ -329,12 +348,19 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     if (mediaIds.length) {
       await lockR2Media(tx, mediaIds);
       const [discarded] = await tx.select({ id: r2MediaDiscards.id }).from(r2MediaDiscards)
-        .where(inArray(r2MediaDiscards.id, mediaIds)).limit(1);
+        .where(and(
+          inArray(r2MediaDiscards.id, mediaIds),
+          workspace ? workspaceCondition(r2MediaDiscards.workspaceId, workspace) : undefined,
+        )).limit(1);
       if (discarded) throw new InputError("This upload was discarded. Request a new upload.");
       const [attached] = await tx.select({ id: posts.id, requestId: posts.requestId }).from(posts)
-        .where(and(id ? ne(posts.id, id) : undefined, or(...mediaIds.map((mediaId) =>
-          sql`${posts.r2Media} @> ${JSON.stringify([{ id: mediaId }])}::jsonb`,
-        )))).limit(1);
+        .where(and(
+          id ? ne(posts.id, id) : undefined,
+          workspace ? workspaceCondition(posts.workspaceId, workspace) : undefined,
+          or(...mediaIds.map((mediaId) =>
+            sql`${posts.r2Media} @> ${JSON.stringify([{ id: mediaId }])}::jsonb`,
+          )),
+        )).limit(1);
       if (attached) {
         if (requestId && attached.requestId === requestId) return [];
         throw new InputError("This upload is already attached to a post. Upload a separate copy for another post.");
@@ -361,7 +387,12 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
           .returning()
       : tx
           .insert(posts)
-          .values({ ...changes, requestId, requestHash })
+          .values({
+            ...changes,
+            ...(workspace ? { workspaceId: workspace.id } : {}),
+            requestId,
+            requestHash,
+          })
           .onConflictDoNothing()
           .returning();
   }).finally(() => {
@@ -377,6 +408,18 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   }
   return post;
 }
+
+export async function savePost(input: z.infer<typeof postInput>, expectedAccountId?: string, canAttach = true) {
+  return savePostScoped(input, expectedAccountId, canAttach, null);
+}
+
+/**
+ * Workspace-scoped variant for the foundation channels (Instagram, Threads, LinkedIn).
+ * Automation and flow attachments are rejected because those modules are not yet workspace-scoped.
+ */
+export async function saveWorkspacePost(workspace: WorkspaceContext, input: z.infer<typeof postInput>) {
+  return savePostScoped(input, undefined, true, workspace);
+}
 export const filters = z.object({
   accountId: z.uuid().optional(),
   status: z.enum(statuses).optional(),
@@ -388,6 +431,21 @@ export function listPosts(input: z.input<typeof filters> = {}) {
     db,
     and(
       plannerPost,
+      accountId ? eq(posts.accountId, accountId) : undefined,
+      status ? eq(posts.status, status) : undefined,
+    ),
+    desc(posts.updatedAt),
+    offset,
+  );
+}
+
+export function listWorkspacePosts(workspace: WorkspaceContext, input: z.input<typeof filters> = {}) {
+  const { accountId, status, offset } = filters.parse(input);
+  return postPage(
+    db,
+    and(
+      plannerPost,
+      workspaceCondition(posts.workspaceId, workspace),
       accountId ? eq(posts.accountId, accountId) : undefined,
       status ? eq(posts.status, status) : undefined,
     ),
@@ -412,6 +470,28 @@ export async function cancelPost({ id, revision }: z.infer<typeof reviewed>, exp
   if (!post) throw new InputError("Post changed or already sent. Refresh the list before cancelling.");
   return post;
 }
+
+export async function cancelWorkspacePost(
+  workspace: WorkspaceContext,
+  { id, revision }: z.infer<typeof reviewed>,
+) {
+  const [post] = await db
+    .update(posts)
+    .set({
+      status: "cancelled", updatedAt: new Date(), retryAt: null, holdAfter: null, error: null,
+      r2MediaRecoverable: sql`case when ${posts.channel} = 'instagram' and ${posts.r2Media} is not null
+        and ${posts.remoteId} is null and ${posts.instagramPublishStartedAt} is null then true
+        else ${posts.r2MediaRecoverable} end`,
+    })
+    .where(and(
+      plannerPost, eq(posts.id, id), eq(posts.revision, revision),
+      inArray(posts.status, ["draft", "scheduled", "held"]),
+      workspaceCondition(posts.workspaceId, workspace),
+    ))
+    .returning();
+  if (!post) throw new InputError("Post changed or already sent. Refresh the list before cancelling.");
+  return post;
+}
 const instagramMediaId = z.string().regex(/^\d+$/).max(50);
 export const ruleInput = z.strictObject({
   revision,
@@ -425,9 +505,10 @@ export const ruleInput = z.strictObject({
   profileWide: z.boolean().optional().describe("Set true to target all posts and Reels. Omit mediaId."),
   enabled: z.boolean(),
 });
-export async function saveRule(
+async function saveRuleScoped(
   input: z.infer<typeof ruleInput>,
-  { publishedPost = false }: { publishedPost?: boolean } = {},
+  { publishedPost = false }: { publishedPost?: boolean },
+  workspace: WorkspaceContext | null,
 ) {
   const { id, revision, requestId, accountId, keyword, trigger, mediaId, profileWide, reply, publicReplies, dm, enabled } =
     ruleInput.parse(input);
@@ -437,6 +518,8 @@ export async function saveRule(
   if (enabled && !mediaId && !profileWide)
     throw new InputError("Provide a mediaId or set profileWide to true for all posts and Reels.");
   checkMessages({ reply, publicReplies, dm }, enabled);
+  const scope = workspace ? workspaceCondition(rules.workspaceId, workspace) : undefined;
+  const requestScope = workspace ? workspaceCondition(ruleRequests.workspaceId, workspace) : undefined;
   const data = {
     accountId,
     keyword: ruleKeyword(keyword, trigger),
@@ -449,11 +532,15 @@ export async function saveRule(
   };
   const [rule] = await db.transaction(async (tx) => {
     const target = publishedPost && mediaId
-      ? and(eq(rules.accountId, accountId), eq(rules.mediaId, mediaId))
+      ? and(eq(rules.accountId, accountId), eq(rules.mediaId, mediaId), scope)
       : undefined;
+    const checkAccount = (allowInactive = false) =>
+      workspace
+        ? requireWorkspaceAccount(workspace, accountId, "instagram", tx, { allowInactive })
+        : requireAccount(accountId, "instagram", tx, { allowInactive });
     if (edit) {
       if (requestId) throw new InputError("Omit requestId when editing a rule.");
-      await requireAccount(accountId, "instagram", tx, { allowInactive: !enabled });
+      await checkAccount(!enabled);
       return tx
         .update(rules)
         .set({
@@ -463,21 +550,22 @@ export async function saveRule(
           publicReplies: publishedPost ? publicReplies : publicReplies ?? null,
           revision: edit.nextRevision,
         })
-        .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision), target))
+        .where(and(eq(rules.id, edit.id), eq(rules.revision, edit.revision), target, scope))
         .returning();
     }
     if (!requestId) throw new InputError("Provide a fresh requestId UUID for a new rule.");
     const requestHash = createHash("sha256").update(JSON.stringify(data)).digest("hex");
-    const [created] = await tx.insert(ruleRequests).values({ requestId, requestHash })
+    const [created] = await tx.insert(ruleRequests)
+      .values({ requestId, requestHash, ...(workspace ? { workspaceId: workspace.id } : {}) })
       .onConflictDoNothing().returning();
     if (!created) {
       const [original] = await tx.select().from(ruleRequests)
-        .where(eq(ruleRequests.requestId, requestId));
+        .where(and(eq(ruleRequests.requestId, requestId), requestScope));
       if (original?.requestHash !== requestHash)
         throw new InputError("This request ID belongs to a different rule. Check list_rules.");
-      return tx.select().from(rules).where(and(eq(rules.id, original.ruleId), target));
+      return tx.select().from(rules).where(and(eq(rules.id, original.ruleId), target, scope));
     }
-    await requireAccount(accountId, "instagram", tx);
+    await checkAccount();
     if (target) {
       // Serialize creations for the same post even when they use different request IDs.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${accountId + ":" + mediaId}, 0))`);
@@ -485,10 +573,24 @@ export async function saveRule(
       if (existing)
         throw new InputError("A rule already exists for this post. Review list_rules and supply its id and revision.");
     }
-    return tx.insert(rules).values({ ...data, id: created.ruleId }).returning();
+    return tx.insert(rules)
+      .values({ ...data, id: created.ruleId, ...(workspace ? { workspaceId: workspace.id } : {}) })
+      .returning();
   });
   if (!rule) throw new InputError("Rule changed or no longer exists. Refresh the list.");
   return rule;
+}
+
+export async function saveRule(
+  input: z.infer<typeof ruleInput>,
+  options: { publishedPost?: boolean } = {},
+) {
+  return saveRuleScoped(input, options, null);
+}
+
+/** Workspace-scoped Instagram rule variant; all rule and request lookups stay inside the workspace. */
+export async function saveWorkspaceRule(workspace: WorkspaceContext, input: z.infer<typeof ruleInput>) {
+  return saveRuleScoped(input, {}, workspace);
 }
 export const commentDmInput = ruleInput.pick({
   id: true, revision: true, accountId: true, requestId: true, keyword: true, trigger: true,
@@ -520,10 +622,30 @@ export async function setInstagramCommentDm(input: z.infer<typeof commentDmInput
 export function listRules() {
   return db.select().from(rules).orderBy(desc(rules.createdAt));
 }
+
+export function listWorkspaceRules(workspace: WorkspaceContext) {
+  return db.select().from(rules)
+    .where(workspaceCondition(rules.workspaceId, workspace))
+    .orderBy(desc(rules.createdAt));
+}
 export { matchRule } from "./flow";
 export async function deleteRule({ id, revision }: z.infer<typeof reviewed>) {
   const [rule] = await db.delete(rules)
     .where(and(eq(rules.id, id), eq(rules.revision, revision)))
+    .returning();
+  if (!rule) throw new InputError("Rule changed or no longer exists. Refresh the list.");
+  return rule;
+}
+
+export async function deleteWorkspaceRule(
+  workspace: WorkspaceContext,
+  { id, revision }: z.infer<typeof reviewed>,
+) {
+  const [rule] = await db.delete(rules)
+    .where(and(
+      eq(rules.id, id), eq(rules.revision, revision),
+      workspaceCondition(rules.workspaceId, workspace),
+    ))
     .returning();
   if (!rule) throw new InputError("Rule changed or no longer exists. Refresh the list.");
   return rule;

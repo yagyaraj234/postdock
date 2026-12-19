@@ -18,12 +18,21 @@ function fixture(t: TestContext) {
   const stub = (name: string, script: string) =>
     writeFileSync(path(name), "#!/bin/bash\nset -eu\n" + script, { mode: 0o700 });
   stub("aws", `
-    touch "$TMPDIR/aws.called"
+    echo "$*" >> "$TMPDIR/aws.called"
+    case "$*" in
+      *get-instance-port-states*)
+        echo "{\\"portStates\\":[{\\"fromPort\\":22,\\"toPort\\":22,\\"state\\":\\"open\\",\\"protocol\\":\\"tcp\\",\\"cidrs\\":[\\"\${EXISTING_CIDR:-192.0.2.1/32}\\"]}]}"
+        exit 0 ;;
+      *open-instance-public-ports*|*close-instance-public-ports*) exit 0 ;;
+      *get-instance-access-details*) [[ -z "\${DENY_ACCESS:-}" ]] || exit 1 ;;
+      *) exit 2 ;;
+    esac
     echo '{"accessDetails":{"ipAddress":"52.63.122.134","username":"ubuntu","privateKey":"fake","certKey":"fake"}}'`);
   stub("ssh", `
     printf '%s' "\${!#}" > "$TMPDIR/remote-script"
-    cat > "$TMPDIR/upload"`);
-  stub("curl", "echo 204");
+    cat > "$TMPDIR/upload"
+    exit "\${SSH_STATUS:-0}"`);
+  stub("curl", `case "$*" in *checkip.amazonaws.com*) echo 203.0.113.17 ;; *) echo 204 ;; esac`);
   const cwd = path("repo");
   mkdirSync(cwd);
   const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: dir, TMPDIR: dir, HOME: dir, GIT_CONFIG_NOSYSTEM: "1" };
@@ -72,4 +81,22 @@ test("owner deploy uploads only the source archive and keeps local Meta settings
   const remote = readFileSync(path("remote-script"), "utf8");
   assert.match(remote, /release\.sh" "\$src" \|\|/);
   assert.doesNotMatch(remote, /instagram\.env|synthetic/);
+});
+
+test("deploy removes only the SSH access it requested, including after SSH failure", (t) => {
+  const { path, deploy } = fixture(t);
+  for (const settings of [{}, { SSH_STATUS: "17" }, { EXISTING_CIDR: "203.0.113.0/24" }, { DENY_ACCESS: "1" }]) {
+    const result = deploy(settings);
+    assert.equal(result.status === 0, !settings.SSH_STATUS && !settings.DENY_ACCESS, result.stderr);
+    const mutations = readFileSync(path("aws.called"), "utf8").split("\n").filter(line => line.includes("instance-public-ports"));
+    if (settings.EXISTING_CIDR || settings.DENY_ACCESS) {
+      assert.deepEqual(mutations, []);
+    } else {
+      assert.equal(mutations.length, 2);
+      assert.match(mutations[0], /open-instance-public-ports/);
+      assert.match(mutations[1], /close-instance-public-ports/);
+      for (const command of mutations) assert.match(command, /203\.0\.113\.17\/32/);
+    }
+    rmSync(path("aws.called"));
+  }
 });

@@ -18,7 +18,7 @@ Sign-in counts failed attempts in one-minute windows. Each browser gets 15 failu
 
 ## Deploy to production
 
-Commit your changes, then run `npm run deploy:prod` from a clean checkout. It deploys the current commit from any branch to [Postdock](https://postdock.yagyaraj.com) on the Sydney Lightsail instance `postdock-vm`. You need the AWS CLI signed in to the production account, OpenSSH, and your public IP allowed on port 22. If your AWS session expires, run `aws login` first.
+Commit your changes, then run `npm run deploy:prod` from a clean checkout. It deploys the current commit from any branch to [Postdock](https://postdock.yagyaraj.com) on the Sydney Lightsail instance `postdock-vm`. You need OpenSSH and an AWS CLI session in the production account with the Lightsail permissions `GetInstanceAccessDetails`, `GetInstancePortStates`, `OpenInstancePublicPorts`, and `CloseInstancePublicPorts`. If your AWS session expires, run `aws login` first. The script checks your current public IPv4 address and, when needed, temporarily allows that address alone (`/32`) on TCP port 22. It removes the rule it added when the deploy exits. If the deploy machine loses power or cleanup fails, check the instance firewall and remove the temporary rule.
 
 The command uses temporary SSH credentials and builds on the server while the current release runs. It applies migrations, stops the old scheduler, switches builds, then checks the app, database and scheduler over HTTPS. Expect a brief interruption during the switch. If startup fails, it restores the previous build. Database changes remain in place, so keep migrations compatible with the previous release.
 

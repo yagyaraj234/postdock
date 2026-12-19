@@ -246,6 +246,13 @@
       "when": 1797662222016,
       "tag": "0034_social_reply_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797662355778,
+      "tag": "0035_social_granted_scopes",
+      "breakpoints": true
     }
   ]
 }

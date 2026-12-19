@@ -16,3 +16,10 @@ test("active X and Bluesky accounts expose their attachable media and eligible m
     assert.equal(report.operations.directMessages.status, "supported");
   }
 });
+
+test("connected X account with a read-only scope reports write access blocked", () => {
+  const report = socialCapabilities("x", true, null, "tweet.read users.read")!;
+  assert.equal(report.operations.publishing.status, "access-blocked");
+  assert.equal(report.operations.metrics.status, "supported");
+  assert.equal(report.operations.directMessages.status, "access-blocked");
+});

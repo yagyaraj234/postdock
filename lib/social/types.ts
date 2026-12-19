@@ -1,5 +1,5 @@
 import type { Post } from "../schema";
-export type Grant = { access_token: string; refresh_token?: string; expires_in?: number };
+export type Grant = { access_token: string; refresh_token?: string; expires_in?: number; scope?: string };
 export type OAuthInput = { clientId: string; clientSecret: string; redirectUri: string; state: string; verifier: string };
 export interface SocialProvider {
   authorize?(input: OAuthInput): Promise<string> | string;

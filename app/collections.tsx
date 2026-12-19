@@ -233,7 +233,7 @@ export function Accounts({
           <TableBody>
             {rows.map((a) => {
               const status = accountStatus(a);
-              const capabilities = socialCapabilities(a.channel, a.connected, a.expiresAt);
+              const capabilities = socialCapabilities(a.channel, a.connected, a.expiresAt, a.grantedScope);
               return (
                 <TableRow key={a.id}>
                   <TableCell className="max-[700px]:w-full">

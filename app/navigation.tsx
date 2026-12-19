@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   UsersRound,
+  UserRound,
   Zap,
 } from "lucide-react";
 import {
@@ -53,7 +54,7 @@ import { pageNames, pageUrl, type Page } from "./dashboard-pages";
 import { channels, type Channel, names } from "../lib/channels";
 import type { Account } from "../lib/schema";
 
-const pages = { Planner: CalendarDays, Automations: Zap, Accounts: UsersRound, Analytics: ChartColumn, "MCP server": Plug };
+const pages = { Planner: CalendarDays, Automations: Zap, Accounts: UsersRound, Analytics: ChartColumn, "MCP server": Plug, "Profile settings": UserRound };
 
 function pageLabel(page: Page) {
   return page === "Accounts" ? "Connected accounts" : page;
@@ -66,6 +67,7 @@ export function Navigation({
   selectChannel,
   selectedChannel,
   email,
+  displayName,
   actions,
   count,
   blocked,
@@ -78,7 +80,8 @@ export function Navigation({
   selectedChannel: string;
   selectChannel: (channel: Channel) => void;
   email: string;
-  actions?: Record<Exclude<Page, "MCP server" | "Analytics">, { label: string; run: () => void; disabled: boolean }>;
+  displayName?: string;
+  actions?: Record<Exclude<Page, "MCP server" | "Analytics" | "Profile settings">, { label: string; run: () => void; disabled: boolean }>;
   count?: number;
   blocked: boolean;
 }) {
@@ -120,7 +123,7 @@ export function Navigation({
       </SidebarMenuItem>
     );
   }
-  const action = page === "MCP server" || page === "Analytics" ? undefined : actions?.[page];
+  const action = page === "MCP server" || page === "Analytics" || page === "Profile settings" ? undefined : actions?.[page];
   return (
     <>
       <Sidebar>
@@ -129,7 +132,7 @@ export function Navigation({
         </SidebarHeader>
         <SidebarContent className="gap-2 p-1">
           <SidebarGroup>
-            <SidebarMenu>{pageNames.filter((p) => p !== "MCP server").map(nav)}</SidebarMenu>
+            <SidebarMenu>{pageNames.filter((p) => p !== "MCP server" && p !== "Profile settings").map(nav)}</SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
             <SidebarGroupLabel>Channels</SidebarGroupLabel>
@@ -168,15 +171,22 @@ export function Navigation({
             <DropdownMenuTrigger asChild>
               <SidebarMenuButton size="lg" aria-label="Personal menu">
                 <Avatar>
-                  <AvatarFallback>{email[0].toUpperCase()}</AvatarFallback>
+                  <AvatarFallback>{(displayName || email)[0].toUpperCase()}</AvatarFallback>
                 </Avatar>
                 <span className="min-w-0">
-                  Personal<small className="block truncate">{email}</small>
+                  <span className="block truncate">{displayName || "Personal"}</span><small className="block truncate">{email}</small>
                 </span>
                 <ChevronsUpDown className="ml-auto" />
               </SidebarMenuButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="top" className="w-52">
+              <DropdownMenuItem asChild>
+                <Link href="/settings" onNavigate={() => setOpenMobile(false)}>
+                  <UserRound />
+                  Profile settings
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuLabel>Appearance</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 value={appearance}

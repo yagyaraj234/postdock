@@ -89,13 +89,31 @@ test("Better Auth signup, workspace, verification, login, and reset flow", { ski
 
   await assert.rejects(auth.api.signInEmail({ body: { email, password } }));
   await db.update(authUsers).set({ emailVerified: true }).where(eq(authUsers.id, user.id));
-  await auth.api.signInEmail({ body: { email, password } });
+  const signedIn = await auth.api.signInEmail({ body: { email, password }, asResponse: true });
+  const headers = new Headers({ cookie: signedIn.headers.getSetCookie().map(cookie => cookie.split(";")[0]).join("; ") });
+  await assert.rejects(auth.api.updateUser({ body: { name: "   " }, headers }));
+  await auth.api.updateUser({ body: { name: " Updated Name " }, headers });
+  const [updated] = await db.select().from(authUsers).where(eq(authUsers.id, user.id));
+  assert.equal(updated.name, "Updated Name");
+  assert.equal(updated.email, email);
+  assert.equal(await db.$count(workspaceMembers, eq(workspaceMembers.userId, user.id)), 1);
   const sessions = await db.select().from(authSessions).where(eq(authSessions.userId, user.id));
   assert.equal(sessions.length, 1);
   const createdAt = new Date(sessions[0].createdAt).getTime();
   const expiresAt = new Date(sessions[0].expiresAt).getTime();
   assert.ok(expiresAt > createdAt + 29 * 86400_000);
   assert.ok(expiresAt <= createdAt + 90 * 86400_000);
+
+  const changedPassword = "changed-password-789";
+  await assert.rejects(auth.api.changePassword({
+    body: { currentPassword: "wrong-password", newPassword: changedPassword, revokeOtherSessions: true }, headers,
+  }));
+  await auth.api.changePassword({
+    body: { currentPassword: password, newPassword: changedPassword, revokeOtherSessions: true }, headers,
+  });
+  assert.equal(await db.$count(authSessions, eq(authSessions.userId, user.id)), 1);
+  await assert.rejects(auth.api.signInEmail({ body: { email, password } }));
+  await auth.api.signInEmail({ body: { email, password: changedPassword } });
 
   await auth.api.requestPasswordReset({
     body: { email, redirectTo: process.env.APP_URL + "/reset-password" },
@@ -108,7 +126,7 @@ test("Better Auth signup, workspace, verification, login, and reset flow", { ski
   const newPassword = "replacement-password-456";
   await auth.api.resetPassword({ body: { newPassword, token: resetToken } });
   assert.equal(await db.$count(authSessions, eq(authSessions.userId, user.id)), 0);
-  await assert.rejects(auth.api.signInEmail({ body: { email, password } }));
+  await assert.rejects(auth.api.signInEmail({ body: { email, password: changedPassword } }));
   await auth.api.signInEmail({ body: { email, password: newPassword } });
   assert.equal(await db.$count(authSessions, eq(authSessions.userId, user.id)), 1);
 });

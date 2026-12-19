@@ -65,7 +65,7 @@ import type { Account, Post, Rule } from "../lib/schema";
 
 type Tab = (typeof tabs)[number];
 
-type Props = { children: React.ReactNode; accounts?: Account[]; readAt: number; rules?: Rule[]; email: string; base: string; sidebarOpen?: boolean };
+type Props = { children: React.ReactNode; accounts?: Account[]; readAt: number; rules?: Rule[]; email: string; displayName?: string; base: string; sidebarOpen?: boolean };
 export const dateLabel = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 function localDate(d: Date) {
   return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -683,6 +683,7 @@ export function Dashboard(props: Props) {
       <Navigation
         page={page}
         email={email}
+        displayName={props.displayName}
         active={props.accounts && active}
         selectedChannel={page === "Planner" ? filter : ""}
         go={go}

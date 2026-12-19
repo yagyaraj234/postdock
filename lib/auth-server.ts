@@ -230,6 +230,15 @@ export const auth = betterAuth({
         before: beforeUserCreate,
         after: afterUserCreate,
       },
+      update: {
+        before: async (user) => {
+          if (user.name === undefined) return;
+          if (typeof user.name !== "string" || !user.name.trim() || user.name.trim().length > 80) {
+            throw new APIError("BAD_REQUEST", { message: "Display name must contain 1–80 characters." });
+          }
+          return { data: { name: user.name.trim() } };
+        },
+      },
     },
     session: {
       create: {

@@ -23,6 +23,7 @@ export type WorkspaceContext = {
   mode: "legacy" | "user" | "system";
   userId?: string;
   email?: string;
+  displayName?: string;
 };
 
 type WorkspaceRow = typeof workspaces.$inferSelect;
@@ -30,7 +31,7 @@ type WorkspaceRow = typeof workspaces.$inferSelect;
 function context(
   row: WorkspaceRow,
   mode: WorkspaceContext["mode"],
-  identity: { userId?: string; email?: string } = {},
+  identity: { userId?: string; email?: string; displayName?: string } = {},
 ): WorkspaceContext {
   return {
     id: row.id,
@@ -118,6 +119,7 @@ export async function currentWorkspace(): Promise<WorkspaceContext | null> {
     return context(membership.workspace, "user", {
       userId: session.user.id,
       email: session.user.email,
+      displayName: session.user.name,
     });
   }
   if (!(await legacySignedIn())) return null;

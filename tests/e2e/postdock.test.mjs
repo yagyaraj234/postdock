@@ -541,7 +541,7 @@ async function open(t, timezoneId = "Asia/Kolkata") {
   return page;
 }
 async function login(page, destination = "Planner") {
-  await click(page, "Open workspace");
+  await click(page, "Start posting free");
   await field(page, "email").fill(environment.OWNER_EMAIL);
   await field(page, "password").fill(environment.OWNER_PASSWORD);
   await click(page.getByRole("dialog"), "Sign in");
@@ -557,14 +557,14 @@ test("privacy and terms stay on the public site and out of desktop and mobile wo
   for (const [name, path, text] of policies) {
     const link = page.getByRole("contentinfo").getByRole("link", { name, exact: true });
     assert.equal(await link.getAttribute("href"), path);
-    await click(page, "Open workspace");
+    await click(page, "Start posting free");
     await page.getByRole("dialog").getByRole("link", { name }).click();
     await page.waitForURL(base + path);
     await page.reload();
     await page.getByRole("heading", { name, exact: true }).waitFor();
     assert.match(await page.locator("main").innerText(), text);
     await page.getByRole("link", { name: "Postdock home" }).click();
-    await button(page, "Open workspace").waitFor();
+    await button(page, "Start posting free").waitFor();
   }
   await login(page);
   const links = page.getByRole("link", { name: /^(Privacy|Terms)$/ });
@@ -612,9 +612,9 @@ test("landing sections, FAQ, theme, failed and successful login, MCP URL and log
   assert.equal((await page.request.post(base + "/mcp")).status(), 401);
   await click(page, "Personal menu");
   await page.getByRole("menuitem", { name: "Sign out" }).click();
-  await button(page, "Open workspace").waitFor();
+  await button(page, "Start posting free").waitFor();
   await page.reload();
-  await button(page, "Open workspace").waitFor();
+  await button(page, "Start posting free").waitFor();
   assert.equal(
     (await page.request.get(base + "/api/connect/instagram", { maxRedirects: 0 })).status(),
     401,
@@ -749,9 +749,9 @@ test("existing sessions and appearance survive the rename until logout", async (
   assert.equal(await page.evaluate(() => localStorage.getItem("postdock-theme")), "dark");
   await click(page, "Personal menu");
   await page.getByRole("menuitem", { name: "Sign out" }).click();
-  await button(page, "Open workspace").waitFor();
+  await button(page, "Start posting free").waitFor();
   await page.reload();
-  await button(page, "Open workspace").waitFor();
+  await button(page, "Start posting free").waitFor();
 });
 
 test("dashboard keeps navigation visible while waiting for workspace data", async (t) => {
@@ -3780,7 +3780,7 @@ test("an expired browser session cannot mutate posts or expose private drafts", 
     body: "Owner-only draft",
   });
   await page.reload();
-  await button(page, "Open workspace").waitFor();
+  await button(page, "Start posting free").waitFor();
   assert.ok(!(await page.content()).includes("Owner-only draft"));
 });
 
@@ -3930,10 +3930,10 @@ test("only terminal failures notify the private chat, even when Telegram rejects
 
 test("HTTPS configuration marks the owner session secure", async (t) => {
   await stop();
-  await start({ APP_URL: "https://postdock.example.test" });
+  await start({ APP_URL: "https://postdock.example.test", AUTH_TRUSTED_PROXIES: "192.0.2.10" });
   try {
     const page = await open(t);
-    await click(page, "Open workspace");
+    await click(page, "Start posting free");
     await field(page, "email").fill(environment.OWNER_EMAIL);
     await field(page, "password").fill(environment.OWNER_PASSWORD);
     const response = page.waitForResponse((r) => r.request().method() === "POST");
@@ -4258,7 +4258,7 @@ test("invited beta creators get separate drafts and no owner privileges", async 
   assert.equal(await a.getByText("Bangalore test draft", { exact: true }).count(), 0);
 
   await a.goto(base);
-  await a.getByRole("button", { name: "Open workspace", exact: true }).waitFor();
+  await a.getByRole("button", { name: "Start posting free", exact: true }).waitFor();
   await a.goto(base + "/beta");
   const cookie = (await a.context().cookies()).find((entry) => entry.name === "postdock_beta");
   assert.ok(cookie?.httpOnly);

@@ -1,3 +1,4 @@
+import { pollSocialRules } from "./social-rules";
 import { scanDelay } from "./flow-branches";
 import { scanExports } from "./flow-exports";
 import { purgeExpiredAnswers } from "./flow-audience";
@@ -166,6 +167,8 @@ async function scan() {
         });
       queue.active.set(task, Date.now());
     }
+    const ruleDelay = await pollSocialRules();
+    if (ruleDelay !== undefined) delay = Math.min(delay ?? Infinity, ruleDelay);
     const expiry = await purgeExpiredComments();
     if (expiry) delay = Math.min(delay ?? Infinity, Math.max(0, +expiry - Date.now()));
     if (cleanup && !queue.cleanup)

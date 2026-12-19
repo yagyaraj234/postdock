@@ -1,4 +1,4 @@
-import { socialProvider } from "./social/registry";
+import { socialFormats } from "./social/capabilities";
 import type { RichPost } from "./flow-rich";
 import { setTimeout as wait } from "node:timers/promises";
 import { InputError } from "./security";
@@ -179,7 +179,9 @@ export async function preparePublication(post: Post, account: ProviderAccount): 
   const { channel, kind } = post;
   if (post.isTrialReel && (channel !== "instagram" || kind !== "video"))
     throw new InputError("Trial mode requires an Instagram Reel.");
-  const provider = socialProvider(channel);
+  const formats = socialFormats(channel);
+  if (formats && !formats.some(value => value === kind)) throw new InputError("Unsupported post format for this channel.");
+  const provider = formats && (await import("./social/registry")).socialProvider(channel);
   if (provider) return () => provider.publish(post, account);
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
     return (participantId) => sendDirect(post, account, participantId);

@@ -373,3 +373,18 @@ export const formExports = pgTable("form_exports", {
   foreignKey({ name: "export_mapping", columns: [t.accountId, t.mappingId], foreignColumns: [exportMappings.accountId, exportMappings.id] }),
   index("export_due").on(t.due).where(sql`${t.due} is not null`),
 ]);
+
+export const socialReplyRules = pgTable("social_reply_rules", {
+  postId: uuid("post_id").primaryKey().references(() => posts.id, {onDelete:"cascade"}),
+  accountId: uuid("account_id").notNull().references(() => accounts.id),
+  keyword: text().notNull(),
+  reply: text().notNull(),
+  enabled: boolean().notNull().default(false),
+  activatedAt: time("activated_at").notNull().defaultNow(),
+  nextPoll: time("next_poll").notNull().defaultNow(),
+});
+export const socialReplyEvents = pgTable("social_reply_events", {
+  postId: uuid("post_id").notNull().references(() => socialReplyRules.postId, {onDelete:"cascade"}),
+  commentId: text("comment_id").notNull(),
+  status: text().notNull(),
+}, t => [primaryKey({columns:[t.postId,t.commentId]})]);

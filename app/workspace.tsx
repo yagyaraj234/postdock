@@ -321,7 +321,7 @@ export function Dashboard(props: Props) {
   const [importing, setImporting] = useState(false);
   const [connecting, setConnecting] = useState<Channel>();
   const edited = useRef(false);
-  const pickingProvider = modal === "account" && channel !== "telegram" && !importing;
+  const pickingProvider = modal === "account" && channel !== "telegram" && channel !== "bluesky" && !importing;
   const [editing, setEditing] = useState<Post>();
   const [destinations, setDestinations] = useState<Partial<Record<Channel, string>>>({});
   const [enabled, setEnabled] = useState(false);
@@ -444,7 +444,7 @@ export function Dashboard(props: Props) {
   }
   function addAccount(c?: Channel) {
     if (busy || connecting) return;
-    if (c && c !== "telegram") {
+    if (c && c !== "telegram" && c !== "bluesky") {
       if (modal === "rule" && edited.current &&
           !window.confirm("Leaving will discard your unsaved rule changes. Continue to " + names[c] + "?")) return;
       setConnecting(c);
@@ -515,7 +515,9 @@ export function Dashboard(props: Props) {
     const value = (key: string) => String(form.get(key) || "").trim() || undefined;
     if (busy || uploading || disabled || pickingProvider) return;
     if (modal === "account") {
-      if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
+      if (await (channel === "bluesky" && !importing
+        ? mutate("connectBluesky", {identifier: value("identifier"), password: value("token")})
+        : mutate("connect", { channel, token: value("token"), chatId: value("chatId") })))
         go("Accounts");
     } else if (modal === "rule") {
       if (!value("accountId")) return setError("Choose a connected Instagram account.");
@@ -810,9 +812,10 @@ export function Dashboard(props: Props) {
                 {modal === "account" && !pickingProvider && (
                   <div key={channel} className="grid gap-4">
                     <label>
-                      {channel === "telegram" ? "Bot token" : names[channel] + " token"}
+                      {channel === "telegram" ? "Bot token" : channel === "bluesky" && !importing ? "Bluesky app password" : names[channel] + " token"}
                       <Input type="password" name="token" autoComplete="off" required />
                     </label>
+                    {channel === "bluesky" && !importing && <label>Bluesky handle<Input name="identifier" required autoComplete="username" /></label>}
                     {channel === "telegram" && (
                       <label>
                         Chat ID or @channel

@@ -21,7 +21,7 @@ export function SocialEngagement({accountId, postId, rulesAvailable}: {accountId
     {data && <>
       {data.warnings.map(message => <p key={message}>{message}</p>)}
       <p>Updated {new Date(data.refreshedAt).toLocaleString()}</p>
-      <dl>{Object.entries(data.metrics).map(([name,value]) =>
+      <dl>{Object.entries(data.metrics ?? {}).map(([name,value]) =>
         <div key={name}><dt>{name}</dt><dd>{value == null ? "Unavailable" : String(value)}</dd></div>)}</dl>
       {!data.comments.length && <p>No comments returned.</p>}
       {data.comments.map(comment => <form key={comment.id} onSubmit={async event => {

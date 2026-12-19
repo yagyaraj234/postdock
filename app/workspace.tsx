@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, startTransition, useEffect, useMemo, useState, useRef, type FormEvent } from "react";
+import { createContext, useContext, startTransition, useCallback, useEffect, useMemo, useState, useRef, type FormEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import {
@@ -27,12 +27,12 @@ import {
   AlertDialogDescription,
 } from "@/components/ui/alert-dialog";
 import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet";
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { FieldGroup, Field, FieldLabel } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -63,7 +63,7 @@ import type { Account, Post, Rule } from "../lib/schema";
 
 type Tab = (typeof tabs)[number];
 
-type Props = { children: React.ReactNode; accounts?: Account[]; readAt: number; rules?: Rule[]; email: string; base: string };
+type Props = { children: React.ReactNode; accounts?: Account[]; readAt: number; rules?: Rule[]; email: string; base: string; sidebarOpen?: boolean };
 export const dateLabel = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 function localDate(d: Date) {
   return new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -235,9 +235,16 @@ function usePlanner(page: Page, accountsAvailable: boolean, readAt: number) {
   const [date, setDate] = useState<Date>();
   const [query, setQuery] = useState("");
   const [newest, setNewest] = useState(false);
-  const [calendar, setCalendar] = useState(true);
+  const [calendar, showCalendar] = useState(true);
   const [picking, setPicking] = useState(false);
-  useEffect(() => setDate(new Date()), []);
+  useEffect(() => {
+    setDate(new Date());
+    showCalendar(localStorage.getItem("postdock:view") !== "list");
+  }, []);
+  const setCalendar = useCallback((on: boolean) => {
+    showCalendar(on);
+    localStorage.setItem("postdock:view", on ? "week" : "list");
+  }, []);
   function reset() {
     setPicking(false);
     setQuery("");
@@ -247,17 +254,23 @@ function usePlanner(page: Page, accountsAvailable: boolean, readAt: number) {
   useEffect(() => {
     if (page !== "Planner") reset();
   }, [page]);
-  const monday = useMemo(() => date && add(date, -((date.getDay() + 6) % 7)), [date]);
+  // A slot click sets `selected` for the composer's default time; don't let it narrow a later search.
+  useEffect(() => setSelected(undefined), [query]);
+  // Keyed by the week's Monday, so "Today" or a save within the same week doesn't refetch it.
+  const week = date && add(date, -((date.getDay() + 6) % 7)).toDateString();
+  const monday = useMemo(() => (week ? new Date(week) : undefined), [week]);
   const scope = useMemo(() => {
     if (!monday || page !== "Planner") return;
     const start = new Date(monday);
     start.setHours(0, 0, 0, 0);
+    // Search results read better as a list, like Google Calendar.
+    const week = calendar && tab === "Upcoming" && !query.trim();
     return {
-      tab, query, newest, filter, accountsAvailable,
-      day: selected && (selected.getDay() + 6) % 7,
+      tab, query, newest, filter, accountsAvailable, week,
+      day: week ? undefined : selected && (selected.getDay() + 6) % 7,
       boundaries: Array.from({ length: 8 }, (_, i) => add(start, i)),
     };
-  }, [monday, page, tab, query, newest, filter, selected, accountsAvailable]);
+  }, [monday, page, tab, query, newest, filter, selected, accountsAvailable, calendar]);
   const [cursor, setCursor] = useState<{ scope: typeof scope; offset: number }>();
   const offset = cursor && cursor.scope === scope ? cursor.offset : 0;
   const [result, setResult] = useState<{
@@ -279,12 +292,17 @@ function usePlanner(page: Page, accountsAvailable: boolean, readAt: number) {
       current = false;
     };
   }, [scope, offset, readAt]);
-  const data = result && result.scope === scope && result.offset === offset ? result.data : undefined;
+  const fresh = result && result.scope === scope && result.offset === offset;
+  // Keep the last answer on screen while the next loads, so switching tabs never flashes a skeleton.
+  const data = fresh ? result.data : result?.data;
+  const loading = !fresh;
+  // The scope the visible data belongs to; content renders against it, the toolbar against `scope`.
+  const shown = fresh ? scope : result?.scope;
   const canPost = accountsAvailable && (scope ? !!data : result?.data !== null);
   return {
     date, setDate, monday, tab, setTab, filter, setFilter, selected, setSelected,
     query, setQuery, newest, setNewest, calendar, setCalendar, picking, setPicking,
-    data, canPost, scope, setCursor, reset,
+    data, loading, shown, canPost, scope, setCursor, reset,
   };
 }
 
@@ -323,6 +341,10 @@ export function Dashboard(props: Props) {
   const [importing, setImporting] = useState(false);
   const [connecting, setConnecting] = useState<Channel>();
   const edited = useRef(false);
+  // Keep the closing dialog's content on screen so it can animate out instead of vanishing.
+  const lastModal = useRef(modal);
+  if (modal) lastModal.current = modal;
+  const view = modal ?? lastModal.current;
   const pickingProvider = modal === "account" && channel !== "telegram" && channel !== "bluesky" && !importing;
   const [editing, setEditing] = useState<Post>();
   const [destinations, setDestinations] = useState<Partial<Record<Channel, string>>>({});
@@ -378,18 +400,26 @@ export function Dashboard(props: Props) {
   }, [page, router]);
   const missing = [
     !props.accounts && "accounts",
-    data === null && "posts",
+    // Only a failure of the current read; a stale one would vanish under the user's click on Retry.
+    data === null && !plan.loading && "posts",
     !rules && "rules",
   ].filter(Boolean);
   const next = accounts.reduce((time, a) =>
     a.connected && a.expiresAt && +a.expiresAt > Date.now()
       ? Math.min(time, +a.expiresAt) : time, data?.next ?? Infinity);
+  const refreshedAt = useRef(0);
   useEffect(() => {
-    function refresh() {
-      if (document.visibilityState === "visible") router.refresh();
+    function refresh(event?: Event) {
+      // Focus fires after every native picker closes; refreshing each time re-renders the whole page.
+      if (event && Date.now() - refreshedAt.current < 30000) return;
+      if (document.visibilityState !== "visible") return;
+      refreshedAt.current = Date.now();
+      router.refresh();
     }
+    const wait = next - Date.now() + 2000;
+    // A post stuck past its time would otherwise refresh every 5s forever.
     const timer = Number.isFinite(next)
-      ? setTimeout(refresh, Math.min(2e9, Math.max(5000, next - Date.now() + 2000)))
+      ? setTimeout(refresh, wait < 0 ? 60000 : Math.min(2e9, Math.max(5000, wait)))
       : undefined;
     window.addEventListener("focus", refresh);
     return () => {
@@ -397,7 +427,7 @@ export function Dashboard(props: Props) {
       window.removeEventListener("focus", refresh);
     };
   }, [data, next, router]);
-  if (!plan.date) return <DashboardLoading email={email} />;
+  if (!plan.date) return <DashboardLoading email={email} sidebarOpen={props.sidebarOpen} />;
   const active = accounts.filter((a) => accountStatus(a) === "Connected");
   const account = (id: string | null) => accounts.find((a) => a.id === id);
   const go = (value: Page) => {
@@ -631,7 +661,7 @@ export function Dashboard(props: Props) {
     </div>
   );
   return (
-    <SidebarProvider>
+    <SidebarProvider defaultOpen={props.sidebarOpen}>
       <Toaster position="bottom-center" />
       <Navigation
         page={page}
@@ -642,7 +672,7 @@ export function Dashboard(props: Props) {
         blocked={!!modal || !!removal || busy || picking}
         count={
           page === "Planner"
-            ? data?.total
+            ? plan.shown?.week ? data?.counts[plan.shown.tab] : data?.total
             : page === "Automations"
               ? rules?.length
               : page === "Accounts"
@@ -722,14 +752,14 @@ export function Dashboard(props: Props) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {modal && (
-        <Sheet
-          open
+      {view && (
+        <Dialog
+          open={!!modal}
           onOpenChange={(v) => {
             if (!v && !busy) show(null);
           }}
         >
-          <SheetContent
+          <DialogContent
             className="editor"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
@@ -741,32 +771,32 @@ export function Dashboard(props: Props) {
             showCloseButton={!busy}
             onInteractOutside={(e) => e.preventDefault()}
           >
-            <SheetHeader>
-              <SheetTitle>
-                {modal === "post"
+            <DialogHeader>
+              <DialogTitle>
+                {view === "post"
                   ? editing
                     ? held
                       ? "Reschedule held post"
                       : "Edit post"
                     : "New post"
-                  : modal === "account"
+                  : view === "account"
                     ? "Connect account"
                     : rule
                       ? "Edit rule"
                       : "New reply rule"}
-              </SheetTitle>
-              <SheetDescription>
-                {modal === "rule"
+              </DialogTitle>
+              <DialogDescription>
+                {view === "rule"
                   ? "Reply to new top-level Instagram comments."
-                  : modal === "post"
+                  : view === "post"
                     ? held
                       ? "Choose a new publication time for this post."
                       : "Choose a destination or keep your draft private."
                     : pickingProvider
                       ? "Choose the platform you want to connect."
                       : "Postdock checks the profile and encrypts the token before saving it."}
-              </SheetDescription>
-            </SheetHeader>
+              </DialogDescription>
+            </DialogHeader>
             <form onSubmit={submit} onChange={() => { edited.current = true; }}>
               {progress}
               {disabled && retry}
@@ -796,9 +826,9 @@ export function Dashboard(props: Props) {
                     </div>
                   </>
                 )}
-                {(modal === "post" || (modal === "account" && importing)) && (
+                {(view === "post" || (view === "account" && importing)) && (
                   <div className="platforms">
-                    {channels.filter((c) => modal === "post" || c !== "telegram").map((c) => (
+                    {channels.filter((c) => view === "post" || c !== "telegram").map((c) => (
                       <Button
                         variant="outline"
                         type="button"
@@ -813,7 +843,7 @@ export function Dashboard(props: Props) {
                     ))}
                   </div>
                 )}
-                {modal === "account" && !pickingProvider && (
+                {view === "account" && !pickingProvider && (
                   <div key={channel} className="grid gap-4">
                     <label>
                       {channel === "telegram" ? "Bot token" : channel === "bluesky" && !importing ? "Bluesky app password" : names[channel] + " token"}
@@ -831,7 +861,7 @@ export function Dashboard(props: Props) {
                     </Button>
                   </div>
                 )}
-                {modal === "rule" && (
+                {view === "rule" && (
                   <>
                     <RuleTarget
                       profiles={accounts.filter(
@@ -865,7 +895,7 @@ export function Dashboard(props: Props) {
                     </Field>
                   </>
                 )}
-                {modal === "post" && (
+                {view === "post" && (
                   <>
                     {connected.length || !props.accounts ? (
                       <AccountPicker
@@ -1102,7 +1132,7 @@ export function Dashboard(props: Props) {
                 <Alert variant="destructive">
                   <AlertDescription>
                     {error}{" "}
-                    {((modal === "post" && editing) || (modal === "rule" && rule)) && (
+                    {((view === "post" && editing) || (view === "rule" && rule)) && (
                       <a href={pageUrl(page)} target="_blank" rel="noopener noreferrer">
                         Review latest in a new tab
                       </a>
@@ -1111,19 +1141,29 @@ export function Dashboard(props: Props) {
                 </Alert>
               )}
               {!pickingProvider && <footer>
-                {modal === "post" && !held && (
+                {view === "post" && editing && ["draft", "scheduled", "held"].includes(editing.status) && (
+                  <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={busy}
+                    onClick={() => {
+                      const { id, revision, body } = editing;
+                      show(null);
+                      setRemoval({ action: "cancel", id, revision, name: body });
+                    }}>
+                    Cancel post
+                  </Button>
+                )}
+                {view === "post" && !held && (
                   <Button disabled={busy || uploading || disabled || (attach && !flowVersionId)} variant="outline" type="submit" value="draft">
                     {pending === "draft" && <Spinner aria-hidden />}
                     {pending === "draft" ? "Saving draft…" : "Save draft"}
                   </Button>
                 )}
-                <Button type="submit" disabled={busy || uploading || disabled || (modal === "post" && !connected.length)}>
+                <Button type="submit" disabled={busy || uploading || disabled || (view === "post" && !connected.length)}>
                   {busy && pending !== "draft" && <Spinner aria-hidden />}
                   {busy && pending !== "draft"
                     ? "Saving…"
-                    : modal === "account"
+                    : view === "account"
                       ? importing ? "Import token" : "Connect"
-                      : modal === "rule"
+                      : view === "rule"
                         ? "Save rule"
                         : mode === "publish"
                           ? "Publish now"
@@ -1133,8 +1173,8 @@ export function Dashboard(props: Props) {
                 </Button>
               </footer>}
             </form>
-          </SheetContent>
-        </Sheet>
+          </DialogContent>
+        </Dialog>
       )}
     </SidebarProvider>
   );

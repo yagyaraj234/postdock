@@ -535,6 +535,8 @@ async function open(t, timezoneId = "Asia/Kolkata") {
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
   );
+  // Most tests read posts as rows; calendar tests switch to the week grid themselves.
+  await page.addInitScript(() => localStorage.getItem("postdock:view") ?? localStorage.setItem("postdock:view", "list"));
   await page.goto(base);
   return page;
 }
@@ -878,11 +880,13 @@ test("planner pages history and searches and counts every matching local date", 
   t.diagnostic(`Initial history: ${beforeBytes} bytes of all-row JSON, ${afterBytes} bytes for the first planner action response`);
   assert.ok(afterBytes < beforeBytes);
   assert.equal(await page.locator("main article").count(), 100);
+  await click(page, "Calendar view");
   await click(page, "Next week");
-  await page.getByRole("button", { name: /Monday, .*100 upcoming/ }).waitFor();
-  await page.getByRole("button", { name: /Tuesday, .* 1 upcoming/ }).click();
-  await row(page, "Future sample 101").waitFor();
-  assert.equal(await page.locator("main article").count(), 1);
+  await page.locator("main article").getByText("Future sample 1", { exact: true }).waitFor();
+  // A crowded slot folds into "+N", which opens that day as a list.
+  await page.getByRole("button", { name: /^98 more posts on / }).click();
+  await button(page, "Show all").waitFor();
+  await eventually(async () => (await page.locator("main article").count()) === 100);
   await click(page, "Show all");
   await pick(page, "Filter by account", "Planning team · 101");
   await page.getByText("1–100 of 101").waitFor();
@@ -965,9 +969,9 @@ test("workspace navigation, command palette, filters and sorting keep the active
     await button(page, "New post").evaluate((el) => el === document.activeElement),
     true,
   );
+  await click(page, "Calendar view");
   await click(page, "Jump to date");
   await page.getByRole("gridcell").nth(9).getByRole("button").click();
-  await click(page, "Show all");
   await click(page, "List view");
   assert.equal(await button(page, "Next week").count(), 0);
   await click(page, "Calendar view");
@@ -986,8 +990,9 @@ test("workspace navigation, command palette, filters and sorting keep the active
   await page.getByRole("combobox", { name: "Sort posts" }).and(page.locator(":focus")).waitFor();
   const search = page.getByLabel("Search posts");
   await search.fill("second");
+  // Stale rows stay on screen until the search answers.
+  await eventually(async () => (await page.locator("main article").count()) === 1);
   await row(page, "Second sample").waitFor();
-  assert.equal(await page.locator("main article").count(), 1);
   assert.equal(await search.evaluate((el) => el === document.activeElement), true);
   await page.keyboard.press("Control+k");
   await page.getByRole("option", { name: "Connected accounts" }).click();
@@ -1259,10 +1264,10 @@ test("mobile composer saves private drafts, edits, filters and cancels across re
   const page = await open(t);
   await page.setViewportSize({ width: 320, height: 720 });
   await login(page);
+  await click(page, "Calendar view");
   await click(page, "Next week");
-  await page.locator(".week button").first().click();
-  await click(page, "Show all");
   await click(page, "Today");
+  await click(page, "List view");
   await click(page, "New post");
   assert.ok(await button(page, "Schedule post").isDisabled());
   await click(page, "Reel");
@@ -1345,7 +1350,7 @@ test("the composer remembers a replacement image only for the current draft", as
   await page.getByRole("button", { name: /^image$/i }).click();
   assert.equal(await field(page, "mediaUrl").inputValue(), replacement);
   await click(page, "Save draft");
-  await row(page, replacement).waitFor();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
   assert.equal((await call("list_posts"))[0].mediaUrl, replacement);
 
   await chooseAction(page, "Edit post");
@@ -1608,7 +1613,10 @@ test("Instagram capabilities reflect each profile’s own subscriptions", async 
     await account.waitFor();
     assert.equal(await account.getByText("Messaging capabilities").count(), 1);
     await account.getByText("Messaging capabilities").click();
-    assert.match(await account.innerText(), new RegExp("Message subscription\\s+" + expected));
+    const dialog = page.getByRole("dialog");
+    assert.match(await dialog.innerText(), new RegExp("Message subscription\\s+" + expected));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
   }
 });
 
@@ -2683,7 +2691,11 @@ test("publish now distinguishes a receipt from a rejected or uncertain send", as
     assert.equal(saved.remoteId, state === "published" ? "55" : null);
     await page.reload();
     await tab(page, state === "published" ? "Published" : "Failed");
-    await row(page, body).filter({ hasText: expected }).waitFor();
+    if (state === "published") {
+      // List rows keep the receipt in the quick view a click opens, not inline.
+      await row(page, body).locator("button").first().click();
+      await page.getByText(expected, { exact: true }).waitFor();
+    } else await row(page, body).filter({ hasText: expected }).waitFor();
     await assert.rejects(call("cancel_post", { id: saved.id, revision: saved.revision }), /Post changed/);
     assert.equal(deliveries().filter((d) => d.chat_id === "-42" && d.text === body).length, 1);
   }

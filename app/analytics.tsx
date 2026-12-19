@@ -221,8 +221,8 @@ function ReplyPerformance({ id }: { id: string }) {
       ))}
       {(page > 0 || data?.more) && (
         <div className="flex gap-2">
-          <Button variant="outline" disabled={loading || !page} onClick={() => { setData(undefined); setPage(page - 1); }}>Previous</Button>
-          <Button variant="outline" disabled={loading || !data?.more} onClick={() => { setData(undefined); setPage(page + 1); }}>Next</Button>
+          <Button variant="outline" disabled={loading || !page} onClick={() => setPage(page - 1)}>Previous</Button>
+          <Button variant="outline" disabled={loading || !data?.more} onClick={() => setPage(page + 1)}>Next</Button>
         </div>
       )}
     </section>

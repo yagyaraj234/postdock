@@ -1,4 +1,5 @@
 "use client";
+import { LoadingRows } from "./dashboard-loading";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -38,7 +39,12 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
   const status = params.get("flowStatus") || "all";
   const sort = params.get("flowSort") || "activity";
   const query = params.get("flowQuery") || "";
-  const [items, setItems] = useState<StoredFlow[]>([]);
+  // Controlled and synced from the URL, so submitting keeps focus (a remounting key dropped it).
+  const [typed, setTyped] = useState(query);
+  useEffect(() => setTyped(query), [query]);
+  // undefined until the first answer, so the list can hold its space instead of jumping in.
+  const [loaded, setItems] = useState<StoredFlow[]>();
+  const items = loaded ?? [];
   const [posts, setPosts] = useState<Record<string, FlowPost>>({});
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<{ accountId: string; initial?: StoredFlow; preset?: "direct" | "conversation" }>();
@@ -46,7 +52,7 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
   const [busy, setBusy] = useState(false);
   const [destinationId, setDestinationId] = useState("");
   const [name, setName] = useState("");
-  const save = (saved: StoredFlow) => setItems(current => [saved, ...current.filter(item => item.id !== saved.id)]);
+  const save = (saved: StoredFlow) => setItems(current => [saved, ...(current ?? []).filter(item => item.id !== saved.id)]);
   async function change({ accountId, id, revision }: StoredFlow, action: FlowCommand["action"]) {
     setBusy(true);
     setError("");
@@ -136,7 +142,8 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
           event.preventDefault();
           changeFilters({ flowQuery: String(new FormData(event.currentTarget).get("query")).trim() });
         }}>
-          <Input key={query} type="search" aria-label="Search flows" placeholder="Name, handle or permalink" name="query" defaultValue={query} />
+          <Input type="search" aria-label="Search flows" placeholder="Name, handle or permalink" name="query"
+            value={typed} onChange={(e) => setTyped(e.target.value)} />
           <Button variant="outline">Search</Button>
         </form>
         <Select value={status} onValueChange={flowStatus => changeFilters({ flowStatus })}>
@@ -156,9 +163,13 @@ export function FlowLibrary({ accounts }: { accounts: Account[] }) {
         <Button variant="ghost" onClick={() => changeFilters({}, true)}>Clear flow filters</Button>
       </div>
       {error && !dialog && <p role="alert">{error}</p>}
+      {!loaded && !error && <div role="status" aria-label="Loading flows"><LoadingRows /></div>}
       {rows.map(({ item, owner, state, target, draftTarget, post }) => (
         <div key={item.id} className="flex flex-wrap items-center gap-3 border-t p-3">
-          <PostCover decorative post={post} className="size-12 rounded object-cover" />
+          {/* Fixed box: the cover loads later and must not push the text sideways. */}
+          <div className="size-12 shrink-0 overflow-hidden rounded bg-muted">
+            <PostCover decorative post={post} className="size-12 object-cover" />
+          </div>
           <div className="min-w-40 flex-1 wrap-anywhere">
             <strong>{item.name} · {state}</strong>
             <p>{owner.name} · {post?.permalink.startsWith("https://www.instagram.com/") ?

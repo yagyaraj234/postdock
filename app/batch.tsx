@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Copy, Plus, Upload } from "lucide-react";
+import { CalendarPlus, Copy, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -115,8 +115,9 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline" disabled={!accounts.length}>
-          Bulk schedule
+        <Button variant="outline" disabled={!accounts.length} aria-label="Bulk schedule" title="Bulk schedule">
+          <CalendarPlus />
+          <span className="max-2xl:hidden">Bulk schedule</span>
         </Button>
       </DialogTrigger>
       <DialogContent

@@ -15,6 +15,43 @@ globalThis.fetch = async (input, options = {}) => {
   const { hostname: host, pathname: path } = url;
   const auth = new Headers(options.headers).get("authorization");
   const body = options.body;
+  const social = { "oauth.reddit.com": "reddit", "api.x.com": "x", "bsky.social": "bluesky", "www.googleapis.com": "youtube" }[host];
+  if (social) {
+    if (social === "youtube" && path === "/fixture-upload" && options.method === "PUT") {
+      const bytes = await new Response(body).arrayBuffer();
+      if (bytes.byteLength !== 24) return deny();
+      record({ channel: social, operation: "publish" });
+      return json({id:"testVideo123"});
+    }
+    if (auth !== "Bearer simulated-" + social) return deny();
+    if (path === "/youtube/v3/channels") return json({items:[{id:"studio-channel",snippet:{title:"Test studio"}}]});
+    if (path === "/youtube/v3/videos") return json({items:[{id:"testVideo123",status:{uploadStatus:"processed",privacyStatus:"unlisted"}}]});
+    if (path === "/upload/youtube/v3/videos") {
+      const meta = JSON.parse(body);
+      if (meta.snippet.title !== "Studio update" || meta.status.privacyStatus !== "unlisted" || meta.status.selfDeclaredMadeForKids !== false) return deny();
+      return new Response(null,{headers:{location:"https://www.googleapis.com/fixture-upload"}});
+    }
+    if (path === "/api/v1/me") return json({id:"studio-user",name:"teststudio"});
+    if (path === "/r/teststudio/about") return json({data:{submission_type:"self"}});
+    if (path === "/api/v1/teststudio/post_requirements") return json({is_flair_required:true});
+    if (path === "/api/submit" && body.get("sr") === "teststudio" && body.get("flair_id") === "fixture-flair" && body.get("text") === "Studio update") {
+      record({ channel:social, operation:"publish" });
+      return json({json:{data:{id:"abc123"},errors:[]}});
+    }
+    if (path === "/2/users/me") return json({data:{id:"531",username:"studio"}});
+    if (path === "/2/tweets" && JSON.parse(body).text === "Studio update") {
+      record({ channel:social, operation:"publish" });
+      return json({data:{id:"654321"}});
+    }
+    if (path === "/xrpc/com.atproto.server.getSession") return json({did:"did:plc:studio",handle:"studio.bsky.social"});
+    if (path === "/xrpc/com.atproto.repo.createRecord") {
+      const post = JSON.parse(body);
+      if (post.repo !== "did:plc:studio" || post.record.text !== "Studio update") return deny();
+      record({ channel:social, operation:"publish" });
+      return json({uri:"at://did:plc:studio/app.bsky.feed.post/example", cid:"cid"});
+    }
+    return deny();
+  }
   if (host === "graph.facebook.com") {
     if (path === "/v27.0/oauth/access_token") {
       const code = url.searchParams.get("code");

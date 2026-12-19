@@ -52,7 +52,21 @@ export const x = {
     return { externalId: String(data.id), name: "@" + data.username };
   },
   async publish(post, account) {
-    if (post.kind !== "text") throw new Error("X media upload is unavailable");
+    if (post.kind === "image") {
+      const url = new URL(post.mediaUrl ?? "", "https://invalid.invalid");
+      if (url.origin !== process.env.APP_URL || !/^\/api\/media\/\d{13}-[a-f0-9]{48}\.(jpg|png)$/.test(url.pathname))
+        throw new Error("Choose an image from the Postdock media library");
+      const { serveMedia } = await import("../media");
+      const source = await serveMedia(new Request(url), url.pathname.slice("/api/media/".length));
+      if (!source.ok || Number(source.headers.get("Content-Length")) > 5_000_000)
+        throw new Error("Choose an available JPEG or PNG up to 5 MB");
+      const form = new FormData();
+      form.set("media", await source.blob(), url.pathname.split("/").pop());
+      form.set("media_category", "tweet_image");
+      const upload = await request("media/upload", { method: "POST", headers: { Authorization: "Bearer " + account.token }, body: form });
+      return publishX(account.token, post.body, [numericId(upload.data?.id)]);
+    }
+    if (post.kind !== "text") throw new Error("X supports text and library images");
     return publishX(account.token, post.body);
   },
 } satisfies SocialProvider;

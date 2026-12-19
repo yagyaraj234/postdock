@@ -6,6 +6,8 @@ import { equal } from "../../../../lib/security";
 import { connect, InstagramConnectError, RenewalRequired } from "../../../../lib/accounts";
 import { api, facebookGraph, linkedinTokenUrl } from "../../../../lib/providers";
 
+import { socialProvider } from "../../../../lib/social/registry";
+
 const flows = {
   instagram: [
     "https://www.instagram.com/oauth/authorize",
@@ -26,6 +28,35 @@ const flows = {
 export async function GET(req: Request, ctx: { params: Promise<{ channel: string }> }) {
   if (!(await signedIn())) return new Response("Sign in first.", { status: 401 });
   const { channel } = await ctx.params;
+  const provider = socialProvider(channel);
+  if (provider) {
+    const base = process.env.APP_URL!;
+    const finish = (result: string) => NextResponse.redirect(base + "/accounts?connection=" + result + "&channel=" + channel);
+    const clientId = process.env[channel.toUpperCase() + "_APP_ID"];
+    const clientSecret = process.env[channel.toUpperCase() + "_APP_SECRET"];
+    if (!provider.authorize || !provider.exchange || !clientId || !clientSecret) return finish("setup");
+    const jar = await cookies();
+    const key = "state_" + channel;
+    const query = new URL(req.url).searchParams;
+    const redirectUri = base + "/api/connect/" + channel;
+    try {
+      if (!query.has("code") && !query.has("error")) {
+        const state = randomBytes(32).toString("hex");
+        const verifier = randomBytes(48).toString("base64url");
+        jar.set(key, state + "." + verifier, { httpOnly: true, sameSite: "lax", maxAge: 600, secure: base.startsWith("https:"), path: "/" });
+        return NextResponse.redirect(await provider.authorize({ state, verifier, redirectUri, clientId, clientSecret }));
+      }
+      const [state, verifier] = (jar.get(key)?.value || "").split(".");
+      jar.delete(key);
+      if (!verifier || !equal(query.get("state") || "", state)) return finish("expired");
+      if (query.has("error")) return finish("denied");
+      const grant = await provider.exchange({ state, verifier, redirectUri, clientId, clientSecret }, query.get("code")!);
+      await connect({ channel: channel as "youtube" | "reddit" | "x", token: grant.access_token }, grant.expires_in, grant.refresh_token);
+      return finish("success");
+    } catch {
+      return finish("failed");
+    }
+  }
   if (channel !== "instagram" && channel !== "threads" && channel !== "linkedin")
     return new Response(null, { status: 404 });
   const base = process.env.APP_URL!;

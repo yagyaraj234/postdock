@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { youtubeAuthorize } from "../lib/social/youtube.ts";
+import { youtubeAuthorize } from "../lib/social/youtube";
 
 test("YouTube authorization keeps state and requests offline access", () => {
   const url = new URL(youtubeAuthorize("client", "https://example.org/callback", "state-value"));
@@ -10,9 +10,9 @@ test("YouTube authorization keeps state and requests offline access", () => {
 });
 
 test("an accepted YouTube upload keeps its receipt until processing and visibility are confirmed", async (t) => {
-  const { youtube, youtubeProcessing } = await import("../lib/social/youtube.ts");
+  const { youtube, youtubeProcessing } = await import("../lib/social/youtube");
   const origin = "https://postdock.example";
-  const source = origin + "/api/media/12345678-1234-1234-1234-123456789abc";
+  const source = origin + "/api/media/1000000000000-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp4";
   const session = "https://www.googleapis.com/upload/session";
   const previous = process.env.APP_URL;
   process.env.APP_URL = origin;

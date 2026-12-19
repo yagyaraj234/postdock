@@ -145,6 +145,10 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                     <div>
                       {new Date(item.scheduledAt).toLocaleString()} · {item.kind}
                     </div>
+                    {item.providerOptions?.title && <strong>{item.providerOptions.title}</strong>}
+                    {item.providerOptions?.subreddit && <p>Community · r/{item.providerOptions.subreddit}</p>}
+                    {item.providerOptions?.privacyStatus && <p>Visibility · {item.providerOptions.privacyStatus}</p>}
+                    {item.providerOptions?.madeForKids !== undefined && <p>Made for kids · {item.providerOptions.madeForKids ? "Yes" : "No"}</p>}
                     <p className="whitespace-pre-wrap">{item.body}</p>
                     {item.mediaUrl && (
                       <small>
@@ -224,7 +228,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                     <Textarea
                       aria-label="Post content"
                       placeholder="Post content"
-                      maxLength={account ? postLimit(account.channel, row.kind) : undefined}
+                      maxLength={account && !["x","bluesky"].includes(account.channel) ? postLimit(account.channel, row.kind) : undefined}
                       value={row.body}
                       onChange={(e) => edit(row, { body: e.target.value })}
                     />
@@ -274,10 +278,10 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                       <label className="grid min-w-0 gap-1">
                         {row.filename && <small className="wrap-anywhere">{row.filename}</small>}
                         <Input
-                          aria-label="Public media URL"
-                          placeholder="Public HTTPS media URL"
+                          aria-label={formats ? "Library media URL" : "Public media URL"}
+                          placeholder={formats ? "Choose an uploaded library item or paste its URL" : "Public HTTPS media URL"}
                           type="url"
-                          maxLength={account ? postLimit(account.channel, row.kind) : undefined}
+                          maxLength={4096}
                           value={row.mediaUrl}
                           onChange={(e) => edit(row, { mediaUrl: e.target.value, filename: undefined })}
                         />
@@ -288,7 +292,7 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                         aria-label="Reel cover URL"
                         placeholder="Optional cover · Public HTTPS JPEG URL"
                         type="url"
-                        maxLength={account ? postLimit(account.channel, row.kind) : undefined}
+                        maxLength={4096}
                         value={row.coverUrl}
                         onChange={(e) => edit(row, { coverUrl: e.target.value })}
                       />

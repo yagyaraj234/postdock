@@ -81,7 +81,7 @@ export const youtube: SocialProvider = {
     const options = (post as typeof post & {providerOptions?: Partial<Metadata>}).providerOptions;
     if (!options?.title || !options.privacyStatus || typeof options.madeForKids !== "boolean") throw new Error("Choose a YouTube title, visibility and audience");
     const source = new URL(post.mediaUrl || "");
-    if (source.origin !== new URL(process.env.APP_URL || "").origin || !/^\/api\/media\/[a-f0-9-]{36}$/.test(source.pathname)) throw new Error("Select a Postdock video upload");
+    if (source.origin !== new URL(process.env.APP_URL || "").origin || !/^\/api\/media\/\d{13}-[a-f0-9]{48}\.(mp4|mov)$/.test(source.pathname)) throw new Error("Select a Postdock video upload");
     const video = await request(source.href, {});
     const size = Number(video.headers.get("Content-Length"));
     const mime = video.headers.get("Content-Type") || "";

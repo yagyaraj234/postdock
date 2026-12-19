@@ -30,8 +30,11 @@ export default function ({ open, login, connect, call, eventually, deliveries, b
       assert.equal(draft.status, "draft");
       assert.equal(deliveries().filter(row => row.channel === channel).length, 0);
       await call("save_post", { ...content, action: "publish", id: draft.id, revision: draft.revision });
-      const post = await eventually(async () => (await call("list_posts", { accountId: account.id, status: "published" }))
-        .find(row => row.id === draft.id), 60000);
+      const post = await eventually(async () => {
+        const row = (await call("list_posts", { accountId: account.id })).find(row => row.id === draft.id);
+        assert.notEqual(row?.status, "failed", row?.error ?? "Delivery failed");
+        return row?.status === "published" && row;
+      }, 60000);
       assert.equal(post.remoteId, remoteId);
       assert.equal(post.permalink, permalink);
       assert.deepEqual(deliveries().filter(row => row.channel === channel), [{ channel, operation: "publish" }]);

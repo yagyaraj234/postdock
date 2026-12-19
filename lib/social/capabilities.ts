@@ -31,7 +31,9 @@ export function socialCapabilities(channel: Channel, connected: boolean, expires
       directMessages: channel === "x" || channel === "bluesky"
         ? available("Requires messaging permission and an eligible recipient who accepts messages.")
         : unsupported(channel === "youtube" ? "YouTube has no creator-to-viewer messaging API." : "Postdock does not send direct messages on this channel."),
-      rules: unsupported("Postdock does not run event-triggered rules on this channel."),
+      rules: channel === "x"
+        ? unsupported("Postdock does not run automatic replies on X.")
+        : available("One opt-in exact keyword public reply rule per published post."),
     },
   };
 }

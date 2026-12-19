@@ -1,4 +1,5 @@
 import { api, json } from "../providers";
+import { serveMedia } from "../media";
 import { InputError } from "../security";
 
 const rpc = "https://bsky.social/xrpc/";
@@ -82,7 +83,37 @@ export const bluesky: SocialProvider = {
     return { externalId: did, name: handle };
   },
   async publish(post, account) {
-    if (post.kind !== "text") throw new InputError("Bluesky media delivery requires uploaded image bytes.");
-    return publishBluesky(account.externalId, account.token, post.body);
+    if (post.kind === "text") return publishBluesky(account.externalId, account.token, post.body);
+    const urls = post.kind === "image" ? [post.mediaUrl] : post.kind === "carousel" ? post.mediaUrls : [];
+    if (!urls?.length || urls.length > 4) throw new InputError("Choose one to four Postdock image uploads.");
+    const images = [];
+    for (const [index, value] of urls.entries()) {
+      const source = value && URL.canParse(value) ? new URL(value) : null;
+      const id = source?.pathname.match(/^\/api\/media\/(\d{13}-[a-f0-9]{48}\.(?:png|jpg))$/)?.[1];
+      if (!id || !source || source.origin !== process.env.APP_URL || source.username || source.password)
+        throw new InputError("Select a Postdock image upload.");
+      const response = await serveMedia(new Request(source), id);
+      const size = Number(response.headers.get("content-length"));
+      if (!response.ok || !size || size > 1000000) throw new InputError("Select a Postdock image upload up to 1 MB.");
+      images.push({ bytes: new Uint8Array(await response.arrayBuffer()), mimeType: response.headers.get("content-type")!,
+        alt: post.providerOptions?.altTexts?.[index] ?? post.providerOptions?.altText ?? "" });
+    }
+    return publishBluesky(account.externalId, account.token, post.body, { images });
   },
 };
+
+export async function blueskyDm(token: string, recipientDid: string, text: string) {
+  if (!/^did:(?:plc|web):[a-zA-Z0-9.:%-]+$/.test(recipientDid) || !text.trim() ||
+      Array.from(new Intl.Segmenter().segment(text)).length > 1000 || Buffer.byteLength(text) > 10000)
+    throw new InputError("Choose a recipient DID and a message within Bluesky's limits.");
+  const headers = { "atproto-proxy": "did:web:api.bsky.chat#bsky_chat" };
+  const { convo } = await api(rpc + "chat.bsky.convo.getConvoForMembers?members=" +
+    encodeURIComponent(recipientDid), token, { headers }, "prepare");
+  if (!convo?.id || !convo.members?.some((member: {did: string}) => member.did === recipientDid))
+    throw new InputError("Bluesky did not confirm the recipient.");
+  const request = json({ convoId: convo.id, message: { text } });
+  const result = await api(rpc + "chat.bsky.convo.sendMessage", token,
+    { ...request, headers: { ...request.headers, ...headers } });
+  if (typeof result.id !== "string" || !result.id) throw new InputError("Missing Bluesky message receipt. Check the conversation before resending.");
+  return result.id;
+}

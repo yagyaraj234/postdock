@@ -1,4 +1,6 @@
 "use server";
+import { z } from "zod";
+import { login as blueskyLogin } from "../lib/social/bluesky";
 import { readPlanner } from "../lib/planner";
 import { revalidatePath } from "next/cache";
 import { login, logout, signedIn } from "../lib/auth";
@@ -30,6 +32,12 @@ export async function change(action: string, input: unknown) {
   if (!(await signedIn())) return "Session expired. Reload to sign in.";
   try {
     switch (action) {
+      case "connectBluesky": {
+        const fields = z.object({identifier: z.string().trim().min(1).max(256), password: z.string().min(1).max(256)}).parse(input);
+        const grant = await blueskyLogin(fields.identifier, fields.password);
+        await connect({channel: "bluesky", token: grant.access_token}, grant.expires_in, grant.refresh_token);
+        break;
+      }
       case "connect":
         await connect(connection.parse(input));
         break;

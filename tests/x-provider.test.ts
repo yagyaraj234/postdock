@@ -24,3 +24,33 @@ test("rejects an external media source before contacting the provider", async ()
   const { x } = await import("../lib/social/x");
   await assert.rejects(x.publish({ kind: "image", mediaUrl: "https://example.net/file.jpg" } as Parameters<typeof x.publish>[0], { token: "test", externalId: "1" }), /Postdock media library/);
 });
+
+test("uploads a library video and waits for processing before publishing", async t => {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { x } = await import("../lib/social/x");
+  const dir = await mkdtemp("/tmp/x-video-");
+  const id = "1700000000000-" + "a".repeat(48) + ".mp4";
+  const prev = [process.env.MEDIA_DIR, process.env.APP_URL];
+  process.env.MEDIA_DIR = dir;
+  process.env.APP_URL = "https://postdock.example";
+  t.after(async () => {
+    for (const [i, key] of ["MEDIA_DIR", "APP_URL"].entries()) {
+      if (prev[i] === undefined) delete process.env[key];
+      else process.env[key] = prev[i];
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  await writeFile(dir + "/" + id, Buffer.alloc(120));
+  const paths: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    paths.push(new URL(url).pathname);
+    if (url.endsWith("initialize")) return Response.json({ data: { id: "7" } });
+    if (url.endsWith("append")) return new Response(null, {status: 204});
+    if (url.endsWith("finalize")) return Response.json({data: {processing_info: {state: "pending", check_after_secs: 0}}});
+    if (url.includes("media_id=")) return Response.json({data: {processing_info: {state: "succeeded"}}});
+    return Response.json({ data: { id: "8" } });
+  });
+  const post = {kind:"video", body:"clip", mediaUrl:process.env.APP_URL + "/api/media/" + id} as Parameters<typeof x.publish>[0];
+  assert.equal((await x.publish(post, {externalId:"1",token:"test"})).id, "8");
+  assert.deepEqual(paths, ["/2/media/upload/initialize","/2/media/upload/7/append","/2/media/upload/7/finalize","/2/media/upload","/2/tweets"]);
+});

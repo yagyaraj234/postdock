@@ -51,7 +51,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
       if (!verifier || !equal(query.get("state") || "", state)) return finish("expired");
       if (query.has("error")) return finish("denied");
       const grant = await provider.exchange({ state, verifier, redirectUri, clientId, clientSecret }, query.get("code")!);
-      await connect({ channel: channel as "youtube" | "reddit" | "x", token: grant.access_token }, grant.expires_in, grant.refresh_token);
+      await connect({ channel: channel as "youtube" | "reddit" | "x", token: grant.access_token }, grant.expires_in, grant.refresh_token, grant.scope);
       return finish("success");
     } catch {
       return finish("failed");

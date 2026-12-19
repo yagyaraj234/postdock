@@ -34,3 +34,17 @@ test("an accepted YouTube upload keeps its receipt until processing and visibili
   assert.equal(await youtubeProcessing("credential",receipt.id,"public"),"failed");
   assert.equal(await youtubeProcessing("credential",receipt.id,"private"),"failed");
 });
+
+test("YouTube distinguishes repeatable preparation and quota responses from an uncertain final upload", async (t) => {
+  const {youtubeStatus, youtubeUpload} = await import("../lib/social/youtube");
+  const statuses = [503, 503, 403, 401];
+  t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    assert.ok(options.signal);
+    return Response.json({error:{errors:[{reason:"quotaExceeded"}]}}, {status:statuses.shift(),headers:{"Retry-After":"90"}});
+  });
+  const upload = () => youtubeUpload("token","https://www.googleapis.com/upload/example","video",5,"video/mp4");
+  await assert.rejects(youtubeStatus("token","id"), {message:/temporary/i});
+  await assert.rejects(upload(), {message:/uncertain/i});
+  await assert.rejects(upload(), {message:/quota/i,retryAfterMs:90000});
+  await assert.rejects(upload(), {message:/permissions/i});
+});

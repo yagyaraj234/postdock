@@ -9,10 +9,30 @@ export function youtubeAuthorize(clientId: string, redirectUri: string, state: s
   return "https://accounts.google.com/o/oauth2/v2/auth?" + params;
 }
 
-async function request(url: string, init: RequestInit) {
-  const response = await fetch(url, { ...init, redirect: "error" });
-  if (!response.ok) throw new Error("YouTube request failed (HTTP " + response.status + ")");
-  return response;
+async function request(url: string, init: RequestInit, final = false, timeout = 30_000) {
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeout) });
+  } catch (error) {
+    if (final) throw error;
+    const { RetryableError } = await import("../providers");
+    throw new RetryableError("Temporary connection error while preparing the YouTube request.");
+  }
+  if (response.ok) return response;
+  const { RetryableError, ProviderRejectedError } = await import("../providers");
+  const { InputError } = await import("../security");
+  const status = response.status;
+  const reason = status === 403 ? (await response.json().catch(() => null))?.error?.errors?.[0]?.reason : undefined;
+  if (status === 429 || ["quotaExceeded", "rateLimitExceeded", "userRateLimitExceeded"].includes(reason)) {
+    const header = response.headers.get("retry-after") ?? "";
+    const wait = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+    throw new RetryableError("YouTube quota or rate limit reached.", Number.isFinite(wait) ? Math.max(0, wait) : 0);
+  }
+  if (status >= 500 || status === 408) {
+    if (!final) throw new RetryableError("Temporary YouTube error (HTTP " + status + ").");
+    throw new InputError("Delivery uncertain (HTTP " + status + "). Check YouTube before reposting.");
+  }
+  throw new ProviderRejectedError("YouTube rejected the request (HTTP " + status + "). Check permissions and content.");
 }
 
 export async function youtubeExchange(params: URLSearchParams) {
@@ -45,7 +65,7 @@ export async function youtubeBegin(token: string, metadata: Metadata, mime: stri
 export async function youtubeUpload(token: string, session: string, body: BodyInit, size: number, mime: string) {
   if (new URL(session).origin !== "https://www.googleapis.com") throw new Error("Invalid YouTube upload origin");
   const options = { method: "PUT", body, duplex: "half", headers: { ...headers(token), "Content-Type": mime, "Content-Length": String(size) } };
-  const result = await (await request(session, options)).json();
+  const result = await (await request(session, options, true, 10 * 60_000)).json();
   if (!result.id) throw new Error("YouTube upload receipt missing");
   return String(result.id);
 }
@@ -60,7 +80,7 @@ export function youtubeComments(token: string, videoId: string, pageToken = "") 
 }
 
 export async function youtubeReply(token: string, parentId: string, text: string) {
-  return (await request(api + "/comments?part=snippet", { method: "POST", headers: { ...headers(token), "Content-Type": "application/json" }, body: JSON.stringify({ snippet: { parentId, textOriginal: text } }) })).json();
+  return (await request(api + "/comments?part=snippet", { method: "POST", headers: { ...headers(token), "Content-Type": "application/json" }, body: JSON.stringify({ snippet: { parentId, textOriginal: text } }) }, true)).json();
 }
 
 import type { SocialProvider } from "./types";
@@ -82,7 +102,7 @@ export const youtube: SocialProvider = {
     if (!options?.title || !options.privacyStatus || typeof options.madeForKids !== "boolean") throw new Error("Choose a YouTube title, visibility and audience");
     const source = new URL(post.mediaUrl || "");
     if (source.origin !== new URL(process.env.APP_URL || "").origin || !/^\/api\/media\/\d{13}-[a-f0-9]{48}\.(mp4|mov)$/.test(source.pathname)) throw new Error("Select a Postdock video upload");
-    const video = await request(source.href, {});
+    const video = await request(source.href, {}, false, 10 * 60_000);
     const size = Number(video.headers.get("Content-Length"));
     const mime = video.headers.get("Content-Type") || "";
     if (!video.body || !Number.isSafeInteger(size) || size <= 0 || !mime.startsWith("video/")) throw new Error("Video upload has no valid length or type");

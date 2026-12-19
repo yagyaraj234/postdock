@@ -74,7 +74,7 @@ export async function listAccounts() {
   const rows = await db.select(capabilityFields).from(accounts).orderBy(accounts.name);
   return rows.map((account) => {
     const { unified, evidence, ...row } = account;
-    const report = socialCapabilities(row.channel, row.connected, row.expiresAt);
+    const report = socialCapabilities(row.channel, row.connected, row.expiresAt, row.grantedScope);
     if (report) return { ...row, socialCapabilities: report };
     return row.channel === "instagram" ? { ...row, instagramCapabilities: capabilities(account) } : row;
   });
@@ -107,6 +107,10 @@ export async function requireAccount(
   if (!account) throw new InputError(inactiveAccount);
 }
 export async function activeAccount(id: string, channel: Channel) {
+  if (socialProvider(channel)) {
+    const { refreshAccounts } = await import("./refresh");
+    await refreshAccounts(true, id);
+  }
   const [account] = await db
     .select({
       externalId: accounts.externalId,
@@ -137,6 +141,7 @@ export async function connect(
   input: z.infer<typeof connection>,
   ttl?: number,
   refreshToken?: string,
+  grantedScope?: string,
 ) {
   const { channel, token, chatId } = connection.parse(input);
   const instagramConfigId = channel === "instagram" ? process.env.INSTAGRAM_CONFIG_ID || null : null;
@@ -210,6 +215,7 @@ export async function connect(
     name,
     instagramConfigId,
     instagramEvidence,
+    grantedScope: grantedScope ?? null,
     token: seal(token, identity.access),
     refreshToken:
       (provider || channel === "linkedin") && refreshToken

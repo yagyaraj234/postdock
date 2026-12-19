@@ -1,5 +1,5 @@
 {
-  "id": "0167ac17-e1c6-49c5-a267-4912a6ac32e7",
+  "id": "fd47da8e-cdf9-46f2-b8a2-9575a7a6acef",
   "prevId": "5c7e7146-4e8e-468c-86b4-34bcf6a89dd7",
   "version": "7",
   "dialect": "postgresql",
@@ -41,6 +41,12 @@
         },
         "refresh_token": {
           "name": "refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "granted_scope": {
+          "name": "granted_scope",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2156,12 +2162,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "cursor": {
-          "name": "cursor",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "next_poll": {
           "name": "next_poll",

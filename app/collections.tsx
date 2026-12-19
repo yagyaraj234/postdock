@@ -233,7 +233,7 @@ export function Accounts({
           <TableBody>
             {rows.map((a) => {
               const status = accountStatus(a);
-              const capabilities = socialCapabilities(a.channel, a.connected, a.expiresAt);
+              const capabilities = socialCapabilities(a.channel, a.connected, a.expiresAt, a.grantedScope);
               return (
                 <TableRow key={a.id}>
                   <TableCell className="max-[700px]:w-full">
@@ -263,6 +263,7 @@ export function Accounts({
                     {capabilities && <details className="mt-1 max-w-80 whitespace-normal text-sm">
                       <summary>Channel capabilities</summary>
                       <p>Formats: {capabilities.formats.join(", ")}</p>
+                      <p>Access and quota depend on provider approval. Check your provider dashboard for costs.</p>
                       <dl>{Object.entries(capabilities.operations).map(([name, operation]) => <div key={name}>
                         <dt className="font-medium capitalize">{name.replace(/([A-Z])/g, " $1").toLowerCase()} · {operation.status}</dt>
                         <dd>{operation.reason}</dd>

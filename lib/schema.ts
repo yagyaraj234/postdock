@@ -27,6 +27,7 @@ export const accounts = pgTable(
     name: text().notNull(),
     token: text(),
     refreshToken: text("refresh_token"),
+    grantedScope: text("granted_scope"),
     instagramConfigId: text("instagram_config_id"),
     pacing: jsonb("pacing").$type<{
       revision: number;
@@ -57,6 +58,7 @@ export const accountFields = {
   name: accounts.name,
   expiresAt: accounts.expiresAt,
   refreshFailedAt: accounts.refreshFailedAt,
+  grantedScope: accounts.grantedScope,
   connected: sql<boolean>`${accounts.token} is not null`,
 };
 export type Account = SelectResultFields<typeof accountFields> & {

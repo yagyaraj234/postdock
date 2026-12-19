@@ -16,14 +16,21 @@ export async function register() {
     }
     const { recover, wake, drain, isStopping } = await import("./lib/queue");
     const { refreshAccounts } = await import("./lib/refresh");
-    const refresh = () =>
-      refreshAccounts().catch(() => {
+    const refresh = (shortOnly = false) =>
+      refreshAccounts(shortOnly).catch(() => {
         console.warn("Could not check account expiry. Will retry at the next refresh.");
       });
     let refreshTask = refresh().then(recover).catch(wake);
+    let nextLegacyCheck = Date.now() + 12 * 60 * 60_000;
+    let checking = true;
+    void refreshTask.finally(() => { checking = false; });
     const timer = setInterval(() => {
-      refreshTask = refresh();
-    }, 12 * 60 * 60_000).unref();
+      if (checking) return;
+      checking = true;
+      const shortOnly = Date.now() < nextLegacyCheck;
+      if (!shortOnly) nextLegacyCheck = Date.now() + 12 * 60 * 60_000;
+      refreshTask = refresh(shortOnly).finally(() => { checking = false; });
+    }, 30_000).unref();
 
     if (process.env.NEXT_MANUAL_SIG_HANDLE) {
       // Manual signal handling also disables Next's HTTP drain.

@@ -2992,7 +2992,7 @@ test("an overdue carousel publishes once after restart and activates its link ru
   await assert.rejects(call("save_post", { ...input, automation: { keyword: "link", enabled: true } }));
   await assert.rejects(call("save_post", { ...input, action: "draft", scheduledAt: undefined }));
   await assert.rejects(call("save_post", { ...input, mediaUrls: mediaUrls.slice(0, 1) }), /at least two/);
-  await assert.rejects(call("save_post", { ...input, channel: "threads", automation: undefined }), /Instagram carousels/);
+  await assert.rejects(call("save_post", { ...input, channel: "threads", automation: undefined }), /Instagram, Bluesky or X carousels/);
   const [post, retry] = await Promise.all([call("save_post", input), call("save_post", input)]);
   assert.equal(post.id, retry.id);
   assert.deepEqual(post.mediaUrls, mediaUrls);

@@ -207,7 +207,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     throw new InputError("Only scheduled or immediate Instagram posts can enable replies.");
   if (kind === "carousel") {
     if ((channel !== "instagram" && channel !== "bluesky" && channel !== "x") || mediaUrl)
-      throw new InputError("Use mediaUrls for a supported carousel.");
+      throw new InputError("Use mediaUrls for Instagram, Bluesky or X carousels.");
     if (channel !== "instagram" && (mediaUrls?.length ?? 0) > 4) throw new InputError("Use up to four images.");
     if (!draft && (mediaUrls?.length ?? assets.length) < 2)
       throw new InputError("Add at least two slides to the carousel.");

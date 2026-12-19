@@ -1,7 +1,7 @@
 // Loaded only by the isolated Next process. Never forward provider requests.
 import { appendFileSync, existsSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 const local = globalThis.fetch;
 let followChecks = 0;
 function record(event) {
@@ -22,6 +22,26 @@ globalThis.fetch = async (input, options = {}) => {
     if (path === "/2/dm_conversations/with/4404/messages" && options.method === "POST" && JSON.parse(body).text === "Approved reply")
       return json({data:{dm_event_id:"5505"}});
   }
+  const exchange = {
+    "https://oauth2.googleapis.com/token": "youtube",
+    "https://www.reddit.com/api/v1/access_token": "reddit",
+    "https://api.x.com/2/oauth2/token": "x",
+  }[url.href];
+  if (exchange) {
+    if (options.method !== "POST" || body.get("grant_type") !== "authorization_code" ||
+      body.get("redirect_uri") !== process.env.APP_URL + "/api/connect/" + exchange) return deny();
+    const expected = exchange === "x" ? createHash("sha256").update(body.get("code_verifier")).digest("base64url") : "approved";
+    if (body.get("code") !== expected) return deny();
+    return json({access_token:"simulated-" + exchange, refresh_token:"fixture-refresh", expires_in:7200});
+  }
+  const sessionToken = "test." + Buffer.from(JSON.stringify({exp:1999999999})).toString("base64url") + ".fixture";
+  if (host === "bsky.social" && path === "/xrpc/com.atproto.server.createSession") {
+    const data = JSON.parse(body);
+    if (data.identifier !== "studio.bsky.social" || data.password !== "fixture-app-password") return deny();
+    return json({did:"did:plc:studio", handle:"studio.bsky.social", accessJwt:sessionToken, refreshJwt:"fixture-refresh"});
+  }
+  if (host === "bsky.social" && path === "/xrpc/com.atproto.server.getSession" && auth === "Bearer " + sessionToken)
+    return json({did:"did:plc:studio", handle:"studio.bsky.social"});
   const social = { "oauth.reddit.com": "reddit", "api.x.com": "x", "bsky.social": "bluesky", "www.googleapis.com": "youtube" }[host];
   if (social) {
     if (social === "youtube" && path === "/fixture-upload" && options.method === "PUT") {

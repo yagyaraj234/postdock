@@ -31,6 +31,7 @@ import registerA16 from "./A16.mjs";
 import registerA14 from "./A14.mjs";
 import registerA20 from "./A20.mjs";
 import registerA23 from "./A23.mjs";
+import registerSocialAuth from "./social-auth.mjs";
 import registerSocialChannels from "./social-channels.mjs";
 import registerA27 from "./A27.mjs";
 import registerA17 from "./A17.mjs";
@@ -66,6 +67,9 @@ const environment = {
   POSTDOCK_BETA_INVITE_SECRET: secret(),
   INSTAGRAM_APP_SECRET: secret(),
   INSTAGRAM_API_VERSION: "v25.0",
+  YOUTUBE_APP_ID: "youtube", YOUTUBE_APP_SECRET: secret(),
+  REDDIT_APP_ID: "reddit", REDDIT_APP_SECRET: secret(),
+  X_APP_ID: "x", X_APP_SECRET: secret(),
   LINKEDIN_APP_ID: "linkedin",
   LINKEDIN_APP_SECRET: secret(),
   THREADS_APP_ID: "threads",
@@ -4445,6 +4449,7 @@ registerA20(flowFixtures);
 registerA23(flowFixtures);
 registerA27(flowFixtures);
 registerSocialChannels(flowFixtures);
+registerSocialAuth({...flowFixtures, authorize});
 registerA17(flowFixtures);
 registerA26(flowFixtures);
 registerA25(flowFixtures);

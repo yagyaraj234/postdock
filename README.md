@@ -80,6 +80,15 @@ Use a dedicated test identity for each channel. Register the exact callback on t
 | Bluesky | Connect the hosted account handle and an app password through the signed-in dashboard. | Account writes share service rate limits. Inspect the post under the intended identity and check links, mentions and attachment descriptions on the published record. [Service limits](https://docs.bsky.app/docs/advanced-guides/rate-limits) |
 | X | Configure a user-authorized developer application and register `/api/connect/x`. | X charges per endpoint using credits. Check the developer console's current rates, balance and spending limit before testing reads or writes. [Pricing and credits](https://docs.x.com/x-api/getting-started/pricing) |
 
+| Postdock capability | YouTube | Reddit | Bluesky | X |
+| --- | --- | --- | --- | --- |
+| Publishing | Video | Text or link submission | Text, image or image carousel | Text, image, video or carousel |
+| Post metrics, comment lookup and public replies | Yes | Yes | Yes | Yes |
+| Direct message to an eligible participant | Unavailable | Unavailable | Requires messaging permission | Requires messaging permission and credits |
+| Exact keyword public reply rule | Opt in | Opt in | Opt in | Unavailable |
+
+Availability also depends on provider permissions, account eligibility and current quota. A connected identity alone does not verify an operation.
+
 A published YouTube, Reddit or Bluesky post can have one explicitly enabled public reply rule. A fresh comment must equal the keyword after trimming whitespace and ignoring case. Postdock polls recent comments approximately every five minutes. Providers can omit older events during busy periods. Rules skip comments whose timestamp or author cannot be verified. Changing a rule starts a fresh observation window. Each matching comment is claimed before dispatch; an interrupted reply may require manual inspection on the provider. X automated public replies are unavailable in Postdock.
 
 For live acceptance, save a private draft, reload it, verify the destination and schedule it with an explicit timezone offset. Record the confirmed provider receipt, permalink and observed visibility. Test each exposed engagement operation separately with the dedicated account. Record unavailable operations, access denials and quota errors separately from successful reads returning zero. Simulated receipts cover regression testing only.

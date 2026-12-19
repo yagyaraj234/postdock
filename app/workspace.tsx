@@ -37,6 +37,7 @@ import { FieldGroup, Field, FieldLabel } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
@@ -51,6 +52,7 @@ import { socialFormats } from "../lib/social/capabilities";
 import { DashboardLoading } from "./dashboard-loading";
 import { AttachmentPicker } from "./attachment-picker";
 import { CommentTriggerFields, readCommentTrigger } from "./comment-trigger";
+import { PostCover, type FlowPost } from "./flow-target";
 import { PublicRepliesFields, readPublicReplies } from "./public-replies";
 import { MediaLibrary } from "./media-library";
 import { Icon } from "./art";
@@ -144,10 +146,34 @@ function RuleTarget({
     setMediaId(value);
     onTargetChange();
   }
+  function mediaOption(label: string, value?: string, post?: FlowPost) {
+    return (
+      <Label
+        key={value ?? "all"}
+        className="relative grid min-w-0 cursor-pointer content-start gap-1 rounded-xl border p-2 text-xs font-normal hover:border-primary/60 has-checked:border-primary has-checked:ring-2 has-checked:ring-primary"
+      >
+        <span className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg bg-muted text-muted-foreground">
+          <PostCover post={post} decorative className="absolute inset-0 size-full object-cover" />
+          <ImageIcon className="hidden size-5 only:block" />
+        </span>
+        <input
+          type="radio"
+          name="recentMedia"
+          value={value ?? ""}
+          checked={mediaId === value}
+          onChange={(e) => selectMedia(e.currentTarget.value)}
+          aria-label={value ? label + " · " + value : label}
+          className="absolute top-3 right-3 size-4 cursor-pointer accent-primary"
+        />
+        <span className="line-clamp-2 wrap-anywhere">{label}</span>
+        {value && <span className="wrap-anywhere text-muted-foreground">{value}</span>}
+      </Label>
+    );
+  }
   async function load() {
     setLoading(true);
     try {
-      const response = await media(id);
+      const response = await media(id, true);
       if (chosen.current === id) setResult(response);
     } catch {
       if (chosen.current === id) setResult({ error: "Could not load Instagram posts. Try again." });
@@ -199,28 +225,19 @@ function RuleTarget({
       {result?.error && <p role="alert">{result.error}</p>}
       {result?.items &&
         (result.items.length ? (
-          <Select
-            value={mediaId === null ? "" : mediaId ? "media:" + mediaId : "all"}
-            onValueChange={(value) => selectMedia(value === "all" ? "" : value.slice(6))}
+          <div
+            role="radiogroup"
+            aria-label="Recent Instagram media"
+            className="grid grid-cols-2 gap-2 sm:grid-cols-3"
           >
-            <SelectTrigger aria-label="Recent Instagram media">
-              <SelectValue placeholder="Choose media" />
-            </SelectTrigger>
-            <SelectContent position="popper" align="start">
-              <SelectGroup>
-                <SelectItem value="all">All posts and Reels</SelectItem>
-                {mediaId && !result.items.some((m) => m.id === mediaId) && (
-                  <SelectItem value={"media:" + mediaId}>Manual media ID · {mediaId}</SelectItem>
-                )}
-                {result.items.map((m) => (
-                  <SelectItem key={m.id} value={"media:" + m.id}>
-                    {dateLabel(new Date(m.timestamp))} · {m.caption?.slice(0, 55) || m.permalink} ·{" "}
-                    {m.id}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+            {mediaOption("All posts and Reels")}
+            {mediaId && !result.items.some((m) => m.id === mediaId) && mediaOption("Manual media ID", mediaId)}
+            {result.items.map((m) => mediaOption(
+              dateLabel(new Date(m.timestamp)) + " · " + (m.caption?.slice(0, 55) || m.permalink),
+              m.id,
+              m,
+            ))}
+          </div>
         ) : (
           <small>No recent posts or Reels found.</small>
         ))}

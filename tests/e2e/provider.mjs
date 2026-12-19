@@ -15,6 +15,13 @@ globalThis.fetch = async (input, options = {}) => {
   const { hostname: host, pathname: path } = url;
   const auth = new Headers(options.headers).get("authorization");
   const body = options.body;
+  if (host === "api.x.com" && auth?.startsWith("Bearer ")) {
+    if (path === "/2/tweets/2202") return json({data:{public_metrics:{like_count:0}}});
+    if (path === "/2/tweets/search/recent" && url.searchParams.get("query") === "in_reply_to_tweet_id:2202")
+      return json({data:[{id:"3303",text:"Details?",author_id:"4404",created_at:"2026-01-02T00:00:00Z"}]});
+    if (path === "/2/dm_conversations/with/4404/messages" && options.method === "POST" && JSON.parse(body).text === "Approved reply")
+      return json({data:{dm_event_id:"5505"}});
+  }
   const social = { "oauth.reddit.com": "reddit", "api.x.com": "x", "bsky.social": "bluesky", "www.googleapis.com": "youtube" }[host];
   if (social) {
     if (social === "youtube" && path === "/fixture-upload" && options.method === "PUT") {

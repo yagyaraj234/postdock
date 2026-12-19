@@ -145,6 +145,10 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                     <div>
                       {new Date(item.scheduledAt).toLocaleString()} · {item.kind}
                     </div>
+                    {item.providerOptions?.title && <strong>{item.providerOptions.title}</strong>}
+                    {item.providerOptions?.subreddit && <p>Community · r/{item.providerOptions.subreddit}</p>}
+                    {item.providerOptions?.privacyStatus && <p>Visibility · {item.providerOptions.privacyStatus}</p>}
+                    {item.providerOptions?.madeForKids !== undefined && <p>Made for kids · {item.providerOptions.madeForKids ? "Yes" : "No"}</p>}
                     <p className="whitespace-pre-wrap">{item.body}</p>
                     {item.mediaUrl && (
                       <small>

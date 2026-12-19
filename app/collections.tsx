@@ -285,7 +285,7 @@ function AccountRow({ account: a, connect, remove }: {
   });
   return (
     <TableRow>
-      <TableCell className="max-[700px]:w-full">
+      <TableCell>
         <button type="button" className="flex items-center gap-2.5 text-left" onClick={() => setOpen(true)}>
           <Avatar aria-hidden className="size-6 text-[11px]">
             <AvatarFallback>{Array.from(a.name.replace(/^@/, ""))[0]?.toUpperCase()}</AvatarFallback>
@@ -527,51 +527,58 @@ export function Automations({
           {rows.length} of {rules.length}
         </small>
       </div>
-      <Table className="records md:max-lg:[&_tr>*]:px-2!">
+      <Table className="records">
         <Columns labels={["Account", "Keyword", "Target", "Replies", "Status"]} />
         <TableBody>
-          {rows.map(({ rule: r, name, status }) => (
-            <TableRow key={r.id}>
-              <TableCell>
-                <span className="flex items-center gap-2">
-                  <Icon channel="instagram" />
-                  {name}
-                </span>
-              </TableCell>
-              <TableCell>
-                <Badge variant="secondary">
-                  <code className="whitespace-normal wrap-anywhere">{commentTriggerLabel(r.keyword, r.trigger)}</code>
-                </Badge>
-              </TableCell>
-              <TableCell>{r.mediaId || "All posts and Reels"}</TableCell>
-              <TableCell className="w-1/3 *:truncate *:[contain:inline-size]">
-                {(r.publicReplies ?? (r.reply ? [r.reply] : [])).map((reply, i) => (
-                  <p key={i}>
-                    <small>Public · </small>
-                    {reply}
-                  </p>
-                ))}
-                {r.dm && (
-                  <p>
-                    <small>Private · </small>
-                    {r.dm}
-                  </p>
-                )}
-              </TableCell>
-              <TableCell>
-                <span className="status" data-state={status}>
-                  {status}
-                </span>
-              </TableCell>
-              <TableCell>
-                <RowActions
-                  kind="rule"
-                  edit={edit && (() => edit(r))}
-                  remove={() => remove({ action: "delete", id: r.id, revision: r.revision, name: commentTriggerLabel(r.keyword, r.trigger) })}
-                />
-              </TableCell>
-            </TableRow>
-          ))}
+          {rows.map(({ rule: r, name, status }) => {
+            const keyword = commentTriggerLabel(r.keyword, r.trigger);
+            return (
+              <TableRow key={r.id}>
+                <TableCell>
+                  <span className="flex items-center gap-2">
+                    <Icon channel="instagram" />
+                    <span className="min-w-0 truncate" title={name}>
+                      {name}
+                    </span>
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <Badge variant="secondary" className="max-w-full" title={keyword}>
+                    <code className="min-w-0 truncate">{keyword}</code>
+                  </Badge>
+                </TableCell>
+                <TableCell>
+                  <span className="whitespace-nowrap">{r.mediaId || "All posts and Reels"}</span>
+                </TableCell>
+                <TableCell className="w-1/3 *:truncate *:[contain:inline-size]">
+                  {(r.publicReplies ?? (r.reply ? [r.reply] : [])).map((reply, i) => (
+                    <p key={i}>
+                      <small>Public · </small>
+                      {reply}
+                    </p>
+                  ))}
+                  {r.dm && (
+                    <p>
+                      <small>Private · </small>
+                      {r.dm}
+                    </p>
+                  )}
+                </TableCell>
+                <TableCell>
+                  <span className="status" data-state={status}>
+                    {status}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <RowActions
+                    kind="rule"
+                    edit={edit && (() => edit(r))}
+                    remove={() => remove({ action: "delete", id: r.id, revision: r.revision, name: keyword })}
+                  />
+                </TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
       {!rows.length && <Empty>No matching rules.</Empty>}

@@ -12,3 +12,10 @@ test("published X post returns its provider ID and live link", async t => {
     id: "123", url: "https://x.com/i/web/status/123",
   });
 });
+
+test("X authorization sends a SHA256 challenge and retains callback state", async () => {
+  const { x } = await import("../lib/social/x");
+  const url = new URL(await x.authorize({ clientId: "id", clientSecret: "secret", redirectUri: "https://example.org/callback", state: "state", verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" }));
+  assert.equal(url.searchParams.get("state"), "state");
+  assert.equal(url.searchParams.get("code_challenge"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+});

@@ -8,3 +8,11 @@ test("expired YouTube account reports blocked upload and unavailable DMs", () =>
   assert.equal(report.operations.publishing.status, "access-blocked");
   assert.equal(report.operations.directMessages.status, "unsupported");
 });
+
+test("active X and Bluesky accounts expose their attachable media and eligible messaging", () => {
+  for (const channel of ["x", "bluesky"] as const) {
+    const report = socialCapabilities(channel, true, null)!;
+    assert.deepEqual(report.formats, channel === "x" ? ["text","image","video","carousel"] : ["text","image","carousel"]);
+    assert.equal(report.operations.directMessages.status, "supported");
+  }
+});

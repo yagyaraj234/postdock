@@ -1,5 +1,6 @@
 "use client";
 
+import { SocialEngagement } from "../social-engagement";
 import { useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { CalendarDays, ChevronLeft, ChevronRight, Globe2, List, Plus } from "lucide-react";
@@ -297,6 +298,7 @@ export function Planner() {
                   </small>
                   {p.providerOptions?.title && <strong>{p.providerOptions.title}</strong>}
                   <p>{p.body}</p>
+                  {p.status === "published" && p.accountId && ["youtube","reddit","bluesky","x"].includes(p.channel) && <SocialEngagement accountId={p.accountId} postId={p.id} />}
                   {p.status === "published" && p.permalink?.startsWith("https://") && <a href={p.permalink} rel="noopener noreferrer" target="_blank">Open published post</a>}
                   {p.mediaUrl && <small>{p.mediaUrl}</small>}
                   {(p.coverUrl || p.r2Media?.some((file) => file.role === "cover")) && <small>Custom Reel cover</small>}

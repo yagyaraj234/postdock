@@ -31,6 +31,7 @@ import registerA16 from "./A16.mjs";
 import registerA14 from "./A14.mjs";
 import registerA20 from "./A20.mjs";
 import registerA23 from "./A23.mjs";
+import registerSocialChannels from "./social-channels.mjs";
 import registerA27 from "./A27.mjs";
 import registerA17 from "./A17.mjs";
 import registerA26 from "./A26.mjs";
@@ -165,6 +166,7 @@ async function call(name, args = {}) {
         ...(name === "list_accounts" && account.channel === "instagram" ? ["instagramCapabilities"] : []),
         "name",
         "refreshFailedAt",
+        ...(name === "list_accounts" && ["youtube","reddit","bluesky","x"].includes(account.channel) ? ["socialCapabilities"] : []),
       ]);
     }
   }
@@ -253,7 +255,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   const discovered = await codexCall(codex, "list_accounts");
   assert.deepEqual(discovered.map(({ id }) => id).sort(), [account.id, other.id].sort());
   const toolNames = async (agent) => (await agent.listTools()).tools.map(({ name }) => name).sort();
-  const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules", "list_social_engagement"];
+  const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules", "list_social_engagement", "list_social_rules"];
   assert.deepEqual(await toolNames(codex), ["cancel_post", "discard_media_upload", ...reads, "reconcile_instagram_publish", "recover_post_media", "save_post"]);
   const draft = { channel: "telegram", kind: "text", body: "Codex draft", accountId: account.id, action: "draft" };
   const future = new Date(Date.now() + 86400000).toISOString();
@@ -3548,6 +3550,34 @@ test("an open editor cannot undo an MCP pause or a change of destination", async
   assert.deepEqual(await call("list_rules"), [paused]);
 });
 
+test("MCP sends a DM only to the author of a reviewed comment on the selected published post", async () => {
+  const sql = postgres(target.href);
+  const { seal, credentialIdentity } = await tsImport("../../lib/security.ts", import.meta.url);
+  const previousKey = process.env.ACCOUNT_KEY;
+  let token;
+  try {
+    process.env.ACCOUNT_KEY = environment.ACCOUNT_KEY;
+    token = seal(secret(), credentialIdentity("x", "1101").access);
+  } finally {
+    if (previousKey === undefined) delete process.env.ACCOUNT_KEY;
+    else process.env.ACCOUNT_KEY = previousKey;
+  }
+  try {
+    const [account] = await sql`insert into accounts(channel,external_id,name,token)
+      values('x','1101','Fixture account',${token}) returning id`;
+    const [post] = await sql`insert into posts(channel,account_id,kind,body,status,remote_id)
+      values('x',${account.id},'text','Published fixture','published','2202') returning id`;
+    const input = {accountId:account.id,postId:post.id};
+    const result = await call("list_social_engagement",input);
+    assert.equal(result.metrics.like_count,0);
+    assert.deepEqual(result.comments.map(({id,recipientId}) => [id,recipientId]), [["3303","4404"]]);
+    await assert.rejects(call("send_social_dm",{...input,parentId:"4404",text:"Approved reply"}),/visible author/i);
+    assert.ok(await call("send_social_dm",{...input,parentId:"3303",text:"Approved reply"}));
+  } finally {
+    await sql.end();
+  }
+});
+
 test("MCP discovery, account and content validation, scheduled edits, draft conversion and cancellation", async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
@@ -3561,6 +3591,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "list_posts",
     "list_rules",
     "list_social_engagement",
+    "list_social_rules",
     "manage_audience",
     "manage_faq",
     "manage_flow",
@@ -3570,6 +3601,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "reply_social",
     "save_post",
     "save_rule",
+    "save_social_rule",
     "send_social_dm",
     "set_instagram_comment_dm",
   ]);
@@ -4394,6 +4426,7 @@ registerA14(flowFixtures);
 registerA20(flowFixtures);
 registerA23(flowFixtures);
 registerA27(flowFixtures);
+registerSocialChannels(flowFixtures);
 registerA17(flowFixtures);
 registerA26(flowFixtures);
 registerA25(flowFixtures);

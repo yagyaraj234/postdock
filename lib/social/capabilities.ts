@@ -2,7 +2,10 @@ import { postLimit, type Channel, type postKinds } from "../channels";
 
 type Kind = typeof postKinds[number];
 const formats: Partial<Record<Channel, readonly Kind[]>> = {
-  youtube: ["video"], reddit: ["text"], bluesky: ["text"], x: ["text"],
+  youtube: ["video"],
+  reddit: ["text"],
+  bluesky: ["text", "image", "carousel"],
+  x: ["text", "image", "video", "carousel"],
 };
 
 export function socialFormats(channel: Channel) {
@@ -25,8 +28,12 @@ export function socialCapabilities(channel: Channel, connected: boolean, expires
       metrics: available("Shows metrics returned by the provider for this post."),
       comments: available("Requires access to read the conversation."),
       publicReplies: available("Requires write permission and an open conversation."),
-      directMessages: unsupported(channel === "youtube" ? "YouTube has no creator-to-viewer messaging API." : "Postdock does not send direct messages on this channel."),
-      rules: unsupported("Postdock does not run event-triggered rules on this channel."),
+      directMessages: channel === "x" || channel === "bluesky"
+        ? available("Requires messaging permission and an eligible recipient who accepts messages.")
+        : unsupported(channel === "youtube" ? "YouTube has no creator-to-viewer messaging API." : "Postdock does not send direct messages on this channel."),
+      rules: channel === "x"
+        ? unsupported("Postdock does not run automatic replies on X.")
+        : available("One opt-in exact keyword public reply rule per published post."),
     },
   };
 }

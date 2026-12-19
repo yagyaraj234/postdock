@@ -88,7 +88,7 @@ export async function xMetrics(token: string, id: string) {
 }
 
 export function xReplies(token: string, id: string) {
-  return request("tweets/search/recent?tweet.fields=author_id&query=" + encodeURIComponent("in_reply_to_tweet_id:" + numericId(id)), { headers: { Authorization: "Bearer " + token } });
+  return request("tweets/search/recent?tweet.fields=author_id,created_at&query=" + encodeURIComponent("in_reply_to_tweet_id:" + numericId(id)), { headers: { Authorization: "Bearer " + token } });
 }
 
 export function xReply(token: string, id: string, text: string) {

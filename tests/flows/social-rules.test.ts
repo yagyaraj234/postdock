@@ -47,7 +47,7 @@ test("overlapping account rules dispatch one public reply for a replayed comment
     sent.push(new Headers(options.headers).get("authorization")!);
     return Response.json({id:"reply-1"});
   });
-  for (let i=0;i<6;i++) {
+  for (let i=0;i<8;i++) {
     await db.update(socialReplyRules).set({nextPoll:new Date(0)}).where(eq(socialReplyRules.postId,destinations[i%2].postId));
     await pollSocialRules();
   }

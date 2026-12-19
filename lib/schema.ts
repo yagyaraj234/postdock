@@ -14,14 +14,103 @@ import {
   unique,
   integer,
   jsonb,
+  bigint,
 } from "drizzle-orm/pg-core";
 
 import type { Flow } from "./flow";
 import { channels, kinds, statuses } from "./channels";
+
+// Better Auth uses singular table names so its credential `account` table never
+// collides with the plural social `accounts` table below.
+export const authUsers = pgTable("user", {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull().unique(),
+  emailVerified: boolean("email_verified").default(false).notNull(),
+  image: text(),
+  ageConfirmed: boolean("age_confirmed"),
+  termsVersion: text("terms_version"),
+  privacyVersion: text("privacy_version"),
+  termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+export const authSessions = pgTable("session", {
+  id: text().primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  token: text().notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  userId: text("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+}, (t) => [index("session_user").on(t.userId)]);
+export const authAccounts = pgTable("account", {
+  id: text().primaryKey(),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  userId: text("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+  refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+  scope: text(),
+  password: text(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("account_user").on(t.userId)]);
+export const authVerifications = pgTable("verification", {
+  id: text().primaryKey(),
+  identifier: text().notNull(),
+  value: text().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("verification_identifier").on(t.identifier)]);
+export const authRateLimits = pgTable("rate_limit", {
+  id: text().primaryKey(),
+  key: text().notNull().unique(),
+  count: integer().notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
+export const authEmailLimits = pgTable("auth_email_limit", {
+  key: text().primaryKey(),
+  count: integer().notNull(),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("auth_email_limit_window").on(t.windowStart)]);
+
+export const workspaces = pgTable("workspaces", {
+  id: uuid().defaultRandom().primaryKey(),
+  name: text().notNull(),
+  // Null only for new public workspaces. The initial owner workspace uses a
+  // stable key so legacy-cookie requests can find it before user migration.
+  legacyKey: text("legacy_key").unique(),
+  encryptedKey: text("encrypted_key").notNull(),
+  keyVersion: integer("key_version").default(1).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+export const workspaceMembers = pgTable("workspace_members", {
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+  role: text({ enum: ["owner", "member"] }).default("owner").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.workspaceId, t.userId] }),
+  // Personal workspaces only: one membership per user until teams are designed.
+  unique().on(t.userId),
+  unique().on(t.workspaceId),
+]);
+
 export const accounts = pgTable(
   "accounts",
   {
     id: uuid().defaultRandom().primaryKey(),
+    // Nullable only during the additive rolling migration. Application reads
+    // allow null exclusively for the legacy owner context.
+    workspaceId: uuid("workspace_id").references(() => workspaces.id),
     channel: text({ enum: channels }).notNull(),
     externalId: text("external_id").notNull(),
     name: text().notNull(),
@@ -49,7 +138,12 @@ export const accounts = pgTable(
     refreshFailedAt: timestamp("refresh_failed_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
-  (t) => [unique().on(t.channel, t.externalId)],
+  (t) => [
+    // Global uniqueness is intentional: one social profile cannot be connected
+    // by two workspaces. Do not scope this constraint to workspaceId.
+    unique().on(t.channel, t.externalId),
+    index("accounts_workspace").on(t.workspaceId),
+  ],
 );
 export const accountFields = {
   id: accounts.id,
@@ -76,6 +170,7 @@ export type FaqDocument = {
 
 export const flows = pgTable("flows", {
   id: uuid().defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   requestId: uuid("request_id").notNull().unique(),
   requestHash: text("request_hash").notNull(),
@@ -98,6 +193,7 @@ export const flows = pgTable("flows", {
 
 export const flowVersions = pgTable("flow_versions", {
   id: uuid().defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull(),
   flowId: uuid("flow_id").notNull(),
   revision: integer().notNull(),
@@ -112,6 +208,7 @@ export const flowVersions = pgTable("flow_versions", {
 
 export const flowRuns = pgTable("flow_runs", {
   id: uuid().defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull(),
   versionId: uuid("version_id").notNull(),
   participantId: text("participant_id").notNull(),
@@ -132,6 +229,7 @@ export const flowRuns = pgTable("flow_runs", {
 ]);
 
 export const flowEvents = pgTable("flow_events", {
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   eventId: text("event_id").notNull(),
   kind: text().notNull(),
@@ -150,6 +248,7 @@ export const posts = pgTable(
   "posts",
   {
     id: uuid().defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id),
     accountId: uuid("account_id").references(() => accounts.id),
     channel: text({ enum: channels }).notNull(),
     kind: text({ enum: kinds }).notNull(),
@@ -211,6 +310,7 @@ export const posts = pgTable(
     check("posts_run_target", sql`${t.runId} is null or (${t.accountId} is not null and ${t.nodeId} is not null)`),
     foreignKey({ name: "posts_run", columns: [t.accountId, t.runId], foreignColumns: [flowRuns.accountId, flowRuns.id] }),
     index("account_reply_starts").on(t.accountId, t.replyStartedAt).where(sql`${t.replyStartedAt} is not null`),
+    index("posts_workspace").on(t.workspaceId, t.status, t.scheduledAt),
     index("due_posts").on(t.status, t.scheduledAt),
     index("due_r2_cleanup").on(t.r2CleanupAt).where(sql`${t.r2CleanupAt} is not null`),
     index("due_instagram_reconciliation").on(t.instagramReconcileAt).where(sql`${t.instagramReconcileAt} is not null`),
@@ -219,6 +319,7 @@ export const posts = pgTable(
 );
 export const r2MediaDiscards = pgTable("r2_media_discards", {
   id: uuid().primaryKey(),
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   locationId: text("location_id").notNull(),
   deletedAt: time("deleted_at"),
@@ -227,6 +328,7 @@ export const r2MediaDiscards = pgTable("r2_media_discards", {
 export const instagramComments = pgTable(
   "instagram_comments",
   {
+    workspaceId: uuid("workspace_id").references(() => workspaces.id),
     profileId: text("profile_id").notNull(),
     commentId: text("comment_id").notNull(),
   },
@@ -234,6 +336,7 @@ export const instagramComments = pgTable(
 );
 // Retain the creation key after deletion so a delayed retry cannot restore a rule.
 export const ruleRequests = pgTable("rule_requests", {
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   requestId: uuid("request_id").primaryKey(),
   requestHash: text("request_hash").notNull(),
   ruleId: uuid("rule_id").defaultRandom().notNull(),
@@ -244,6 +347,7 @@ export type CommentTrigger =
 
 export const rules = pgTable("rules", {
   id: uuid().defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id")
     .notNull()
     .references(() => accounts.id),
@@ -263,6 +367,8 @@ export type Rule = typeof rules.$inferSelect;
 export const mcpGrantScopes = ["read", "schedule", "schedule_with_replies", "schedule_and_manage_replies", "schedule_and_manage_social"] as const;
 export const mcpOAuthGrants = pgTable("mcp_oauth_grants", {
   id: uuid().defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
+  userId: text("user_id").references(() => authUsers.id),
   requestHash: text("request_hash").notNull().unique(),
   codeHash: text("code_hash").notNull().unique(),
   clientId: text("client_id").notNull(),
@@ -327,6 +433,7 @@ export const betaCodes = pgTable("beta_codes", {
 ]);
 
 export const audienceAnswers = pgTable("audience_answers", {
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   participantId: text("participant_id").notNull(),
   field: text().notNull(),
@@ -343,6 +450,7 @@ export const audienceAnswers = pgTable("audience_answers", {
 
 export const audienceSegments = pgTable("audience_segments", {
   id: uuid().defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   name: text().notNull(),
   field: text().notNull(),
@@ -352,6 +460,7 @@ export const audienceSegments = pgTable("audience_segments", {
 // Mappings are immutable. Choosing a different destination requires fresh approval.
 export const exportMappings = pgTable("export_mappings", {
   id: uuid().defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   kind: text({ enum: ["sheet", "webhook"] }).notNull(),
   target: text().notNull(),
@@ -361,6 +470,7 @@ export const exportMappings = pgTable("export_mappings", {
 }, t => [unique().on(t.accountId, t.id)]);
 
 export const formExports = pgTable("form_exports", {
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   accountId: uuid("account_id").notNull(),
   submissionId: uuid("submission_id").notNull(),
   mappingId: uuid("mapping_id").notNull(),
@@ -377,6 +487,7 @@ export const formExports = pgTable("form_exports", {
 ]);
 
 export const socialReplyRules = pgTable("social_reply_rules", {
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   postId: uuid("post_id").primaryKey().references(() => posts.id, {onDelete:"cascade"}),
   accountId: uuid("account_id").notNull().references(() => accounts.id),
   keyword: text().notNull(),
@@ -387,6 +498,7 @@ export const socialReplyRules = pgTable("social_reply_rules", {
   nextPoll: time("next_poll").notNull().defaultNow(),
 });
 export const socialReplyEvents = pgTable("social_reply_events", {
+  workspaceId: uuid("workspace_id").references(() => workspaces.id),
   postId: uuid("post_id").notNull().references(() => socialReplyRules.postId, {onDelete:"cascade"}),
   commentId: text("comment_id").notNull(),
   status: text().notNull(),

@@ -1,9 +1,14 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { randomBytes } from "node:crypto";
-import { signedIn } from "../../../../lib/auth";
 import { equal } from "../../../../lib/security";
-import { connect, InstagramConnectError, RenewalRequired } from "../../../../lib/accounts";
+import {
+  connect,
+  connectWorkspace,
+  InstagramConnectError,
+  RenewalRequired,
+} from "../../../../lib/accounts";
+import { currentWorkspace } from "../../../../lib/workspace";
 import { api, facebookGraph, linkedinTokenUrl } from "../../../../lib/providers";
 
 import { socialProvider } from "../../../../lib/social/registry";
@@ -26,8 +31,20 @@ const flows = {
   ],
 };
 export async function GET(req: Request, ctx: { params: Promise<{ channel: string }> }) {
-  if (!(await signedIn())) return new Response("Sign in first.", { status: 401 });
+  const workspace = await currentWorkspace();
+  if (!workspace) return new Response("Sign in first.", { status: 401 });
+  const legacy = workspace.mode === "legacy";
   const { channel } = await ctx.params;
+  if (!legacy && !["instagram", "threads", "linkedin"].includes(channel))
+    return new Response(null, { status: 404 });
+  const connectForWorkspace = (
+    input: Parameters<typeof connect>[0],
+    ttl?: number,
+    refreshToken?: string,
+    grantedScope?: string,
+  ) => legacy
+    ? connect(input, ttl, refreshToken, grantedScope)
+    : connectWorkspace(workspace, input, ttl, refreshToken, grantedScope);
   const provider = socialProvider(channel);
   if (provider) {
     const base = process.env.APP_URL!;
@@ -43,15 +60,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
       if (!query.has("code") && !query.has("error")) {
         const state = randomBytes(32).toString("hex");
         const verifier = randomBytes(48).toString("base64url");
-        jar.set(key, state + "." + verifier, { httpOnly: true, sameSite: "lax", maxAge: 600, secure: base.startsWith("https:"), path: "/" });
+        jar.set(key, workspace.id + "." + state + "." + verifier, { httpOnly: true, sameSite: "lax", maxAge: 600, secure: base.startsWith("https:"), path: "/" });
         return NextResponse.redirect(await provider.authorize({ state, verifier, redirectUri, clientId, clientSecret }));
       }
-      const [state, verifier] = (jar.get(key)?.value || "").split(".");
+      const [stateWorkspace, state, verifier] = (jar.get(key)?.value || "").split(".");
       jar.delete(key);
-      if (!verifier || !equal(query.get("state") || "", state)) return finish("expired");
+      if (stateWorkspace !== workspace.id || !verifier || !equal(query.get("state") || "", state)) return finish("expired");
       if (query.has("error")) return finish("denied");
       const grant = await provider.exchange({ state, verifier, redirectUri, clientId, clientSecret }, query.get("code")!);
-      await connect({ channel: channel as "youtube" | "reddit" | "x", token: grant.access_token }, grant.expires_in, grant.refresh_token, grant.scope);
+      await connectForWorkspace({ channel: channel as "youtube" | "reddit" | "x", token: grant.access_token }, grant.expires_in, grant.refresh_token, grant.scope);
       return finish("success");
     } catch {
       return finish("failed");
@@ -75,7 +92,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
   const code = query.get("code");
   if (!code) {
     const state = randomBytes(32).toString("hex");
-    jar.set(key, state, {
+    jar.set(key, workspace.id + "." + state, {
       httpOnly: true,
       sameSite: "lax",
       maxAge: 600,
@@ -103,13 +120,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
     }
     return NextResponse.redirect(url);
   }
-  if (!equal(query.get("state") || "", jar.get(key)?.value)) return finish("expired");
+  const [stateWorkspace, state] = (jar.get(key)?.value || "").split(".");
+  if (stateWorkspace !== workspace.id || !equal(query.get("state") || "", state)) return finish("expired");
   jar.delete(key);
   try {
     const params = { client_id, client_secret, code, redirect_uri };
     if (configId) {
       const data = await api(facebookGraph + "/oauth/access_token?" + new URLSearchParams(params));
-      await connect({ channel, token: data.access_token }, data.expires_in);
+      await connectForWorkspace({ channel, token: data.access_token }, data.expires_in);
       return finish("success");
     }
     const body = channel === "instagram" ? new FormData() : new URLSearchParams();
@@ -128,7 +146,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ channel: string
       }).toString();
       data = await api(tokenUrl.href);
     }
-    await connect({ channel, token: data.access_token }, data.expires_in, data.refresh_token);
+    await connectForWorkspace({ channel, token: data.access_token }, data.expires_in, data.refresh_token);
     return finish("success");
   } catch (error) {
     if (error instanceof InstagramConnectError) return finish(error.reason);

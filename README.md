@@ -1,10 +1,10 @@
 # Postdock
 
-A single-owner social planner using Node.js, Next.js, Drizzle and Neon Postgres. The dashboard and MCP share the same accounts, publishing queue and Instagram rules. No Zernio key is needed.
+A social planner using Node.js, Next.js, Drizzle and Neon Postgres. Legacy single-owner mode remains available while the multi-workspace auth foundation is migrated behind disabled public signup. The dashboard and MCP share the same accounts, publishing queue and Instagram rules. No Zernio key is needed.
 
 ## Run locally
 
-With a configured environment and migrated database, use `npm start` after a build, or `npm run dev` while developing. Open [Postdock](http://localhost:3467) and sign in with `OWNER_EMAIL` and `OWNER_PASSWORD`. There is no public registration.
+With a configured environment and migrated database, use `npm start` after a build, or `npm run dev` while developing. Open [Postdock](http://localhost:3467) and sign in with `OWNER_EMAIL` and `OWNER_PASSWORD`. Public registration is disabled by default; `PUBLIC_SIGNUP_ENABLED=0` keeps the Better Auth sign-up endpoint hidden.
 
 Bookmark Planner at `/`, Connected accounts at `/accounts`, Automations at `/automations`, Analytics at `/analytics` and MCP setup at `/mcp-server`. Clients still connect to `/mcp`. Older `/?page=…` bookmarks redirect to the corresponding page after sign-in.
 
@@ -15,6 +15,24 @@ Set `APP_URL` to the exact origin without a trailing slash. HTTP is allowed only
 Restart after editing the environment. Changing the owner password or session secret invalidates signed sessions. Keep a secure backup of `ACCOUNT_KEY`. Replacing it makes previously stored account tokens unreadable. Reconnect every profile if the key is lost.
 
 Sign-in counts failed attempts in one-minute windows. Each browser gets 15 failures. A short-lived HTTP-only cookie identifies the browser by a random ID issued by the server. Postdock ignores forwarded addresses. Clearing cookies starts a new browser count, so a backstop of 60 failures across the whole account limits repeated attempts. The sign-in form shows the time left in the window. Apply additional rate limiting at the reverse proxy for public deployments.
+
+## Workspace auth foundation — public signup disabled
+
+Migrations `0037`–`0040` add Better Auth tables, personal workspaces, one-member memberships, acceptance fields, per-workspace credential keys, hashed per-email rate limits, and nullable `workspace_id` columns. Null columns keep the previous release compatible during a rolling migration. Only the legacy owner context may read null rows; Better Auth users require an explicit membership and exact workspace matches.
+
+`BETTER_AUTH_SECRET` accepts an independent 32+ character secret. During migration it may remain empty, in which case Better Auth uses `SESSION_SECRET`. Set an independent value before retiring legacy owner auth. `AUTH_EMAIL_FROM` defaults to `postdock@mail.yagyaraj.com`; `AUTH_EMAIL_REPLY_TO` defaults to `OWNER_EMAIL`. Resend settings are read only when email is sent. Startup rejects `PUBLIC_SIGNUP_ENABLED=1` without `RESEND_API_KEY`. Remote deployments and public signup also require `AUTH_TRUSTED_PROXIES`. Set it to the actual reverse-proxy IPs/CIDRs; forwarded IP headers are ignored while it is empty. HTTP and server-action sign-ins share a hashed 20-per-IP/15-minute counter and a 10-per-email/15-minute counter, so the server action cannot bypass either dimension.
+
+The foundation keeps the existing owner-cookie path only before the owner workspace has a Better Auth membership and while it is the sole workspace. Owner membership or a second workspace disables that legacy cookie everywhere and forces the migrated owner onto scoped Better Auth membership. Better Auth users receive only the scoped foundation path: workspace account lists, Instagram/Threads/LinkedIn OAuth connections, posts, and planner reads. Rule storage has scoped variants, but new-user rule activation is disabled until the Instagram webhook and automation workers are scoped. Other channels, flow automation, analytics, uploads, social engagement, and MCP remain legacy-owner-only until separately scoped. OAuth state is bound to both browser state and workspace ID. Social profile IDs remain globally unique so one profile cannot be connected by two workspaces. New social credentials use per-workspace keys; only the owner migration context can fall back to the former instance-wide credential key. Legacy MCP works only before owner membership exists and while the owner workspace is the sole workspace; owner membership or a second workspace makes it return 403 until user-scoped authorization is installed.
+
+### Migration maintenance step
+
+Back up the database, private media, `ACCOUNT_KEY`, and origin settings first. Keep `PUBLIC_SIGNUP_ENABLED=0`, apply the SQL migrations with the direct database URL, then run `npm run db:migrate:workspaces` in a maintenance window. This command is intentionally separate from `npm run db:migrate`: it creates the initial Better Auth owner from `OWNER_EMAIL`/`OWNER_PASSWORD`, assigns existing rows to that owner workspace, re-encrypts owner credentials, and migrates beta users/drafts without deleting beta tables. Configure the trusted proxy and live Resend delivery before running it; any beta recovery email failure now stops the command with an error instead of reporting false success. The command suppresses automatic sign-up verification, marks the owner verified, and sends beta recovery only after membership exists. Completing that emailed reset marks the beta email verified so the new password can sign in. Fix delivery and rerun the idempotent command. Beta users receive unknown random passwords and must use the emailed reset flow. Duplicate emails stop for explicit merge; the script never merges workspaces automatically. Beta captions become private Instagram text drafts with `beta:<draft-id>` request keys.
+
+Do not run the workspace command against production without a fresh backup, a restore drill, and explicit operator approval. It sends auth email and changes ownership/encryption data. Reruns preserve beta mappings and draft request keys. Public signup must remain off during migration.
+
+### Closed launch gates
+
+Do not set `PUBLIC_SIGNUP_ENABLED=1` yet. Hashed Postgres counters now enforce the chosen per-email signup, login, reset-request, and verification-request thresholds, plus the shared HTTP/server-action login IP threshold, alongside Better Auth's IP limits. Reset completion and emailed-link redemption still need a token-aware abuse review. The remaining modules and background jobs need full workspace scoping, legacy MCP is fail-closed after owner membership or a second workspace appears and still needs replacement with user-scoped OAuth, account deletion/moderation/quotas need implementation, automated backups and a restore drill are required, and the Terms/Privacy pages still describe legacy single-owner mode. Instagram, Threads, and LinkedIn production approvals and Resend SPF/DKIM/DMARC setup are also required. The 90-day session cap uses Better Auth database hooks; verify every refresh path before launch.
 
 ## Deploy to production
 

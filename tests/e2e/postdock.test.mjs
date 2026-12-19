@@ -380,7 +380,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_audience", "manage_faq", "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "reply_social", "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_audience", "manage_faq", "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -398,6 +398,9 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await page.waitForURL(redirect_uri + "**");
   const read = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
   assert.deepEqual(await toolNames(read), reads);
+  await assert.rejects(codexCall(read, "send_social_dm", {}), /not found/i);
+  await assert.rejects(codexCall(manage, "reply_social", {}), /not found/i);
+  await assert.rejects(codexCall(read, "list_social_engagement", {accountId: account.id, postId: post.id}), /published post/i);
   await assert.rejects(codexCall(read, "save_post", draft), /not found/i);
   await assert.rejects(codexCall(read, "reconcile_instagram_publish", edit), /not found/i);
 
@@ -3567,6 +3570,7 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "reply_social",
     "save_post",
     "save_rule",
+    "send_social_dm",
     "set_instagram_comment_dm",
   ]);
   for (const { name, inputSchema } of tools) {
@@ -3576,6 +3580,10 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
         assert.doesNotMatch(field, /token|password|secret|credential/i);
   }
   await assert.rejects(call("connect_account"));
+  const unknownDestination = { accountId: randomUUID(), postId: randomUUID() };
+  for (const name of ["reply_social", "send_social_dm"]) {
+    await assert.rejects(call(name, { ...unknownDestination, parentId: "unreviewed-comment", text: "hello" }), /published post/i);
+  }
   const ig = await connect("instagram");
   const li = await connect("linkedin");
   const tg = await telegram("-345");

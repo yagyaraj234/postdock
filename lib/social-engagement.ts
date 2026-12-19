@@ -6,8 +6,8 @@ import { activeAccount } from "./accounts";
 import { InputError } from "./security";
 import { youtubeStatus, youtubeComments, youtubeReply } from "./social/youtube";
 import { redditMetrics, redditComments, redditReply } from "./social/reddit";
-import { xMetrics, xReplies, xReply } from "./social/x";
-import { readBlueskyPost, replyBluesky } from "./social/bluesky";
+import { xMetrics, xReplies, xReply, xDm } from "./social/x";
+import { blueskyDm, readBlueskyPost, replyBluesky } from "./social/bluesky";
 
 export const engagementInput = z.object({ accountId: z.uuid(), postId: z.uuid() });
 export const replyInput = engagementInput.extend({ parentId: z.string().min(1).max(1024), text: z.string().trim().min(1).max(10000) });
@@ -20,7 +20,7 @@ async function destination(input: z.infer<typeof engagementInput>) {
   return { ...account, channel: post.channel, id: post.id };
 }
 
-type Comment = {id: string; text: string};
+type Comment = {id: string; text: string; recipientId?: string};
 async function engagement({token,channel,id}: Awaited<ReturnType<typeof destination>>) {
   switch (channel) {
     case "youtube": {
@@ -41,14 +41,14 @@ async function engagement({token,channel,id}: Awaited<ReturnType<typeof destinat
     case "bluesky": {
       const thread = await readBlueskyPost(token,id);
       const comments: Comment[] = [];
-      for (const item of thread.replies ?? []) if(item.post?.uri) comments.push({id:item.post.uri,text:item.post.record?.text ?? ""});
+      for (const item of thread.replies ?? []) if(item.post?.uri) comments.push({id:item.post.uri,text:item.post.record?.text ?? "",recipientId:item.post.author?.did});
       const {likeCount,repostCount,replyCount,quoteCount} = thread.post;
       return {metrics:{likeCount,repostCount,replyCount,quoteCount},comments};
     }
     case "x": {
       const [metrics,result] = await Promise.all([xMetrics(token,id),xReplies(token,id)]);
       const comments: Comment[] = [];
-      for(const item of result.data ?? []) if (item.id) comments.push({id:item.id,text:item.text ?? ""});
+      for(const item of result.data ?? []) if (item.id) comments.push({id:item.id,text:item.text ?? "",recipientId:item.author_id});
       return {metrics,comments};
     }
     default: throw new InputError("This engagement view supports YouTube, Reddit, Bluesky and X.");
@@ -73,4 +73,18 @@ export async function sendEngagementReply(input: z.infer<typeof replyInput>) {
     case "x": return xReply(token,parentId,text);
     default: throw new InputError("Public replies are unavailable for this channel.");
   }
+}
+
+export async function sendEngagementDm(input: z.infer<typeof replyInput>) {
+  const {parentId,text} = replyInput.parse(input);
+  const target = await destination(input);
+  if (target.channel !== "x" && target.channel !== "bluesky") {
+    throw new InputError("Comment-author messaging is available here for X and Bluesky.");
+  }
+  const {comments} = await engagement(target);
+  const recipient = comments.find(comment => comment.id === parentId)?.recipientId;
+  if (!recipient) throw new InputError("Select a comment with a visible author on this post.");
+  return target.channel === "x"
+    ? xDm(target.token, recipient, text)
+    : blueskyDm(target.token, recipient, text);
 }

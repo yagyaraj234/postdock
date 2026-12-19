@@ -97,6 +97,7 @@ export const postInput = z.object({
   mediaUrls: z.array(mediaLink).max(carouselLimit).optional()
     .describe("Carousel only. Ordered public HTTPS JPEG image URLs. At least two for delivery."),
   isAiGenerated: z.boolean().optional().describe("Set true to add Instagram’s AI info label."),
+  isTrialReel: z.boolean().optional().describe("Instagram Reel only. Show to non-followers first; share to everyone manually in Instagram. Omit on edits to keep the previous setting."),
   action: z.enum(["draft", "schedule", "publish"]).optional(),
   scheduledAt: z.iso.datetime({ offset: true }).optional(),
 });
@@ -128,6 +129,9 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const sameAccount = !!previous && (previous.accountId ?? undefined) === accountId && previous.channel === channel;
   const sameMedia = sameAccount && previous.kind === kind;
   const isAiGenerated = parsed.isAiGenerated ?? (sameAccount && channel === "instagram" && kind !== "text" && previous.isAiGenerated);
+  const isTrialReel = parsed.isTrialReel ?? previous?.isTrialReel ?? false;
+  if (isTrialReel && (channel !== "instagram" || kind !== "video"))
+    throw new InputError("Trial mode is only available for Instagram Reels. Turn it off before changing the post type.");
   const automation: Post["automation"] | undefined = parsed.automation === undefined && sameAccount
     ? previous.automation : parsed.automation;
   if (previous?.automation?.flowVersionId && !sameAccount && parsed.automation === undefined)
@@ -214,6 +218,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     coverUrl,
     mediaUrls: mediaUrls ?? null,
     isAiGenerated,
+    isTrialReel,
     automation: automation ?? null,
     status: draft ? ("draft" as const) : ("scheduled" as const),
     scheduledAt: draft ? null : time,
@@ -229,6 +234,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (kind === "carousel" || isAiGenerated) original.push(JSON.stringify({ mediaUrls, isAiGenerated }));
   if (mediaIds.length) original.push(JSON.stringify(mediaIds));
   if (coverUrl) original.push(JSON.stringify({ coverUrl }));
+  if (isTrialReel) original.push(JSON.stringify({ isTrialReel }));
   const requestHash =
     requestId ? createHash("sha256").update(JSON.stringify(original)).digest("hex") : null;
   async function existingRequest() {

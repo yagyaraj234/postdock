@@ -64,6 +64,7 @@ export async function recoverPostMedia({ id, accountId, revision, requestId }: z
       mediaUrl: original.mediaUrl,
       coverUrl: original.coverUrl,
       isAiGenerated: original.isAiGenerated,
+      isTrialReel: original.isTrialReel,
       r2Media: original.r2Media,
       r2UploadExpiresAt: original.r2UploadExpiresAt,
       status: "draft",

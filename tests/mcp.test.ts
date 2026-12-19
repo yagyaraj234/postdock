@@ -76,7 +76,7 @@ test("restricted MCP advertises and accepts only permitted actions", async () =>
     }
     const { inputSchema } = result.tools.find(({ name }: { name: string }) => name === "save_post");
     assert.deepEqual(Object.keys(inputSchema.properties).sort(), [
-      "accountId", "action", "body", "channel", "coverUploadToken", "coverUrl", "isAiGenerated",
+      "accountId", "action", "body", "channel", "coverUploadToken", "coverUrl", "isAiGenerated", "isTrialReel",
       "kind", "mediaUploadToken", "mediaUploadTokens", "mediaUrl", "mediaUrls", "requestId", "scheduledAt",
       ...(scope === "schedule" ? ["id", "revision"] : []),
     ].sort());

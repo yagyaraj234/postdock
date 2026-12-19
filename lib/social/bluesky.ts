@@ -117,3 +117,19 @@ export async function blueskyDm(token: string, recipientDid: string, text: strin
   if (typeof result.id !== "string" || !result.id) throw new InputError("Missing Bluesky message receipt. Check the conversation before resending.");
   return result.id;
 }
+
+export async function blueskyRuleComments(token: string, uri: string, cursor: string | null) {
+  const query = new URLSearchParams({ reasons: "reply", limit: "100" });
+  if (cursor) query.set("cursor", cursor);
+  const page = await api(rpc + "app.bsky.notification.listNotifications?" + query, token, {}, "prepare");
+  if (!Array.isArray(page.notifications)) throw new InputError("Bluesky notifications are unavailable.");
+  const comments: { id: string; text: string; createdAt: string; authorId: string }[] = [];
+  for (const item of page.notifications) {
+    if (item?.reason !== "reply" || item.record?.reply?.parent?.uri !== uri ||
+        typeof item.record.text !== "string" || typeof item.author?.did !== "string" ||
+        typeof item.uri !== "string" || !item.uri.startsWith("at://" + item.author.did + "/" + collection + "/") ||
+        typeof item.indexedAt !== "string" || !Number.isFinite(Date.parse(item.indexedAt))) continue;
+    comments.push({ id: item.uri, text: item.record.text, createdAt: item.indexedAt, authorId: item.author.did });
+  }
+  return { comments, cursor: typeof page.cursor === "string" ? page.cursor : null };
+}

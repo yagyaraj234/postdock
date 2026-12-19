@@ -62,3 +62,34 @@ export function youtubeComments(token: string, videoId: string, pageToken = "") 
 export async function youtubeReply(token: string, parentId: string, text: string) {
   return (await request(api + "/comments?part=snippet", { method: "POST", headers: { ...headers(token), "Content-Type": "application/json" }, body: JSON.stringify({ snippet: { parentId, textOriginal: text } }) })).json();
 }
+
+import type { SocialProvider } from "./types";
+
+export const youtube: SocialProvider = {
+  authorize: ({clientId, redirectUri, state}) => youtubeAuthorize(clientId, redirectUri, state),
+  exchange: ({clientId, clientSecret, redirectUri}, code) => youtubeExchange(new URLSearchParams({
+    grant_type: "authorization_code", client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, code,
+  })),
+  refresh: refreshToken => youtubeExchange(new URLSearchParams({
+    grant_type: "refresh_token", client_id: process.env.YOUTUBE_APP_ID || "", client_secret: process.env.YOUTUBE_APP_SECRET || "", refresh_token: refreshToken,
+  })),
+  async identify(token) {
+    const {externalId, displayName} = await youtubeIdentity(token);
+    return { externalId, name: displayName };
+  },
+  async publish(post, {token}) {
+    const options = (post as typeof post & {channelOptions?: Partial<Metadata>}).channelOptions;
+    if (!options?.title || !options.privacyStatus || typeof options.madeForKids !== "boolean") throw new Error("Choose a YouTube title, visibility and audience");
+    const source = new URL(post.mediaUrl || "");
+    if (source.origin !== new URL(process.env.APP_URL || "").origin || !/^\/api\/media\/[a-f0-9-]{36}$/.test(source.pathname)) throw new Error("Select a Postdock video upload");
+    const video = await request(source.href, {});
+    const size = Number(video.headers.get("Content-Length"));
+    const mime = video.headers.get("Content-Type") || "";
+    if (!video.body || !Number.isSafeInteger(size) || size <= 0 || !mime.startsWith("video/")) throw new Error("Video upload has no valid length or type");
+    const session = await youtubeBegin(token, {title: options.title, privacyStatus: options.privacyStatus, madeForKids: options.madeForKids, description: post.body}, mime, size);
+    const id = await youtubeUpload(token, session, video.body, size, mime);
+    const status = await youtubeStatus(token, id);
+    if (status?.status?.uploadStatus !== "processed" || status.status.privacyStatus !== options.privacyStatus) throw new Error("Verify YouTube video " + id + " before retrying");
+    return {id, url: "https://www.youtube.com/watch?v=" + encodeURIComponent(id)};
+  },
+};

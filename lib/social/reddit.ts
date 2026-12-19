@@ -82,3 +82,20 @@ export async function redditReply(token:string,parentFullname:string,text:string
   if (!id) throw new Error("Reddit returned no reply receipt. Check Reddit before retrying.");
   return String(id);
 }
+
+export const reddit: import("./types").SocialProvider = {
+  authorize: input => redditAuthorize(input.state, input.redirectUri),
+  exchange: (input, code) => redditExchange(code, input.redirectUri),
+  refresh: redditRefresh,
+  async identify(token) {
+    const {externalId, displayName} = await redditIdentity(token);
+    return {externalId, name: displayName};
+  },
+  publish(post, account) {
+    const options = post.providerOptions;
+    return redditPublish(account.token, {
+      title: String(options?.title ?? ""), subreddit: String(options?.subreddit ?? ""),
+      text: post.body, url: options?.linkUrl || undefined, flairId: options?.flairId || undefined,
+    });
+  },
+};

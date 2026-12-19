@@ -208,7 +208,7 @@ client_id = "postdock-codex"
 callback_url = "http://127.0.0.1/callback"
 ```
 
-Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule, edit or cancel pending posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
+Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule, edit or cancel pending posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Choose **Schedule and manage social engagement** to authorize public replies, eligible direct messages and post-specific social reply rules for the selected accounts. Existing grants keep their original permissions. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
 
 Verify with `list_accounts` only. Once verified, you can try creating a private draft with `save_post` if you approved write access. Confirm the returned ID in `list_posts`.
 

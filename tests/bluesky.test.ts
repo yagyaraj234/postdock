@@ -35,3 +35,20 @@ test("rejects foreign image sources before contacting a provider", async () => {
   const foreign = {kind:"image",body:"photo",mediaUrl:"https://invalid.example/photo.jpg"};
   await assert.rejects(bluesky.publish(foreign as never,{externalId:"did:plc:alice",token:"token"}), /Postdock image upload/);
 });
+
+test("rule polling consumes a cursor and returns only direct replies with provider indexing time", async t => {
+  const { blueskyRuleComments } = await import("../lib/social/bluesky");
+  const target = "at://did:plc:studio/app.bsky.feed.post/test";
+  const indexedAt = "2026-12-19T04:00:00Z";
+  const reply = { author:{did:"did:plc:reader"}, reason:"reply", indexedAt, uri:"at://did:plc:reader/app.bsky.feed.post/reply",
+    record:{text:"hello", createdAt:"2099-01-01T00:00:00Z", reply:{parent:{uri:target}}} };
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(new Headers(init.headers).get("Authorization"), "Bearer token");
+    assert.equal(new URL(url).searchParams.get("cursor"), "page 2");
+    return Response.json({cursor:"page3", notifications:[reply,{...reply,reason:"mention"},
+      {...reply,record:{...reply.record,reply:{parent:{uri:target+"other"}}}}]});
+  });
+  assert.deepEqual(await blueskyRuleComments("token",target,"page 2"), {
+    cursor:"page3",comments:[{id:reply.uri,text:"hello",createdAt:indexedAt,authorId:"did:plc:reader"}],
+  });
+});

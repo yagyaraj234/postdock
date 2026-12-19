@@ -52,7 +52,7 @@ export function SocialEngagement({accountId, postId, rulesAvailable}: {accountId
       catch { setStatus("Could not load the reply rule."); }
       finally { setBusy(false); }
     }}>Manage reply rule</Button>}
-    {rule !== undefined && <form key={rule?.id ?? "new"} onSubmit={async event => {
+    {rule !== undefined && <form key={rule?.postId ?? "new"} onSubmit={async event => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       setBusy(true);

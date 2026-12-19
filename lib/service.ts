@@ -85,6 +85,16 @@ export const postInput = z.object({
     trigger: commentTrigger.optional(),
     publicReplies: publicRepliesInput,
   }).or(z.strictObject({ enabled: z.literal(true), flowVersionId: z.uuid().toLowerCase() })).nullable().optional(),
+  providerOptions: z.strictObject({
+    title: z.string().trim().min(1).max(300).optional(),
+    privacyStatus: z.enum(["private", "unlisted", "public"]).optional(),
+    madeForKids: z.boolean().optional(),
+    subreddit: z.string().regex(/^[A-Za-z0-9_]{1,21}$/).optional(),
+    flairId: z.string().trim().min(1).max(100).optional(),
+    linkUrl: z.url({ protocol: /^https?$/ }).max(2048).optional(),
+    altText: z.string().max(2000).optional(),
+    altTexts: z.array(z.string().max(2000)).max(carouselLimit).optional(),
+  }).nullable().optional(),
   mediaUrl: mediaLink.nullable().optional(),
   coverUrl: mediaLink.nullable().optional()
     .describe("Instagram Reel only. Public HTTPS JPEG cover. Pass null to remove any cover, or omit both cover fields to keep it."),
@@ -127,6 +137,20 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   const draft = action === "draft";
   const scheduledAt = parsed.scheduledAt ?? (action === "schedule" ? previous?.scheduledAt?.toISOString() : undefined);
   const sameAccount = !!previous && (previous.accountId ?? undefined) === accountId && previous.channel === channel;
+  const providerOptions = parsed.providerOptions === undefined && sameAccount
+    ? previous.providerOptions : parsed.providerOptions ?? null;
+  const optionKeys: Record<string, string[]> = {
+    youtube: ["title", "privacyStatus", "madeForKids"],
+    reddit: ["title", "subreddit", "flairId", "linkUrl"],
+    bluesky: ["altText", "altTexts"], x: ["altText", "altTexts"],
+  };
+  if (providerOptions && Object.keys(providerOptions).some(key => !optionKeys[channel]?.includes(key)))
+    throw new InputError("Choose post options supported by this channel.");
+  if (!draft && String(channel) === "youtube" && (kind !== "video" || !providerOptions?.title ||
+    providerOptions.title.length > 100 || !providerOptions.privacyStatus || providerOptions.madeForKids === undefined))
+    throw new InputError("YouTube needs a video, title up to 100 characters, visibility and audience.");
+  if (!draft && String(channel) === "reddit" && (!providerOptions?.title || !providerOptions.subreddit))
+    throw new InputError("Choose a subreddit and supply a Reddit post title.");
   const sameMedia = sameAccount && previous.kind === kind;
   const isAiGenerated = parsed.isAiGenerated ?? (sameAccount && channel === "instagram" && kind !== "text" && previous.isAiGenerated);
   const isTrialReel = parsed.isTrialReel ?? previous?.isTrialReel ?? false;
@@ -214,6 +238,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     channel,
     body,
     kind,
+    providerOptions,
     mediaUrl: mediaUrl ?? null,
     coverUrl,
     mediaUrls: mediaUrls ?? null,
@@ -230,6 +255,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   };
   // Edits and queue transitions change the row, but a retry must match the original request.
   const original = [action, accountId, channel, kind, body, mediaUrl, scheduledAt && +time];
+  if (providerOptions) original.push(JSON.stringify(providerOptions));
   if (automation) original.push(JSON.stringify(automation));
   if (kind === "carousel" || isAiGenerated) original.push(JSON.stringify({ mediaUrls, isAiGenerated }));
   if (mediaIds.length) original.push(JSON.stringify(mediaIds));

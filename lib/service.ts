@@ -1,3 +1,4 @@
+import { socialFormats } from "./social/capabilities";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { eq, and, desc, inArray, ne, or, sql } from "drizzle-orm";
@@ -151,6 +152,9 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     throw new InputError("YouTube needs a video, title up to 100 characters, visibility and audience.");
   if (!draft && String(channel) === "reddit" && (!providerOptions?.title || !providerOptions.subreddit))
     throw new InputError("Choose a subreddit and supply a Reddit post title.");
+  const allowedFormats = socialFormats(channel);
+  if (!draft && allowedFormats && !allowedFormats.some(value => value === kind))
+    throw new InputError("Unsupported post format for this channel.");
   const sameMedia = sameAccount && previous.kind === kind;
   const isAiGenerated = parsed.isAiGenerated ?? (sameAccount && channel === "instagram" && kind !== "text" && previous.isAiGenerated);
   const isTrialReel = parsed.isTrialReel ?? previous?.isTrialReel ?? false;

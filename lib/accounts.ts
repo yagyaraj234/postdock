@@ -1,7 +1,9 @@
+import { socialCapabilities } from "./social/capabilities";
+import { socialProvider } from "./social/registry";
 import { and, eq, gt, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import { z } from "zod";
-import { accounts, accountFields, rules, flows, flowRuns, posts, formExports } from "./schema";
+import { accounts, accountFields, rules, socialReplyRules, flows, flowRuns, posts, formExports } from "./schema";
 import { db } from "./db";
 import { credentialIdentity, InputError, seal, open } from "./security";
 import { api, cancelPreparations, facebookGraph, instagram, threads, telegram, json } from "./providers";
@@ -9,6 +11,7 @@ import { channels, type Channel } from "./channels";
 
 const capabilityFields = {
   ...accountFields,
+  grantedScope: accounts.grantedScope,
   unified: sql<boolean>`${accounts.instagramConfigId} is not null`,
   evidence: accounts.instagramEvidence,
 };
@@ -71,7 +74,9 @@ export async function requireInstagramCapabilities(
 export async function listAccounts() {
   const rows = await db.select(capabilityFields).from(accounts).orderBy(accounts.name);
   return rows.map((account) => {
-    const { unified, evidence, ...row } = account;
+    const { unified, evidence, grantedScope, ...row } = account;
+    const report = socialCapabilities(row.channel, row.connected, row.expiresAt, grantedScope);
+    if (report) return { ...row, socialCapabilities: report };
     return row.channel === "instagram" ? { ...row, instagramCapabilities: capabilities(account) } : row;
   });
 }
@@ -103,6 +108,10 @@ export async function requireAccount(
   if (!account) throw new InputError(inactiveAccount);
 }
 export async function activeAccount(id: string, channel: Channel) {
+  if (socialProvider(channel)) {
+    const { refreshAccounts } = await import("./refresh");
+    await refreshAccounts(true, id);
+  }
   const [account] = await db
     .select({
       externalId: accounts.externalId,
@@ -133,12 +142,16 @@ export async function connect(
   input: z.infer<typeof connection>,
   ttl?: number,
   refreshToken?: string,
+  grantedScope?: string,
 ) {
   const { channel, token, chatId } = connection.parse(input);
   const instagramConfigId = channel === "instagram" ? process.env.INSTAGRAM_CONFIG_ID || null : null;
   let externalId: string, name: string;
   let instagramEvidence: typeof accounts.$inferSelect.instagramEvidence = null;
-  if (channel === "telegram") {
+  const provider = socialProvider(channel);
+  if (provider) {
+    ({ externalId, name } = await provider.identify(token));
+  } else if (channel === "telegram") {
     if (!chatId || !/^\d+:[\w-]+$/.test(token))
       throw new InputError("Enter a bot token and chat ID or @channel.");
     const chat = (await api(telegram(token) + "/getChat", undefined, json({ chat_id: chatId })))
@@ -196,16 +209,17 @@ export async function connect(
       };
     }
   }
-  if (!externalId || !name || !/^[\w-]+$/.test(externalId))
+  if (!externalId || !name || !(channel === "bluesky" ? /^did:[a-z]+:[A-Za-z0-9.:_%()-]+$/ : /^[\w-]+$/).test(externalId))
     throw new InputError("Invalid platform identity.");
   const identity = credentialIdentity(channel, externalId);
   const data = {
     name,
     instagramConfigId,
     instagramEvidence,
+    grantedScope: grantedScope ?? null,
     token: seal(token, identity.access),
     refreshToken:
-      channel === "linkedin" && refreshToken
+      (provider || channel === "linkedin") && refreshToken
         ? seal(refreshToken, identity.refresh)
         : null,
     expiresAt: ttl ? new Date(Date.now() + ttl * 1000) : null,
@@ -269,6 +283,7 @@ async function cancelAccount(id: string) {
       .update(rules)
       .set({ enabled: false, revision: sql`${rules.revision} + 1` })
       .where(eq(rules.accountId, id));
+    await tx.update(socialReplyRules).set({ enabled: false }).where(eq(socialReplyRules.accountId, id));
     await tx.update(flows)
       .set({ enabled: false, enabledAt: null, revision: sql`${flows.revision} + 1`, updatedAt: new Date() })
       .where(eq(flows.accountId, id));

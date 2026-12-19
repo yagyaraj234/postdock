@@ -90,3 +90,20 @@ test("alerts never send to groups and a failed alert cannot interrupt delivery",
   assert.equal(request.mock.callCount(), 1);
   assert.equal(warn.mock.callCount(), 2);
 });
+
+test("concurrent checks renew a rotating short-lived social grant once", async (t) => {
+  process.env.DATABASE_URL = "postgres://localhost/postdock_test";
+  process.env.ACCOUNT_KEY = "e".repeat(64);
+  const { db } = await import("../lib/db");
+  const { refreshAccounts } = await import("../lib/refresh");
+  const { credentialIdentity } = await import("../lib/security");
+  const identity = credentialIdentity("youtube", "channel-a");
+  const profile = { id: "channel-a", channel: "youtube", externalId: "channel-a",
+    token: seal("expiring-token", identity.access), refreshToken: seal("refresh-token", identity.refresh),
+    expiresAt: new Date(Date.now() + 30000), refreshFailedAt: null };
+  t.mock.method(db, "select", () => ({ from: () => ({ where: () => [profile] }) }));
+  t.mock.method(db, "update", () => ({set: () => ({where: async () => []})}));
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ access_token: "renewed-token", expires_in: 3600 }));
+  await Promise.all([refreshAccounts(), refreshAccounts()]);
+  assert.equal(request.mock.callCount(), 1);
+});

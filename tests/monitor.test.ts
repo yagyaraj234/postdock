@@ -18,7 +18,7 @@ test("scheduler probe tracks deadlines and stalled work without polling the data
     where() { return this; },
     orderBy() { return this; },
     limit(n: number) {
-      if (!("time" in fields)) return [];
+      if (!fields || !("time" in fields)) return [];
       scans++;
       if (outage) throw Error("Database unavailable");
       return jobs.slice(0, n);

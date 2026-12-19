@@ -46,6 +46,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { bodyLength } from "../lib/batch";
+import { socialFormats } from "../lib/social/capabilities";
 import { DashboardLoading } from "./dashboard-loading";
 import { AttachmentPicker } from "./attachment-picker";
 import { CommentTriggerFields, readCommentTrigger } from "./comment-trigger";
@@ -321,7 +323,7 @@ export function Dashboard(props: Props) {
   const [importing, setImporting] = useState(false);
   const [connecting, setConnecting] = useState<Channel>();
   const edited = useRef(false);
-  const pickingProvider = modal === "account" && channel !== "telegram" && !importing;
+  const pickingProvider = modal === "account" && channel !== "telegram" && channel !== "bluesky" && !importing;
   const [editing, setEditing] = useState<Post>();
   const [destinations, setDestinations] = useState<Partial<Record<Channel, string>>>({});
   const [enabled, setEnabled] = useState(false);
@@ -330,6 +332,7 @@ export function Dashboard(props: Props) {
   const [body, setBody] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
   const [coverUrl, setCoverUrl] = useState<string>();
+  const [altByUrl, setAltByUrl] = useState<Record<string,string>>({});
   const [carouselUrls, setCarouselUrls] = useState("");
   const [isAiGenerated, setIsAiGenerated] = useState(false);
   const [isTrialReel, setIsTrialReel] = useState(false);
@@ -417,7 +420,7 @@ export function Dashboard(props: Props) {
     setAttach(false);
     setAttachmentChanged(false);
     setFlowVersionId(undefined);
-    setKind(c === "instagram" ? "image" : "text");
+    setKind(c === "instagram" ? "image" : c === "youtube" ? "video" : "text");
   }
   function compose(p?: Post) {
     choose(
@@ -431,6 +434,7 @@ export function Dashboard(props: Props) {
     setBody(p?.body ?? "");
     setMediaUrl(p?.mediaUrl ?? "");
     setCoverUrl(p?.coverUrl ?? undefined);
+    setAltByUrl(Object.fromEntries((p?.mediaUrls ?? []).map((url,i) => [url,p?.providerOptions?.altTexts?.[i] ?? ""])));
     setCarouselUrls(p?.mediaUrls?.join("\n") ?? "");
     setIsAiGenerated(p?.isAiGenerated ?? false);
     setIsTrialReel(p?.isTrialReel ?? false);
@@ -444,7 +448,7 @@ export function Dashboard(props: Props) {
   }
   function addAccount(c?: Channel) {
     if (busy || connecting) return;
-    if (c && c !== "telegram") {
+    if (c && c !== "telegram" && c !== "bluesky") {
       if (modal === "rule" && edited.current &&
           !window.confirm("Leaving will discard your unsaved rule changes. Continue to " + names[c] + "?")) return;
       setConnecting(c);
@@ -494,6 +498,7 @@ export function Dashboard(props: Props) {
     )) return;
     const saved = await mutate("post", {
       channel: p.channel, kind: p.kind, body: p.body, mediaUrl: p.mediaUrl ?? undefined,
+      providerOptions: p.providerOptions ?? undefined,
       coverUrl: p.coverUrl ?? undefined,
       mediaUrls: p.kind === "carousel" ? p.mediaUrls ?? [] : undefined,
       isAiGenerated: p.channel === "instagram" ? p.isAiGenerated : undefined,
@@ -514,7 +519,9 @@ export function Dashboard(props: Props) {
     const value = (key: string) => String(form.get(key) || "").trim() || undefined;
     if (busy || uploading || disabled || pickingProvider) return;
     if (modal === "account") {
-      if (await mutate("connect", { channel, token: value("token"), chatId: value("chatId") }))
+      if (await (channel === "bluesky" && !importing
+        ? mutate("connectBluesky", {identifier: value("identifier"), password: value("token")})
+        : mutate("connect", { channel, token: value("token"), chatId: value("chatId") })))
         go("Accounts");
     } else if (modal === "rule") {
       if (!value("accountId")) return setError("Choose a connected Instagram account.");
@@ -556,6 +563,11 @@ export function Dashboard(props: Props) {
           channel,
           body,
           kind,
+          providerOptions: channel === "youtube" ? {
+            title: value("title"), privacyStatus: value("privacyStatus"), madeForKids: form.has("madeForKids"),
+          } : channel === "reddit" ? {
+            title: value("title"), subreddit: value("subreddit"), flairId: value("flairId"), linkUrl: value("linkUrl"),
+          } : (channel === "bluesky" || channel === "x") && kind === "image" ? { altText: value("altText") } : (channel === "bluesky" || channel === "x") && kind === "carousel" ? { altTexts: slides.map(url => altByUrl[url] ?? "") } : undefined,
           mediaUrl: value("mediaUrl") ?? (editing?.mediaUrl && (kind === "image" || kind === "video") ? null : undefined),
           coverUrl: reel && coverUrl !== undefined ? coverUrl.trim() || null : undefined,
           mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
@@ -804,9 +816,10 @@ export function Dashboard(props: Props) {
                 {modal === "account" && !pickingProvider && (
                   <div key={channel} className="grid gap-4">
                     <label>
-                      {channel === "telegram" ? "Bot token" : names[channel] + " token"}
+                      {channel === "telegram" ? "Bot token" : channel === "bluesky" && !importing ? "Bluesky app password" : names[channel] + " token"}
                       <Input type="password" name="token" autoComplete="off" required />
                     </label>
+                    {channel === "bluesky" && !importing && <label>Bluesky handle<Input name="identifier" required autoComplete="username" /></label>}
                     {channel === "telegram" && (
                       <label>
                         Chat ID or @channel
@@ -872,12 +885,31 @@ export function Dashboard(props: Props) {
                         {!held && " You can save a draft now."}
                       </p>
                     )}
+                    {(channel === "youtube" || channel === "reddit") && <div className="grid gap-3" key={channel}>
+                      <label>{channel === "youtube" ? "Video title" : "Submission title"}
+                        <Input name="title" defaultValue={editing?.providerOptions?.title} />
+                      </label>
+                      {channel === "youtube" ? <>
+                        <Field><FieldLabel htmlFor="visibility">Visibility</FieldLabel>
+                          <Select name="privacyStatus" defaultValue={editing?.providerOptions?.privacyStatus ?? "private"}>
+                            <SelectTrigger id="visibility"><SelectValue /></SelectTrigger>
+                            <SelectContent>{["private", "unlisted", "public"].map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent>
+                          </Select>
+                        </Field>
+                        <label><input type="checkbox" name="madeForKids" defaultChecked={editing?.providerOptions?.madeForKids} /> Made for kids</label>
+                      </> : <>
+                        <label>Subreddit<Input name="subreddit" defaultValue={editing?.providerOptions?.subreddit} /></label>
+                        <label>Flair ID (optional)<Input name="flairId" defaultValue={editing?.providerOptions?.flairId} /></label>
+                        <label>Submission link (optional)<Input type="url" name="linkUrl" defaultValue={editing?.providerOptions?.linkUrl} /></label>
+                      </>}
+                    </div>}
+                    {(channel === "bluesky" || channel === "x") && kind === "image" && <label>Image description<Input name="altText" defaultValue={editing?.providerOptions?.altText} /></label>}
                     <label>
-                      Post content
+                      {channel === "youtube" ? "Video description" : "Post content"}
                       <Textarea
                         rows={5}
                         name="body"
-                        required
+                        required={!(["youtube", "reddit"].includes(channel) || (["bluesky", "x"].includes(channel) && kind !== "text"))}
                         placeholder="What’s on your mind?"
                         value={body}
                         onChange={(e) => setBody(e.target.value)}
@@ -886,7 +918,8 @@ export function Dashboard(props: Props) {
                     <div className="types">
                       {(["text", "image", "video", "carousel"] as const).map((k) => {
                         const Glyph = { text: Type, image: ImageIcon, video: Video, carousel: Images }[k];
-                        if ((channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
+                        const formats = socialFormats(channel);
+                        if (formats ? !formats.includes(k) : (channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
                         return (
                           <Button
                             variant="outline"
@@ -902,7 +935,7 @@ export function Dashboard(props: Props) {
                         );
                       })}
                       <small>
-                        {body.length} / {max}
+                        {bodyLength(channel, body)} / {max}
                       </small>
                     </div>
                     {!!retainedMedia && (
@@ -910,7 +943,7 @@ export function Dashboard(props: Props) {
                     )}
                     {(kind === "image" || kind === "video") && (
                       <label>
-                        Public {kind} URL
+                        {socialFormats(channel) ? "Library" : "Public"} {kind} URL
                         <Input
                           name="mediaUrl"
                           disabled={uploading}
@@ -938,7 +971,8 @@ export function Dashboard(props: Props) {
                           value={carouselUrls}
                           onChange={(e) => setCarouselUrls(e.target.value)}
                         />
-                        <small id="carousel-help">Add 2–{carouselLimit} publicly accessible JPEG URLs, one per line in slide order. {slides.length} added.</small>
+                        <small id="carousel-help">{channel === "instagram" ? `Add 2–${carouselLimit} publicly accessible JPEG URLs` : "Choose 2–4 library images"}, one per line in slide order. {slides.length} added.</small>
+                        {(channel === "x" || channel === "bluesky") && slides.map((url, i) => <label key={url + i}>Image {i + 1} description<Input value={altByUrl[url] ?? ""} onChange={event => setAltByUrl({...altByUrl, [url]:event.target.value})} /></label>)}
                         <MediaLibrary kind="carousel" mediaUrls={slides}
                           onChange={(urls) => setCarouselUrls(urls.join("\n"))} onBusy={setUploadingMedia} />
                       </Field>

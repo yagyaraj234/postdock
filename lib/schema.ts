@@ -27,6 +27,7 @@ export const accounts = pgTable(
     name: text().notNull(),
     token: text(),
     refreshToken: text("refresh_token"),
+    grantedScope: text("granted_scope"),
     instagramConfigId: text("instagram_config_id"),
     pacing: jsonb("pacing").$type<{
       revision: number;
@@ -60,6 +61,7 @@ export const accountFields = {
   connected: sql<boolean>`${accounts.token} is not null`,
 };
 export type Account = SelectResultFields<typeof accountFields> & {
+  socialCapabilities?: ReturnType<typeof import("./social/capabilities").socialCapabilities>;
   instagramCapabilities?: import("./accounts").InstagramCapabilities;
 };
 const time = (name: string) => timestamp(name, { withTimezone: true });
@@ -169,6 +171,11 @@ export const posts = pgTable(
     retryAt: time("retry_at"),
     retryCount: integer("retry_count").notNull().default(0),
     updatedAt: time("updated_at").defaultNow().notNull(),
+    providerOptions: jsonb("provider_options").$type<{
+      title?: string; privacyStatus?: "private" | "unlisted" | "public"; madeForKids?: boolean;
+      subreddit?: string; flairId?: string; linkUrl?: string; altText?: string; altTexts?: string[];
+    }>(),
+    permalink: text("permalink"),
     remoteId: text("remote_id"),
     instagramContainerId: text("instagram_container_id"),
     instagramPublishStartedAt: time("instagram_publish_started_at"),
@@ -253,7 +260,7 @@ export const rules = pgTable("rules", {
 export type Post = typeof posts.$inferSelect;
 export type Rule = typeof rules.$inferSelect;
 
-export const mcpGrantScopes = ["read", "schedule", "schedule_with_replies", "schedule_and_manage_replies"] as const;
+export const mcpGrantScopes = ["read", "schedule", "schedule_with_replies", "schedule_and_manage_replies", "schedule_and_manage_social"] as const;
 export const mcpOAuthGrants = pgTable("mcp_oauth_grants", {
   id: uuid().defaultRandom().primaryKey(),
   requestHash: text("request_hash").notNull().unique(),
@@ -368,3 +375,19 @@ export const formExports = pgTable("form_exports", {
   foreignKey({ name: "export_mapping", columns: [t.accountId, t.mappingId], foreignColumns: [exportMappings.accountId, exportMappings.id] }),
   index("export_due").on(t.due).where(sql`${t.due} is not null`),
 ]);
+
+export const socialReplyRules = pgTable("social_reply_rules", {
+  postId: uuid("post_id").primaryKey().references(() => posts.id, {onDelete:"cascade"}),
+  accountId: uuid("account_id").notNull().references(() => accounts.id),
+  keyword: text().notNull(),
+  reply: text().notNull(),
+  enabled: boolean().notNull().default(false),
+  activatedAt: time("activated_at").notNull().defaultNow(),
+  cursor: text(),
+  nextPoll: time("next_poll").notNull().defaultNow(),
+});
+export const socialReplyEvents = pgTable("social_reply_events", {
+  postId: uuid("post_id").notNull().references(() => socialReplyRules.postId, {onDelete:"cascade"}),
+  commentId: text("comment_id").notNull(),
+  status: text().notNull(),
+}, t => [primaryKey({columns:[t.postId,t.commentId]})]);

@@ -14,6 +14,7 @@ const item = postInput
     body: true,
     kind: true,
     mediaUrl: true,
+    providerOptions: true,
     coverUrl: true,
     scheduledAt: true,
     automation: true,

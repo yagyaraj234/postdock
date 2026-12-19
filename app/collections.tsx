@@ -232,6 +232,7 @@ export function Accounts({
           <TableBody>
             {rows.map((a) => {
               const status = accountStatus(a);
+              const capabilities = a.socialCapabilities;
               return (
                 <TableRow key={a.id}>
                   <TableCell className="max-[700px]:w-full">
@@ -258,6 +259,15 @@ export function Accounts({
                         {status === "Expired" ? "Expired" : "Expires"} {a.expiresAt.toLocaleString()}
                       </small>
                     )}
+                    {capabilities && <details className="mt-1 max-w-80 whitespace-normal text-sm">
+                      <summary>Channel capabilities</summary>
+                      <p>Formats: {capabilities.formats.join(", ")}</p>
+                      <p>Access and quota depend on provider approval. Check your provider dashboard for costs.</p>
+                      <dl>{Object.entries(capabilities.operations).map(([name, operation]) => <div key={name}>
+                        <dt className="font-medium capitalize">{name.replace(/([A-Z])/g, " $1").toLowerCase()} · {operation.status}</dt>
+                        <dd>{operation.reason}</dd>
+                      </div>)}</dl>
+                    </details>}
                     {a.instagramCapabilities && (
                       <details className="mt-1 text-sm whitespace-normal">
                         <summary className="cursor-pointer">Messaging capabilities</summary>

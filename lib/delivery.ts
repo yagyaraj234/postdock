@@ -1,3 +1,4 @@
+import { youtubeProcessing } from "./social/youtube";
 import { reminderNode } from "./flow-reminders";
 import { setTimeout as wait } from "node:timers/promises";
 import { and, eq, exists, inArray, notInArray, isNotNull, isNull, lte, asc, sql, type SQL } from "drizzle-orm";
@@ -119,6 +120,8 @@ export async function deliver(id: string) {
   let dispatched = false;
   let instagramContainerId: string | undefined;
   let remoteId: string;
+  let permalink: string | undefined;
+  let processing = false;
   try {
     const send = await preparation.ready;
     if (!send) return;
@@ -153,7 +156,10 @@ export async function deliver(id: string) {
     });
     if (!started) return;
     dispatched = true;
-    remoteId = await started.response;
+    const receipt = await started.response;
+    remoteId = typeof receipt === "string" ? receipt : receipt.id;
+    permalink = typeof receipt === "string" ? undefined : receipt.url;
+    processing = post.channel === "youtube" && typeof receipt === "object" && "processing" in receipt && receipt.processing === true;
     if (instagramContainerId && !/^\d{1,50}$/.test(remoteId))
       throw new InputError("Delivery uncertain. Check Instagram before reposting.");
   } catch (error) {
@@ -211,7 +217,14 @@ export async function deliver(id: string) {
       return persistOutcome(id, () => withAccountLock(accountId, () => failDelivery(claim, detail, undefined, true, post)));
     return persistOutcome(id, () => failDelivery(claim, detail, instagramOutcome, !!post.runId));
   }
-  const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null });
+  if (processing) {
+    await persistOutcome(id, () => db.update(posts).set({
+      remoteId, permalink, retryAt: new Date(), updatedAt: new Date(),
+      error: "YouTube accepted the upload and is processing the video.",
+    }).where(and(revision, eq(posts.status, "sending"))));
+    return;
+  }
+  const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null }, false, permalink);
   // Disconnect and creation of a rule or reply must observe each other.
   await persistOutcome(id, () => post.runId || post.automation || post.publicReplyAfterDm || instagramContainerId
     ? withAccountLock(accountId, save) : save());
@@ -241,7 +254,7 @@ async function persistOutcome(id: string, write: () => Promise<unknown>) {
   }
 }
 
-async function saveReceipt(revision: SQL, remoteId: string, post: Post, recovering = false) {
+async function saveReceipt(revision: SQL, remoteId: string, post: Post, recovering = false, permalink?: string) {
   const { automation, publicReplyAfterDm, commentId, requestId, ruleId, sourceMediaId, r2Media, r2UploadExpiresAt } = post;
   const now = new Date();
   // A still-valid PUT could recreate the media after deletion.
@@ -251,7 +264,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
   const publish = (tx: Pick<typeof db, "update">) => tx
     .update(posts)
     .set({
-      status: "published", remoteId, updatedAt: now, r2CleanupAt, error: null,
+      status: "published", remoteId, permalink, updatedAt: now, r2CleanupAt, error: null,
       instagramContainerStatus: post.instagramContainerId ? "PUBLISHED" : undefined,
       instagramReconcileAt: null,
     })
@@ -320,18 +333,20 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
       );
 }
 
+const needsRecovery = sql`not (${posts.channel} = 'youtube' and ${posts.status} = 'sending' and ${posts.remoteId} is not null and ${posts.retryAt} is not null)`;
+
 export async function recoverStaleDeliveries() {
   // After a crash the provider might already have accepted the request.
   const [oldest] = await db
     .select({ updatedAt: posts.updatedAt, status: posts.status })
     .from(posts)
-    .where(and(inProgress, notInArray(posts.id, [...pendingWrites])))
+    .where(and(inProgress, needsRecovery, notInArray(posts.id, [...pendingWrites])))
     .orderBy(asc(posts.updatedAt))
     .limit(1);
   if (!oldest) return;
   const cutoff = new Date(Date.now() - recoveryWindow);
   if (oldest.updatedAt > cutoff) return +oldest.updatedAt - +cutoff;
-  const stale = and(eq(posts.status, oldest.status), lte(posts.updatedAt, cutoff), notInArray(posts.id, [...pendingWrites]))!;
+  const stale = and(needsRecovery, eq(posts.status, oldest.status), lte(posts.updatedAt, cutoff), notInArray(posts.id, [...pendingWrites]))!;
   // A flow request starts only after sending commits. Reclaim abandoned preparation with a new revision.
   if (oldest.status === "preparing") {
     await db.update(posts).set({ status: "scheduled", updatedAt: new Date() })
@@ -406,5 +421,34 @@ export async function checkInstagramReconciliation(job: NonNullable<Awaited<Retu
         ? new Date(+now + reconciliationInterval) : null,
     }).where(and(instagramUnconfirmed, eq(posts.id, job.id), eq(posts.revision, job.revision),
       lte(posts.instagramReconcileAt, now)));
+  }
+}
+
+const processingYoutube = and(eq(posts.channel, "youtube"), eq(posts.status, "sending"),
+  isNotNull(posts.remoteId), isNotNull(posts.retryAt));
+
+export async function nextYoutubeReconciliation() {
+  const [post] = await db.select().from(posts).where(processingYoutube).orderBy(asc(posts.retryAt)).limit(1);
+  if (post?.retryAt && post.remoteId && post.accountId)
+    return { id: post.id, revision: post.revision, accountId: post.accountId, remoteId: post.remoteId,
+      at: post.retryAt, visibility: post.providerOptions?.privacyStatus };
+}
+
+export async function checkYoutubeReconciliation(job: NonNullable<Awaited<ReturnType<typeof nextYoutubeReconciliation>>>) {
+  const target = and(processingYoutube, eq(posts.id, job.id), eq(posts.revision, job.revision), eq(posts.retryAt, job.at));
+  const later = new Date(Date.now() + reconciliationInterval);
+  let outcome: "published" | "failed" | "processing";
+  try {
+    const account = await activeAccount(job.accountId, "youtube");
+    outcome = await youtubeProcessing(account.token, job.remoteId, job.visibility ?? "");
+  } catch {
+    await db.update(posts).set({ retryAt: later, error: "YouTube status could not be checked. Verify account access." }).where(target);
+    return;
+  }
+  if (outcome === "processing") {
+    await db.update(posts).set({ retryAt: later }).where(target);
+  } else {
+    await db.update(posts).set({ status: outcome, updatedAt: new Date(), retryAt: null,
+      error: outcome === "failed" ? "YouTube rejected the upload or its visibility differs from the draft." : null }).where(target);
   }
 }

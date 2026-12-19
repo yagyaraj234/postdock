@@ -56,7 +56,7 @@ Open **Connected accounts → Add account** for each identity. Select Instagram,
 
 The dashboard and MCP return the Postdock account ID (`id`), platform destination ID (`externalId`), channel, display name, connection status, expiry and first renewal failure time (`refreshFailedAt`). For Telegram, `externalId` is the chat ID. Use it to distinguish chats that share a bot, then supply the Postdock `id` as `accountId`. Saving a draft or checking rule eligibility does not decrypt credentials. Access and refresh credentials are encrypted separately and bound to their platform and external identity.
 
-For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. For manual import, choose **Add account → Use an access token**, select the platform and choose **Import token**. The server checks credentials at startup and every 12 hours. It renews eligible tokens within seven days of expiry. A failed refresh leaves the existing credential in place for the next check. Connected accounts shows when renewal failed. The first failure for a credential makes one private Telegram alert attempt if configured. Successful renewal, reconnect or disconnect clears the warning. Expired profiles show **Reconnect required** on their enabled rules.
+For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Register the corresponding callback below in each developer app and set its `*_APP_ID` and `*_APP_SECRET`. Sign in through that origin before connecting. For manual import, choose **Add account → Use an access token**, select the platform and choose **Import token**. The server checks credentials at startup. For YouTube, Reddit, Bluesky and X it checks every 30 seconds and before loading an active credential, renewing eligible grants within two minutes of expiry. Other renewable credentials are checked every 12 hours and renewed within seven days of expiry. A failed refresh leaves the existing credential in place for the next check. Connected accounts shows when renewal failed. The first failure for a credential makes one private Telegram alert attempt if configured. Successful renewal, reconnect or disconnect clears the warning. Expired profiles show **Reconnect required** on their enabled rules.
 
 - [Legacy Instagram Login](https://developers.facebook.com/docs/instagram-platform/reference/refresh_access_token/) and [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) need valid long-lived tokens. Imported tokens without an expiry are tried at the next check. Reconnect expired, revoked or short-lived tokens.
 - [LinkedIn](https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens) refresh works only when the OAuth app receives a refresh token. If renewal is active, Postdock rejects access-only imports and reconnects that lack a new refresh token. Reconnect through LinkedIn with a new refresh token to replace the pair. To give up renewal, disconnect first. This also cancels queued posts. Tokens are encrypted with `ACCOUNT_KEY` and removed on disconnect.
@@ -68,6 +68,30 @@ For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Reg
 | [LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) | `/api/connect/linkedin` | Enable [OpenID Connect](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2) and Share on LinkedIn. Use `openid profile w_member_social`. Public personal text posts. |
 | [Telegram](https://core.telegram.org/bots/api) | None | Add the bot to the chat or channel with posting rights. Enter its bot token and numeric chat ID or public @channel. Text posts allow 4,096 characters. Photo and video captions allow 1,024, including drafts without a URL. |
 | [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) | `/api/connect/threads` | Request `threads_basic` and `threads_content_publish`. Text, image or video. |
+
+### Additional channel setup and release checks
+
+Use a dedicated test identity for each channel. Register the exact callback on the configured Postdock origin for OAuth providers. Review the app's permissions and the account selected on the consent screen before scheduling.
+
+| Channel | Connection | Provider access and verification |
+| --- | --- | --- |
+| YouTube | Google web application with the YouTube Data API enabled. Register `/api/connect/youtube`. | Uploads consume project quota. Uploads from certain unaudited API projects are restricted to private viewing. Check the processed video's visibility and title in YouTube Studio. [Upload requirements](https://developers.google.com/youtube/v3/docs/videos/insert) |
+| Reddit | Approved Reddit web application. Register `/api/connect/reddit` and configure a descriptive user agent. | Confirm that approval covers the intended use, especially commercial use. Check API limits, subreddit posting permissions and required flair. A submission receipt can precede moderator approval. [Reddit Data API access](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki) |
+| Bluesky | Connect the hosted account handle and an app password through the signed-in dashboard. | Account writes share service rate limits. Inspect the post under the intended identity and check links, mentions and attachment descriptions on the published record. [Service limits](https://docs.bsky.app/docs/advanced-guides/rate-limits) |
+| X | Configure a user-authorized developer application and register `/api/connect/x`. | X charges per endpoint using credits. Check the developer console's current rates, balance and spending limit before testing reads or writes. [Pricing and credits](https://docs.x.com/x-api/getting-started/pricing) |
+
+| Postdock capability | YouTube | Reddit | Bluesky | X |
+| --- | --- | --- | --- | --- |
+| Publishing | Video | Text or link submission | Text, image or image carousel | Text, image, video or carousel |
+| Post metrics, comment lookup and public replies | Yes | Yes | Yes | Yes |
+| Direct message to an eligible participant | Unavailable | Unavailable | Requires messaging permission | Requires messaging permission and credits |
+| Exact keyword public reply rule | Opt in | Opt in | Opt in | Unavailable |
+
+Availability also depends on provider permissions, account eligibility and current quota. A connected identity alone does not verify an operation.
+
+A published YouTube, Reddit or Bluesky post can have one explicitly enabled public reply rule. A fresh comment must equal the keyword after trimming whitespace and ignoring case. Postdock checks approximately every five minutes and continues one authenticated page per poll until it reaches the end. It saves the next cursor after processing each page and resumes from that cursor after restart. Provider retention and moderation can affect which events remain available. Rules skip comments whose timestamp or author cannot be verified. Changing a rule starts a fresh observation window. Each matching comment is claimed before dispatch; an interrupted reply may require manual inspection on the provider. X automated public replies are unavailable in Postdock.
+
+For live acceptance, save a private draft, reload it, verify the destination and schedule it with an explicit timezone offset. Record the confirmed provider receipt, permalink and observed visibility. Test each exposed engagement operation separately with the dedicated account. Record unavailable operations, access denials and quota errors separately from successful reads returning zero. Simulated receipts cover regression testing only.
 
 Provider app roles and approvals can limit which profiles authorize. The app has no per-platform account cap. Each delivery targets one profile. Use a publicly fetchable HTTPS media URL that stays valid until publishing completes. Files are fetched by the provider. Switching formats keeps the edited media URL while the composer is open. Saving as text clears it.
 
@@ -184,7 +208,7 @@ client_id = "postdock-codex"
 callback_url = "http://127.0.0.1/callback"
 ```
 
-Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule, edit or cancel pending posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
+Run `codex mcp login postdock` in a local terminal. Sign in to Postdock and choose **View only** to browse, **View and schedule** to create drafts and schedule, edit or cancel pending posts, or **Schedule with comment replies** to also attach rules to future Instagram posts. Choose **Schedule and manage comment replies** to also configure comment DMs on published Instagram posts. Choose **Schedule and manage social engagement** to authorize public replies, eligible direct messages and post-specific social reply rules for the selected accounts. Existing grants keep their original permissions. Server permission and account limits still apply. To disconnect Codex, open **MCP server → Codex access** and revoke the connection.
 
 Verify with `list_accounts` only. Once verified, you can try creating a private draft with `save_post` if you approved write access. Confirm the returned ID in `list_posts`.
 

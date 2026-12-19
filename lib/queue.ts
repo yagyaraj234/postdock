@@ -1,3 +1,4 @@
+import { nextSocialRulePoll, pollSocialRules } from "./social-rules";
 import { scanDelay } from "./flow-branches";
 import { scanExports } from "./flow-exports";
 import { purgeExpiredAnswers } from "./flow-audience";
@@ -8,7 +9,7 @@ import { asc } from "drizzle-orm";
 import { db } from "./db";
 import { posts } from "./schema";
 import {
-  checkInstagramReconciliation, deliver as deliverPost, due, nextInstagramReconciliation, recoverStaleDeliveries, scheduled,
+  checkYoutubeReconciliation, nextYoutubeReconciliation, checkInstagramReconciliation, deliver as deliverPost, due, nextInstagramReconciliation, recoverStaleDeliveries, scheduled,
 } from "./delivery";
 import { cleanR2Media, nextR2Cleanup } from "./r2-cleanup";
 
@@ -22,6 +23,7 @@ type Queue = {
   retryAfter: number;
   active: Map<Promise<void>, number>;
   cleanup?: { task: Promise<void>; startedAt: number };
+  socialPoll?: { task: Promise<void>; startedAt: number };
   follow?: { task: Promise<void>; startedAt: number };
   reconciliation?: { task: Promise<void>; startedAt: number };
   expectedAt: number;
@@ -45,6 +47,7 @@ export function schedulerHealthy() {
     !queue.stopping &&
     now - queue.expectedAt < 2 * 60_000 &&
     now - (queue.cleanup?.startedAt ?? now) < 15 * 60_000 &&
+    now - (queue.socialPoll?.startedAt ?? now) < 15 * 60_000 &&
     now - (queue.follow?.startedAt ?? now) < 15 * 60_000 &&
     now - (queue.reconciliation?.startedAt ?? now) < 15 * 60_000 &&
     [...queue.active.values()].every((start) => now - start < 15 * 60_000)
@@ -58,7 +61,7 @@ export async function deliver(id: string) {
 export function drain() {
   queue.stopping = true;
   clearTimeout(queue.timer);
-  return Promise.allSettled([queue.running, queue.follow?.task, queue.cleanup?.task, queue.reconciliation?.task, ...queue.active.keys()]);
+  return Promise.allSettled([queue.running, queue.socialPoll?.task, queue.follow?.task, queue.cleanup?.task, queue.reconciliation?.task, ...queue.active.keys()]);
 }
 
 // Wake on changes and deadlines so an idle Neon compute can suspend.
@@ -118,10 +121,11 @@ async function scan() {
     }
     const cleanup = queue.cleanup ? undefined : await nextR2Cleanup();
     if (queue.stopping) return;
-    const reconciliation = queue.reconciliation ? undefined : await nextInstagramReconciliation();
+    const [instagram, youtube] = queue.reconciliation ? [] : await Promise.all([nextInstagramReconciliation(), nextYoutubeReconciliation()]);
+    const reconciliation = instagram && youtube ? (+instagram.at <= +youtube.at ? instagram : youtube) : instagram ?? youtube;
     if (queue.stopping) return;
     if (reconciliation && +reconciliation.at <= Date.now()) {
-      const task = checkInstagramReconciliation(reconciliation)
+      const task = ("remoteId" in reconciliation ? checkYoutubeReconciliation(reconciliation) : checkInstagramReconciliation(reconciliation))
         .catch(backOffAfterError)
         .finally(() => {
           queue.reconciliation = undefined;
@@ -164,6 +168,17 @@ async function scan() {
           wake();
         });
       queue.active.set(task, Date.now());
+    }
+    const socialDue = queue.socialPoll ? undefined : await nextSocialRulePoll();
+    if (socialDue && !queue.stopping) {
+      if (+socialDue > Date.now()) delay = Math.min(delay ?? Infinity, +socialDue-Date.now());
+      else {
+        const task = pollSocialRules().then(() => {}).catch(backOffAfterError).finally(() => {
+          queue.socialPoll = undefined;
+          wake();
+        });
+        queue.socialPoll = {task,startedAt:Date.now()};
+      }
     }
     const expiry = await purgeExpiredComments();
     if (expiry) delay = Math.min(delay ?? Infinity, Math.max(0, +expiry - Date.now()));

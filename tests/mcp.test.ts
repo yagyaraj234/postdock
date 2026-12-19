@@ -61,9 +61,32 @@ test("MCP rejects an OAuth grant with an unexpected stored scope", async (t) => 
   assert.equal((await request(undefined, {}, "pda_" + "a".repeat(43))).status, 401);
 });
 
+test("social writes require explicit social OAuth consent and full deployment permission", async (t) => {
+  process.env.MCP_ACCOUNT_IDS = accountId;
+  const grant = { scope: "schedule_and_manage_social" };
+  t.mock.method(db, "select", () => ({from: () => ({where: () => [grant]})}));
+  const token = "pda_" + "a".repeat(43);
+  for (const scope of ["read", "schedule", "schedule_with_replies", "schedule_and_manage_replies", "schedule_and_manage_social"]) {
+    grant.scope = scope;
+    for (const limit of ["schedule", "full"]) {
+      process.env.MCP_SCOPE = limit;
+      const response = await request(undefined, {}, token);
+      assert.equal(response.status, 200);
+      const {result} = await response.json();
+      const names = result.tools.map((tool: {name:string}) => tool.name);
+      for (const action of ["reply_social", "send_social_dm", "save_social_rule"]) {
+        assert.equal(names.includes(action), scope === "schedule_and_manage_social" && limit === "full");
+      }
+      if (scope === "schedule_and_manage_social") assert.equal(names.includes("manage_flow"), false);
+    }
+  }
+  const {result} = await (await request("send_social_dm",{accountId:other,postId:other,parentId:"comment",text:"hello"},token)).json();
+  assert.match(result.content[0].text,/outside MCP access/);
+});
+
 test("restricted MCP advertises and accepts only permitted actions", async () => {
   delete process.env.MCP_ACCOUNT_IDS;
-  const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules"];
+  const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules", "list_social_engagement", "list_social_rules"];
   for (const scope of ["read", "draft", "schedule"]) {
     process.env.MCP_SCOPE = scope;
     const { result } = await (await request()).json();
@@ -77,7 +100,7 @@ test("restricted MCP advertises and accepts only permitted actions", async () =>
     const { inputSchema } = result.tools.find(({ name }: { name: string }) => name === "save_post");
     assert.deepEqual(Object.keys(inputSchema.properties).sort(), [
       "accountId", "action", "body", "channel", "coverUploadToken", "coverUrl", "isAiGenerated", "isTrialReel",
-      "kind", "mediaUploadToken", "mediaUploadTokens", "mediaUrl", "mediaUrls", "requestId", "scheduledAt",
+      "kind", "mediaUploadToken", "mediaUploadTokens", "mediaUrl", "mediaUrls", "providerOptions", "requestId", "scheduledAt",
       ...(scope === "schedule" ? ["id", "revision"] : []),
     ].sort());
     assert.equal(inputSchema.additionalProperties, false);
@@ -104,6 +127,11 @@ test("MCP account restrictions cover listings, writes and replies to replayed re
   for (const name of ["list_posts", "list_instagram_media", "save_post", "cancel_post"]) {
     await assert.rejects(call(name, name === "cancel_post"
       ? { id: other, revision: 1, accountId: other } : { ...draft, accountId: other }), /outside MCP access/);
+  }
+
+  const socialInput = { accountId: other, postId: other, parentId: "comment", text: "Reply", keyword: "link", reply: "Sent", enabled: false };
+  for (const name of ["list_social_engagement", "list_social_rules", "reply_social", "send_social_dm", "save_social_rule"]) {
+    await assert.rejects(call(name, socialInput), /outside MCP access/);
   }
 
   const requestHash = createHash("sha256")

@@ -120,7 +120,7 @@ async function scan() {
     const cleanup = queue.cleanup ? undefined : await nextR2Cleanup();
     if (queue.stopping) return;
     const pending = queue.reconciliation ? [] : await Promise.all([nextInstagramReconciliation(), nextYoutubeReconciliation()]);
-    const reconciliation = pending.filter(job => job !== undefined).sort((a, b) => +a.at - +b.at)[0];
+    const reconciliation = pending.filter((job): job is NonNullable<typeof job> => job !== undefined).sort((a, b) => +a.at - +b.at)[0];
     if (queue.stopping) return;
     if (reconciliation && +reconciliation.at <= Date.now()) {
       const task = ("remoteId" in reconciliation ? checkYoutubeReconciliation(reconciliation) : checkInstagramReconciliation(reconciliation))

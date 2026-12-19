@@ -64,3 +64,25 @@ export async function replyBluesky(did: string, token: string, parentUri: string
   const parent = { uri: post.uri, cid: post.cid };
   return publishBluesky(did, token, text, { reply: { parent, root: post.record.reply?.root ?? parent } });
 }
+
+import type { SocialProvider } from "./types";
+
+function grant(value: ReturnType<typeof session>) {
+  return { access_token: value.accessToken, refresh_token: value.refreshToken,
+    expires_in: Math.max(0, Math.floor((value.expiresAt.getTime() - Date.now()) / 1000)) };
+}
+export async function login(identifier: string, password: string) {
+  return grant(await connectBluesky(identifier, password));
+}
+export const bluesky: SocialProvider = {
+  async refresh(token) { return grant(await refreshBluesky(token)); },
+  async identify(token) {
+    const { did, handle } = await api(rpc + "com.atproto.server.getSession", token, {}, "prepare");
+    if (!did || !handle) throw new InputError("Missing Bluesky identity.");
+    return { externalId: did, name: handle };
+  },
+  async publish(post, account) {
+    if (post.kind !== "text") throw new InputError("Bluesky media delivery requires uploaded image bytes.");
+    return publishBluesky(account.externalId, account.token, post.body);
+  },
+};

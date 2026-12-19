@@ -260,7 +260,7 @@ export async function POST(req: Request) {
         (attachReplies ? postAutomationHelp : ""),
       postInput.pick({
         requestId: true, channel: true, body: true, kind: true, scheduledAt: true,
-        mediaUrl: true, mediaUrls: true, mediaUploadToken: true, mediaUploadTokens: true,
+        mediaUrl: true, mediaUrls: true, providerOptions: true, mediaUploadToken: true, mediaUploadTokens: true,
         coverUrl: true, coverUploadToken: true, isAiGenerated: true, isTrialReel: true,
         ...(canSchedule ? { id: true, revision: true } as const : {}),
         ...(attachReplies ? { automation: true } as const : {}),

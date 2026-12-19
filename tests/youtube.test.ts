@@ -8,3 +8,29 @@ test("YouTube authorization keeps state and requests offline access", () => {
   assert.equal(url.searchParams.get("state"), "state-value");
   assert.equal(url.searchParams.get("access_type"), "offline");
 });
+
+test("an accepted YouTube upload keeps its receipt until processing and visibility are confirmed", async (t) => {
+  const { youtube, youtubeProcessing } = await import("../lib/social/youtube.ts");
+  const origin = "https://postdock.example";
+  const source = origin + "/api/media/12345678-1234-1234-1234-123456789abc";
+  const session = "https://www.googleapis.com/upload/session";
+  const previous = process.env.APP_URL;
+  process.env.APP_URL = origin;
+  t.after(() => { if (previous === undefined) delete process.env.APP_URL; else process.env.APP_URL = previous; });
+  const statuses = ["uploaded", "processed", "processed", "rejected"];
+  const network = t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === source) return new Response("vid", {headers: {"Content-Length": "3", "Content-Type":"video/mp4"}});
+    if (url.includes("uploadType=resumable")) return new Response(null,{headers:{Location:session}});
+    if (url === session) return Response.json({id:"video-id"});
+    assert.match(url, /youtube\/v3\/videos\?/);
+    return Response.json({items:[{status:{uploadStatus:statuses.shift(),privacyStatus:"private"}}]});
+  });
+  const post = {mediaUrl: source, body:"Description", providerOptions:{title:"Demo", privacyStatus:"private", madeForKids:false}};
+  const receipt = await youtube.publish(post as Parameters<typeof youtube.publish>[0],{externalId:"channel",token:"credential"});
+  assert.deepEqual(receipt,{id:"video-id",url:"https://www.youtube.com/watch?v=video-id",processing:true});
+  assert.equal(network.mock.callCount(),3);
+  assert.equal(await youtubeProcessing("credential",receipt.id,"private"),"processing");
+  assert.equal(await youtubeProcessing("credential",receipt.id,"private"),"published");
+  assert.equal(await youtubeProcessing("credential",receipt.id,"public"),"failed");
+  assert.equal(await youtubeProcessing("credential",receipt.id,"private"),"failed");
+});

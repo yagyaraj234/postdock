@@ -59,12 +59,16 @@ export async function readPlanner(value: z.input<typeof input>) {
     .map((start, i) =>
       and(gte(posts.scheduledAt, start), lt(posts.scheduledAt, boundaries[i + 1])),
     );
+  const span = week && tab === "Upcoming"
+    ? and(gte(posts.scheduledAt, boundaries[0]), lt(posts.scheduledAt, boundaries[7]))
+    : undefined;
   return db.transaction(
     async (tx) => {
       const totals = await tx
         .select({
           status: posts.status,
           total: count(),
+          weekTotal: span ? sql<number>`count(*) filter (where ${span})`.mapWith(Number) : sql<number>`0`,
           days: sql<number[]>`json_build_array(${sql.join(
             dates.map((date) => sql`count(*) filter (where ${date})`),
             sql`, `,
@@ -86,13 +90,12 @@ export async function readPlanner(value: z.input<typeof input>) {
       const days = dates.map((_, i) => upcoming.reduce((sum, row) => sum + row.days[i], 0));
       const next = Math.min(...upcoming.filter((r) => r.next != null).map((r) => Number(r.next)));
       const selected = tab === "Upcoming" && !week ? day : undefined;
-      const span = week && tab === "Upcoming"
-        ? and(gte(posts.scheduledAt, boundaries[0]), lt(posts.scheduledAt, boundaries[7]))
-        : undefined;
-      let total = span ? days.reduce((a, b) => a + b, 0) : selected === undefined ? counts[tab] : days[selected];
-      const start = Math.min(offset, Math.max(0, Math.floor((total - 1) / pageSize)) * pageSize);
       // The week grid also shows what already went out, like a calendar.
       const shown = span ? [...states.Upcoming, ...states.Published, ...states.Failed] : states[tab];
+      const total = span
+        ? totals.reduce((sum, row) => sum + (shown.includes(row.status) ? row.weekTotal : 0), 0)
+        : selected === undefined ? counts[tab] : days[selected];
+      const start = Math.min(offset, Math.max(0, Math.floor((total - 1) / pageSize)) * pageSize);
       const where = and(
         matches,
         inArray(posts.status, shown),
@@ -101,7 +104,6 @@ export async function readPlanner(value: z.input<typeof input>) {
       );
       const order = (newest ? desc : asc)(sql`coalesce(${posts.scheduledAt}, ${posts.updatedAt})`);
       const rows = await postPage(tx, where, order, start);
-      if (span) [{ total }] = await tx.select({ total: count() }).from(posts).where(where);
       return { rows, counts, days, next, total, start, pageSize };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },

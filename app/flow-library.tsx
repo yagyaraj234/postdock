@@ -1,6 +1,7 @@
 "use client";
 import { LoadingRows } from "./dashboard-loading";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -20,7 +21,10 @@ import { PostCover, scopeLabel, type FlowPost } from "./flow-target";
 import { FlowCampaigns } from "./flow-campaigns";
 import { PrivateAudience } from "./flow-audience";
 import { FlowRecovery } from "./flow-recovery";
-import { FlowEditor } from "./flow-editor";
+
+const FlowEditor = dynamic(() => import("./flow-editor").then(module => module.FlowEditor), {
+  loading: () => <p role="status">Loading flow editor…</p>,
+});
 
 function changeFilters(values: Record<string, string>, clear = false) {
   const url = new URL(location.href);

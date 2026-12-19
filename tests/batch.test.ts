@@ -58,8 +58,16 @@ test("batch review rejects invalid destinations, dates, media, limits and duplic
 
 test("YouTube batches preserve destination metadata and allow a title without a description", () => {
   const options = {title:"Video title",privacyStatus:"private" as const,madeForKids:false};
-  const row = {...post,body:"",providerOptions:options};
+  process.env.APP_URL = "https://example.test";
+  const row = {...post,body:"",mediaUrl:"https://example.test/api/media/1000000000000-"+"a".repeat(48)+".mp4",providerOptions:options};
   const [result] = prepareBatch([row], [{id:"a",channel:"youtube"}]);
   assert.deepEqual(result.providerOptions,options);
   assert.equal(result.body,"");
+});
+
+test("batch preview counts Bluesky graphemes and X links and CJK characters", () => {
+  const row = {...post,kind:"text" as const, mediaUrl:""};
+  assert.doesNotThrow(() => prepareBatch([{...row,body:"👨‍👩‍👧".repeat(300)}],[{id:"a",channel:"bluesky"}]));
+  assert.doesNotThrow(() => prepareBatch([{...row,body:"a".repeat(256)+" https://example.com/"+ "a".repeat(500)}],[{id:"a",channel:"x"}]));
+  assert.throws(() => prepareBatch([{...row,body:"漢".repeat(141)}],[{id:"a",channel:"x"}]),/280/);
 });

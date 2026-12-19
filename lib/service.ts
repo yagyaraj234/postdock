@@ -1,3 +1,4 @@
+import { bodyLength, libraryMedia } from "./batch";
 import { socialFormats } from "./social/capabilities";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import { carouselLimit, channels, postKinds, postLimit, publicReplyLimit, status
 import { requireAccount, verifyInstagramMedia } from "./accounts";
 import { InputError } from "./security";
 import { ruleKeyword } from "./comment-trigger";
-import { checkReelCover } from "./media";
+import { checkReelCover, serveMedia } from "./media";
 import { inspectR2Upload, prepareR2Upload, r2UploadInput, readR2Upload, verifyR2Upload } from "./r2-media";
 import { lockR2Media } from "./r2-recovery";
 import { wake } from "./queue";
@@ -78,7 +79,7 @@ export const postInput = z.object({
     .describe("Required for new deliveries. Reuse only for identical retries. Omit on edits."),
   accountId: z.uuid().toLowerCase().optional(),
   channel: z.enum(channels).optional(),
-  body: z.string().trim().min(1).max(4096).optional(),
+  body: z.string().trim().max(300000).optional(),
   kind: z.enum(postKinds).optional(),
   automation: z.strictObject({
     ...messages,
@@ -130,10 +131,10 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     throw new InputError(missedScheduleReason);
   const accountId = parsed.accountId ?? previous?.accountId ?? undefined;
   const channel = parsed.channel ?? previous?.channel;
-  const body = parsed.body ?? previous?.body;
+  const body = parsed.body ?? previous?.body ?? "";
   const kind = parsed.kind ?? previous?.kind;
   const action = parsed.action ?? (previous && (previous.status === "draft" ? "draft" : "schedule"));
-  if (!channel || !body || !kind || !action)
+  if (!channel || !kind || !action || (!body && channel !== "youtube" && channel !== "reddit" && !((channel === "x" || channel === "bluesky") && kind !== "text")))
     throw new InputError("Provide a channel, post content, media kind and action.");
   const draft = action === "draft";
   const scheduledAt = parsed.scheduledAt ?? (action === "schedule" ? previous?.scheduledAt?.toISOString() : undefined);
@@ -205,8 +206,9 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (automation && (channel !== "instagram" || (draft && parsed.automation && !automation.flowVersionId)))
     throw new InputError("Only scheduled or immediate Instagram posts can enable replies.");
   if (kind === "carousel") {
-    if (channel !== "instagram" || mediaUrl)
-      throw new InputError("Use mediaUrls for Instagram carousels.");
+    if ((channel !== "instagram" && channel !== "bluesky" && channel !== "x") || mediaUrl)
+      throw new InputError("Use mediaUrls for a supported carousel.");
+    if (channel !== "instagram" && (mediaUrls?.length ?? 0) > 4) throw new InputError("Use up to four images.");
     if (!draft && (mediaUrls?.length ?? assets.length) < 2)
       throw new InputError("Add at least two slides to the carousel.");
   } else if (mediaUrls !== undefined) {
@@ -216,6 +218,10 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
     throw new InputError("The AI info label applies to Instagram media posts.");
   const urls = mediaUrl ? [mediaUrl] : mediaUrls ?? [];
   for (const url of coverUrl ? [...urls, coverUrl] : urls) {
+    if (!draft && allowedFormats) {
+      if (!libraryMedia(url, process.env.APP_URL, channel, kind)) throw new InputError("Choose media from the Postdock library in a supported format.");
+      continue;
+    }
     if (url.startsWith("https://")) continue;
     const base = process.env.APP_URL;
     if (!draft || !base || !url.startsWith(base + "/api/media/"))
@@ -232,7 +238,7 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   if (channel === "linkedin" && kind !== "text")
     throw new InputError("LinkedIn supports text posts here.");
   const limit = postLimit(channel, kind);
-  if (body.length > limit) throw new InputError("Shorten this post to " + limit + " characters.");
+  if (bodyLength(channel, body) > limit) throw new InputError("Shorten this post to " + limit + " characters.");
   if (action !== "schedule" && scheduledAt)
     throw new InputError("Only scheduled posts take a date.");
   const time = scheduledAt ? new Date(scheduledAt) : new Date();
@@ -279,6 +285,20 @@ export async function savePost(input: z.infer<typeof postInput>, expectedAccount
   }
   const existing = await existingRequest();
   if (existing) return existing;
+  if (!draft && allowedFormats) {
+    for (const url of urls) {
+      const id = new URL(url).pathname.slice("/api/media/".length);
+      const file = await serveMedia(new Request(url, { method: "HEAD" }), id);
+      if (!file.ok) throw new InputError("Choose an available Postdock library upload.");
+      const size = Number(file.headers.get("content-length"));
+      if (channel === "bluesky" && size > 1_000_000) throw new InputError("Choose Bluesky images up to 1 MB each.");
+      if (channel === "x" && kind !== "video" && size > 5_000_000) throw new InputError("Choose X images up to 5 MB each.");
+    }
+    if (channel === "bluesky" && Buffer.byteLength(body) > 3000) throw new InputError("Shorten Bluesky text to 3000 UTF-8 bytes.");
+    if (providerOptions?.altTexts && (kind !== "carousel" || providerOptions.altTexts.length !== urls.length))
+      throw new InputError("Supply one alt text entry per carousel image.");
+    if (providerOptions?.altText && kind !== "image") throw new InputError("Attach alt text to a single image.");
+  }
   if (coverUrl) await checkReelCover(coverUrl);
   if (automation && !automation.flowVersionId) {
     ruleKeyword(automation.keyword, automation.trigger);

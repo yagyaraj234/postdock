@@ -20,11 +20,11 @@ export function socialCapabilities(channel: Channel, connected: boolean, expires
   const available = (reason: string, xScope: string, redditScope: string) => {
     const required = channel === "x" ? xScope : channel === "reddit" ? redditScope :
       channel === "youtube" ? "https://www.googleapis.com/auth/youtube.force-ssl" : undefined;
-    if (required && granted && !granted.includes(required))
+    if (!connected || expired) return { status: "access-blocked" as const, reason: "Reconnect this account to use this operation." };
+    if (!granted || !required) return { status: "unverified" as const, reason: "Account permissions have not been verified. " + reason };
+    if (!granted.includes(required))
       return { status: "access-blocked" as const, reason: "Reconnect and grant " + required + "." };
-    return connected && !expired
-    ? { status: "supported" as const, reason }
-    : { status: "access-blocked" as const, reason: "Reconnect this account to use this operation." };
+    return { status: "supported" as const, reason };
   };
   const unsupported = (reason: string) => ({ status: "unsupported" as const, reason });
   return {

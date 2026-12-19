@@ -31,6 +31,7 @@ import registerA16 from "./A16.mjs";
 import registerA14 from "./A14.mjs";
 import registerA20 from "./A20.mjs";
 import registerA23 from "./A23.mjs";
+import registerSocialChannels from "./social-channels.mjs";
 import registerA27 from "./A27.mjs";
 import registerA17 from "./A17.mjs";
 import registerA26 from "./A26.mjs";
@@ -165,6 +166,7 @@ async function call(name, args = {}) {
         ...(name === "list_accounts" && account.channel === "instagram" ? ["instagramCapabilities"] : []),
         "name",
         "refreshFailedAt",
+        ...(name === "list_accounts" && ["youtube","reddit","bluesky","x"].includes(account.channel) ? ["socialCapabilities"] : []),
       ]);
     }
   }
@@ -4394,6 +4396,7 @@ registerA14(flowFixtures);
 registerA20(flowFixtures);
 registerA23(flowFixtures);
 registerA27(flowFixtures);
+registerSocialChannels(flowFixtures);
 registerA17(flowFixtures);
 registerA26(flowFixtures);
 registerA25(flowFixtures);

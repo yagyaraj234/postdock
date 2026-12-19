@@ -1,5 +1,5 @@
 import { postLimit } from "./channels";
-import type { Account } from "./schema";
+import type { Account, Post } from "./schema";
 
 export const batchLimit = 50;
 export type BatchRow = {
@@ -10,6 +10,7 @@ export type BatchRow = {
   kind: "text" | "video" | "image";
   mediaUrl: string;
   coverUrl: string;
+  providerOptions?: NonNullable<Post["providerOptions"]>;
   flowVersionId?: string;
   filename?: string;
   error?: string;
@@ -32,7 +33,7 @@ export function newRow(source?: BatchRow): BatchRow {
 
 export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "channel">[]) {
   const seen = new Set<string>();
-  return rows.map(({ accountId, time, body, kind, mediaUrl, coverUrl, requestId, flowVersionId }, index) => {
+  return rows.map(({ accountId, time, body, kind, mediaUrl, coverUrl, requestId, flowVersionId, providerOptions }, index) => {
     const account = accounts.find((a) => a.id === accountId);
     const scheduled = new Date(time);
     const fail = (message: string): never => {
@@ -43,7 +44,7 @@ export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "c
     const local = new Date(+scheduled - scheduled.getTimezoneOffset() * 60000);
     if (local.toISOString().slice(0, 16) !== time) fail("Choose a valid local time.");
     const { channel } = account;
-    if (!body.trim()) fail("Write post content.");
+    if (!body.trim() && channel !== "youtube" && channel !== "reddit" && !((channel === "x" || channel === "bluesky") && kind !== "text")) fail("Write post content.");
     const max = postLimit(channel, kind);
     if (body.trim().length > max) fail(`Shorten the post to ${max} characters.`);
     if (channel === "instagram" && kind === "text") fail("Add an image or Reel.");
@@ -59,7 +60,7 @@ export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "c
       }
       fail(`Provide a public HTTPS ${name} URL.`);
     }
-    const key = JSON.stringify([accountId, time, body.trim(), kind, url]);
+    const key = JSON.stringify([accountId, time, body.trim(), kind, url, providerOptions]);
     if (seen.has(key)) fail("Duplicate delivery. Change the account, time or content.");
     seen.add(key);
     return {
@@ -67,6 +68,7 @@ export function prepareBatch(rows: BatchRow[], accounts: Pick<Account, "id" | "c
       accountId,
       channel,
       body: body.trim(),
+      providerOptions,
       kind,
       mediaUrl: url,
       coverUrl: cover,

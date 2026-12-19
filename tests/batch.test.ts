@@ -55,3 +55,11 @@ test("batch review rejects invalid destinations, dates, media, limits and duplic
   ])
     assert.throws(() => prepareBatch([post, { ...newRow(post), ...change }], [...accounts]), /Post 2/);
 });
+
+test("YouTube batches preserve destination metadata and allow a title without a description", () => {
+  const options = {title:"Video title",privacyStatus:"private" as const,madeForKids:false};
+  const row = {...post,body:"",providerOptions:options};
+  const [result] = prepareBatch([row], [{id:"a",channel:"youtube"}]);
+  assert.deepEqual(result.providerOptions,options);
+  assert.equal(result.body,"");
+});

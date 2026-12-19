@@ -278,8 +278,8 @@ export function Batch({ accounts, onDone }: { accounts: Account[]; onDone: () =>
                       <label className="grid min-w-0 gap-1">
                         {row.filename && <small className="wrap-anywhere">{row.filename}</small>}
                         <Input
-                          aria-label="Public media URL"
-                          placeholder="Public HTTPS media URL"
+                          aria-label={formats ? "Library media URL" : "Public media URL"}
+                          placeholder={formats ? "Choose an uploaded library item or paste its URL" : "Public HTTPS media URL"}
                           type="url"
                           maxLength={4096}
                           value={row.mediaUrl}

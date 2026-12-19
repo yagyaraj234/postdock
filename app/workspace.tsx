@@ -941,7 +941,7 @@ export function Dashboard(props: Props) {
                     )}
                     {(kind === "image" || kind === "video") && (
                       <label>
-                        Public {kind} URL
+                        {socialFormats(channel) ? "Library" : "Public"} {kind} URL
                         <Input
                           name="mediaUrl"
                           disabled={uploading}

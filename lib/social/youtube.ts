@@ -88,8 +88,20 @@ export const youtube: SocialProvider = {
     if (!video.body || !Number.isSafeInteger(size) || size <= 0 || !mime.startsWith("video/")) throw new Error("Video upload has no valid length or type");
     const session = await youtubeBegin(token, {title: options.title, privacyStatus: options.privacyStatus, madeForKids: options.madeForKids, description: post.body}, mime, size);
     const id = await youtubeUpload(token, session, video.body, size, mime);
-    const status = await youtubeStatus(token, id);
-    if (status?.status?.uploadStatus !== "processed" || status.status.privacyStatus !== options.privacyStatus) throw new Error("Verify YouTube video " + id + " before retrying");
-    return {id, url: "https://www.youtube.com/watch?v=" + encodeURIComponent(id)};
+    return {id, url: "https://www.youtube.com/watch?v=" + encodeURIComponent(id), processing: true};
   },
 };
+
+export async function youtubeProcessing(token: string, id: string, expectedVisibility: string) {
+  const video = await youtubeStatus(token, id);
+  switch (video?.status?.uploadStatus) {
+    case "processed":
+      return video.status.privacyStatus === expectedVisibility ? "published" : "failed";
+    case "deleted":
+    case "failed":
+    case "rejected":
+      return "failed";
+    default:
+      return "processing";
+  }
+}

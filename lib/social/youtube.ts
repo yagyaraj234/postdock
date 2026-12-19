@@ -1,3 +1,4 @@
+import { serveMedia } from "../media";
 const api = "https://www.googleapis.com/youtube/v3";
 const headers = (token: string) => ({ Authorization: "Bearer " + token });
 
@@ -102,7 +103,8 @@ export const youtube: SocialProvider = {
     if (!options?.title || !options.privacyStatus || typeof options.madeForKids !== "boolean") throw new Error("Choose a YouTube title, visibility and audience");
     const source = new URL(post.mediaUrl || "");
     if (source.origin !== new URL(process.env.APP_URL || "").origin || !/^\/api\/media\/\d{13}-[a-f0-9]{48}\.(mp4|mov)$/.test(source.pathname)) throw new Error("Select a Postdock video upload");
-    const video = await request(source.href, {}, false, 10 * 60_000);
+    const video = await serveMedia(new Request(source), source.pathname.slice("/api/media/".length));
+    if (!video.ok) throw new Error("Choose an available video from the Postdock library.");
     const size = Number(video.headers.get("Content-Length"));
     const mime = video.headers.get("Content-Type") || "";
     if (!video.body || !Number.isSafeInteger(size) || size <= 0 || !mime.startsWith("video/")) throw new Error("Video upload has no valid length or type");

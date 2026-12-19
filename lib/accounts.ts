@@ -1,3 +1,4 @@
+import { socialCapabilities } from "./social/capabilities";
 import { socialProvider } from "./social/registry";
 import { and, eq, gt, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
@@ -73,6 +74,8 @@ export async function listAccounts() {
   const rows = await db.select(capabilityFields).from(accounts).orderBy(accounts.name);
   return rows.map((account) => {
     const { unified, evidence, ...row } = account;
+    const report = socialCapabilities(row.channel, row.connected, row.expiresAt);
+    if (report) return { ...row, socialCapabilities: report };
     return row.channel === "instagram" ? { ...row, instagramCapabilities: capabilities(account) } : row;
   });
 }

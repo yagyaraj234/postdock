@@ -1,3 +1,4 @@
+import { socialProvider } from "./social/registry";
 import type { RichPost } from "./flow-rich";
 import { setTimeout as wait } from "node:timers/promises";
 import { InputError } from "./security";
@@ -103,7 +104,7 @@ function result(id: unknown) {
   throw new InputError("Missing receipt. Check the platform before reposting.");
 }
 export type ProviderAccount = { externalId: string; token: string; graph: string };
-type PreparedPublication = ((participantId?: string) => Promise<string>) & { instagramContainerId?: string };
+type PreparedPublication = ((participantId?: string) => Promise<string | {id: string; url: string}>) & { instagramContainerId?: string };
 
 export async function readInstagramContainerStatus(id: string, { graph, token }: ProviderAccount) {
   if (!/^\d{1,50}$/.test(id)) throw new InputError("Invalid Instagram container ID.");
@@ -178,6 +179,8 @@ export async function preparePublication(post: Post, account: ProviderAccount): 
   const { channel, kind } = post;
   if (post.isTrialReel && (channel !== "instagram" || kind !== "video"))
     throw new InputError("Trial mode requires an Instagram Reel.");
+  const provider = socialProvider(channel);
+  if (provider) return () => provider.publish(post, account);
   if (channel === "telegram" || channel === "linkedin" || kind === "reply" || kind === "private")
     return (participantId) => sendDirect(post, account, participantId);
 

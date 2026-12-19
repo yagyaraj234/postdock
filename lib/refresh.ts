@@ -1,3 +1,4 @@
+import { socialProvider } from "./social/registry";
 import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db";
@@ -17,7 +18,14 @@ async function renew(account: typeof accounts.$inferSelect) {
   if (!token || channel === "telegram") return;
   const identity = credentialIdentity(channel, externalId);
   let response;
-  if (channel === "linkedin") {
+  const provider = socialProvider(channel);
+  if (provider) {
+    if (!provider.refresh || !refreshToken) {
+      if (expiresAt) throw Error("Reconnect required");
+      return;
+    }
+    response = await provider.refresh(open(refreshToken, identity.refresh));
+  } else if (channel === "linkedin") {
     const { LINKEDIN_APP_ID: client_id, LINKEDIN_APP_SECRET: client_secret } = process.env;
     if (!refreshToken && !expiresAt) return;
     if (!refreshToken || !client_id || !client_secret) throw Error("LinkedIn renewal unavailable");
@@ -50,7 +58,7 @@ async function renew(account: typeof accounts.$inferSelect) {
     .set({
       token: seal(data.access_token, identity.access),
       refreshToken:
-        channel === "linkedin" && data.refresh_token
+        (provider || channel === "linkedin") && data.refresh_token
           ? seal(data.refresh_token, identity.refresh)
           : refreshToken,
       expiresAt: new Date(Date.now() + data.expires_in * 1000),

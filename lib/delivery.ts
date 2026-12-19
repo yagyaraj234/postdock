@@ -119,6 +119,7 @@ export async function deliver(id: string) {
   let dispatched = false;
   let instagramContainerId: string | undefined;
   let remoteId: string;
+  let permalink: string | undefined;
   try {
     const send = await preparation.ready;
     if (!send) return;
@@ -153,7 +154,9 @@ export async function deliver(id: string) {
     });
     if (!started) return;
     dispatched = true;
-    remoteId = await started.response;
+    const receipt = await started.response;
+    remoteId = typeof receipt === "string" ? receipt : receipt.id;
+    permalink = typeof receipt === "string" ? undefined : receipt.url;
     if (instagramContainerId && !/^\d{1,50}$/.test(remoteId))
       throw new InputError("Delivery uncertain. Check Instagram before reposting.");
   } catch (error) {
@@ -211,7 +214,7 @@ export async function deliver(id: string) {
       return persistOutcome(id, () => withAccountLock(accountId, () => failDelivery(claim, detail, undefined, true, post)));
     return persistOutcome(id, () => failDelivery(claim, detail, instagramOutcome, !!post.runId));
   }
-  const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null });
+  const save = () => saveReceipt(revision, remoteId, { ...post, instagramContainerId: instagramContainerId ?? null }, false, permalink);
   // Disconnect and creation of a rule or reply must observe each other.
   await persistOutcome(id, () => post.runId || post.automation || post.publicReplyAfterDm || instagramContainerId
     ? withAccountLock(accountId, save) : save());
@@ -241,7 +244,7 @@ async function persistOutcome(id: string, write: () => Promise<unknown>) {
   }
 }
 
-async function saveReceipt(revision: SQL, remoteId: string, post: Post, recovering = false) {
+async function saveReceipt(revision: SQL, remoteId: string, post: Post, recovering = false, permalink?: string) {
   const { automation, publicReplyAfterDm, commentId, requestId, ruleId, sourceMediaId, r2Media, r2UploadExpiresAt } = post;
   const now = new Date();
   // A still-valid PUT could recreate the media after deletion.
@@ -251,7 +254,7 @@ async function saveReceipt(revision: SQL, remoteId: string, post: Post, recoveri
   const publish = (tx: Pick<typeof db, "update">) => tx
     .update(posts)
     .set({
-      status: "published", remoteId, updatedAt: now, r2CleanupAt, error: null,
+      status: "published", remoteId, permalink, updatedAt: now, r2CleanupAt, error: null,
       instagramContainerStatus: post.instagramContainerId ? "PUBLISHED" : undefined,
       instagramReconcileAt: null,
     })

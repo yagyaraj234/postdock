@@ -116,3 +116,24 @@ export const reddit: import("./types").SocialProvider = {
     });
   },
 };
+
+export async function redditRuleComments(token: string, receipt: string, cursor: string | null) {
+  submissionId(receipt);
+  if (cursor && !/^t1_[a-z0-9]+$/i.test(cursor)) throw new InputError("Invalid Reddit comment cursor.");
+  const listing = await request(token, "/api/info?id=" + receipt);
+  const post = listing.data?.children?.[0]?.data;
+  if (post?.name !== receipt || !/^[a-z0-9_]{1,21}$/i.test(post.subreddit))
+    throw new InputError("Reddit did not confirm the submission's community.");
+  const query = new URLSearchParams({ limit: "100", raw_json: "1" });
+  if (cursor) query.set("after", cursor);
+  const page = await request(token, "/r/" + post.subreddit + "/comments?" + query);
+  if (!Array.isArray(page.data?.children)) throw new InputError("Reddit returned no comment listing.");
+  const comments: {id:string; text:string; createdAt?:string; authorId?:string}[] = [];
+  for (const {kind, data} of page.data.children) {
+    if (kind !== "t1" || data?.parent_id !== receipt || typeof data.body !== "string" ||
+        !/^t1_[a-z0-9]+$/i.test(data.name) || !Number.isFinite(data.created_utc)) continue;
+    comments.push({id:data.name, text:data.body, authorId:data.author_fullname?.replace(/^t2_/, ""),
+      createdAt:new Date(data.created_utc * 1000).toISOString()});
+  }
+  return {comments, cursor: typeof page.data.after === "string" ? page.data.after : null};
+}

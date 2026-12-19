@@ -1,3 +1,4 @@
+import { socialProvider } from "./social/registry";
 import { and, eq, gt, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types";
 import { z } from "zod";
@@ -138,7 +139,10 @@ export async function connect(
   const instagramConfigId = channel === "instagram" ? process.env.INSTAGRAM_CONFIG_ID || null : null;
   let externalId: string, name: string;
   let instagramEvidence: typeof accounts.$inferSelect.instagramEvidence = null;
-  if (channel === "telegram") {
+  const provider = socialProvider(channel);
+  if (provider) {
+    ({ externalId, name } = await provider.identify(token));
+  } else if (channel === "telegram") {
     if (!chatId || !/^\d+:[\w-]+$/.test(token))
       throw new InputError("Enter a bot token and chat ID or @channel.");
     const chat = (await api(telegram(token) + "/getChat", undefined, json({ chat_id: chatId })))
@@ -196,7 +200,7 @@ export async function connect(
       };
     }
   }
-  if (!externalId || !name || !/^[\w-]+$/.test(externalId))
+  if (!externalId || !name || !(channel === "bluesky" ? /^did:[a-z]+:[A-Za-z0-9.:_%()-]+$/ : /^[\w-]+$/).test(externalId))
     throw new InputError("Invalid platform identity.");
   const identity = credentialIdentity(channel, externalId);
   const data = {
@@ -205,7 +209,7 @@ export async function connect(
     instagramEvidence,
     token: seal(token, identity.access),
     refreshToken:
-      channel === "linkedin" && refreshToken
+      (provider || channel === "linkedin") && refreshToken
         ? seal(refreshToken, identity.refresh)
         : null,
     expiresAt: ttl ? new Date(Date.now() + ttl * 1000) : null,

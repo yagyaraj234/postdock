@@ -253,7 +253,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   const discovered = await codexCall(codex, "list_accounts");
   assert.deepEqual(discovered.map(({ id }) => id).sort(), [account.id, other.id].sort());
   const toolNames = async (agent) => (await agent.listTools()).tools.map(({ name }) => name).sort();
-  const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules"];
+  const reads = ["list_accounts", "list_instagram_media", "list_posts", "list_rules", "list_social_engagement"];
   assert.deepEqual(await toolNames(codex), ["cancel_post", "discard_media_upload", ...reads, "reconcile_instagram_publish", "recover_post_media", "save_post"]);
   const draft = { channel: "telegram", kind: "text", body: "Codex draft", accountId: account.id, action: "draft" };
   const future = new Date(Date.now() + 86400000).toISOString();
@@ -380,7 +380,7 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");
   const manage = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
-  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_audience", "manage_faq", "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "save_post", setDm]);
+  assert.deepEqual(await toolNames(manage), ["cancel_post", "discard_media_upload", "list_accounts", "list_flow_attachments", ...reads.slice(1), "manage_audience", "manage_faq", "manage_flow", "preview_flow", "reconcile_instagram_publish", "recover_post_media", "reply_social", "save_post", setDm]);
   assert.equal((await codexCall(manage, setDm, publishedRule)).mediaId, "10177");
   const fullAutomation = {
     enabled: true,
@@ -3557,12 +3557,14 @@ test("MCP discovery, account and content validation, scheduled edits, draft conv
     "list_instagram_media",
     "list_posts",
     "list_rules",
+    "list_social_engagement",
     "manage_audience",
     "manage_faq",
     "manage_flow",
     "preview_flow",
     "reconcile_instagram_publish",
     "recover_post_media",
+    "reply_social",
     "save_post",
     "save_rule",
     "set_instagram_comment_dm",

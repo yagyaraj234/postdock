@@ -4452,4 +4452,15 @@ test("composer switches between YouTube visibility and Reddit community fields",
   await click(dialog, "Reddit");
   await dialog.getByLabel("Subreddit").fill("postdock");
   assert.equal(await dialog.getByLabel("Video title").count(), 0);
+  await click(dialog, "Bluesky");
+  await click(dialog, "Carousel");
+  const urls = dialog.getByLabel("Carousel slides");
+  const first = "https://example.com/first.jpg", second = "https://example.com/second.jpg";
+  await urls.fill([first, second].join("\n"));
+  await dialog.getByLabel("Image 1 description").fill("First photo");
+  await dialog.getByLabel("Image 2 description").fill("Second photo");
+  await urls.fill([second, first].join("\n"));
+  assert.equal(await dialog.getByLabel("Image 1 description").inputValue(), "Second photo");
+  await urls.fill(first);
+  assert.equal(await dialog.getByLabel("Image 1 description").inputValue(), "First photo");
 });

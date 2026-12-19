@@ -10,7 +10,7 @@ import type { Account, Rule } from "../lib/schema";
 test("renewal warnings preserve usable access and expired rules no longer show as active", () => {
   const account: Account = {
     id: "a", channel: "instagram", name: "@studio", externalId: "101",
-    connected: true, expiresAt: null, refreshFailedAt: new Date(), grantedScope: null,
+    connected: true, expiresAt: null, refreshFailedAt: new Date(),
   };
   const rule: Rule = {
     id: "r", accountId: account.id, enabled: true, keyword: "*", reply: "Hi",

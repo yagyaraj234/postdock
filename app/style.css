@@ -48,7 +48,7 @@
   @apply text-muted-foreground;
 }
 .status {
-  @apply inline-flex items-center gap-1.5 text-xs capitalize;
+  @apply inline-flex items-center gap-1.5 text-xs capitalize whitespace-nowrap;
 }
 .status::before {
   content: "";
@@ -70,7 +70,7 @@
   @apply px-5;
 }
 .records td {
-  @apply h-11 max-w-72 py-1.5 whitespace-normal wrap-anywhere;
+  @apply h-11 max-w-72 py-1.5 whitespace-normal wrap-break-word;
 }
 .records td:last-child {
   @apply text-right;
@@ -156,7 +156,17 @@
 .editor footer {
   @apply flex shrink-0 justify-end gap-2 border-t bg-popover px-5 py-4;
 }
-@media (max-width: 700px) {
+/* Record tables respond to their own width, not the viewport, so an open
+   sidebar cannot squeeze columns into mid-word breaks. */
+[data-slot="table-container"]:has(> .records) {
+  container: records / inline-size;
+}
+@container records (max-width: 900px) {
+  .records :is(td, th) {
+    padding-inline: 0.75rem;
+  }
+}
+@container records (max-width: 700px) {
   .records,
   .records tbody {
     display: block;
@@ -170,12 +180,17 @@
   .records td {
     @apply max-w-full p-0;
   }
+  .records td:first-child {
+    width: 100%;
+  }
   .records td:last-child {
     margin-left: auto;
   }
   .records td:has(p) {
     width: 100%;
   }
+}
+@media (max-width: 700px) {
   .editor .platforms button {
     font-size: 11px;
   }

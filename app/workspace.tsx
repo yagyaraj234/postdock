@@ -332,6 +332,7 @@ export function Dashboard(props: Props) {
   const [body, setBody] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
   const [coverUrl, setCoverUrl] = useState<string>();
+  const [altByUrl, setAltByUrl] = useState<Record<string,string>>({});
   const [carouselUrls, setCarouselUrls] = useState("");
   const [isAiGenerated, setIsAiGenerated] = useState(false);
   const [isTrialReel, setIsTrialReel] = useState(false);
@@ -433,6 +434,7 @@ export function Dashboard(props: Props) {
     setBody(p?.body ?? "");
     setMediaUrl(p?.mediaUrl ?? "");
     setCoverUrl(p?.coverUrl ?? undefined);
+    setAltByUrl(Object.fromEntries((p?.mediaUrls ?? []).map((url,i) => [url,p?.providerOptions?.altTexts?.[i] ?? ""])));
     setCarouselUrls(p?.mediaUrls?.join("\n") ?? "");
     setIsAiGenerated(p?.isAiGenerated ?? false);
     setIsTrialReel(p?.isTrialReel ?? false);
@@ -565,7 +567,7 @@ export function Dashboard(props: Props) {
             title: value("title"), privacyStatus: value("privacyStatus"), madeForKids: form.has("madeForKids"),
           } : channel === "reddit" ? {
             title: value("title"), subreddit: value("subreddit"), flairId: value("flairId"), linkUrl: value("linkUrl"),
-          } : (channel === "bluesky" || channel === "x") && kind === "image" ? { altText: value("altText") } : (channel === "bluesky" || channel === "x") && kind === "carousel" ? { altTexts: slides.map((_,i) => value("altText-" + i) ?? "") } : undefined,
+          } : (channel === "bluesky" || channel === "x") && kind === "image" ? { altText: value("altText") } : (channel === "bluesky" || channel === "x") && kind === "carousel" ? { altTexts: slides.map(url => altByUrl[url] ?? "") } : undefined,
           mediaUrl: value("mediaUrl") ?? (editing?.mediaUrl && (kind === "image" || kind === "video") ? null : undefined),
           coverUrl: reel && coverUrl !== undefined ? coverUrl.trim() || null : undefined,
           mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
@@ -970,7 +972,7 @@ export function Dashboard(props: Props) {
                           onChange={(e) => setCarouselUrls(e.target.value)}
                         />
                         <small id="carousel-help">{channel === "instagram" ? `Add 2–${carouselLimit} publicly accessible JPEG URLs` : "Choose 2–4 library images"}, one per line in slide order. {slides.length} added.</small>
-                        {(channel === "x" || channel === "bluesky") && slides.map((url, i) => <label key={url + i}>Image {i + 1} description<Input name={"altText-" + i} defaultValue={editing?.providerOptions?.altTexts?.[i]} /></label>)}
+                        {(channel === "x" || channel === "bluesky") && slides.map((url, i) => <label key={url + i}>Image {i + 1} description<Input value={altByUrl[url] ?? ""} onChange={event => setAltByUrl({...altByUrl, [url]:event.target.value})} /></label>)}
                         <MediaLibrary kind="carousel" mediaUrls={slides}
                           onChange={(urls) => setCarouselUrls(urls.join("\n"))} onBusy={setUploadingMedia} />
                       </Field>

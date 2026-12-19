@@ -46,6 +46,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { socialFormats } from "../lib/social/capabilities";
 import { DashboardLoading } from "./dashboard-loading";
 import { AttachmentPicker } from "./attachment-picker";
 import { CommentTriggerFields, readCommentTrigger } from "./comment-trigger";
@@ -905,7 +906,7 @@ export function Dashboard(props: Props) {
                       <Textarea
                         rows={5}
                         name="body"
-                        required
+                        required={!(["youtube", "reddit"].includes(channel) || (["bluesky", "x"].includes(channel) && kind !== "text"))}
                         placeholder="What’s on your mind?"
                         value={body}
                         onChange={(e) => setBody(e.target.value)}
@@ -914,7 +915,8 @@ export function Dashboard(props: Props) {
                     <div className="types">
                       {(["text", "image", "video", "carousel"] as const).map((k) => {
                         const Glyph = { text: Type, image: ImageIcon, video: Video, carousel: Images }[k];
-                        if ((channel === "youtube" && k !== "video") || (channel === "reddit" && k !== "text") || (channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
+                        const formats = socialFormats(channel);
+                        if ((formats && !formats.includes(k)) || (channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
                         return (
                           <Button
                             variant="outline"

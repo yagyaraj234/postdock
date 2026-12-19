@@ -34,3 +34,16 @@ test("an author-visible filtered submission reports moderation pending", async t
     score:0, comments:null, moderation:"awaiting moderation",
   });
 });
+
+test("rule pages use community listing cursors and only return direct comments on the selected post", async t => {
+  const {redditRuleComments} = await import("../lib/social/reddit");
+  t.mock.method(globalThis,"fetch",async (url:string) => {
+    if (url.includes("/api/info")) return Response.json({data:{children:[{data:{name:"t3_ab",subreddit:"test"}}]}});
+    assert.equal(new URL(url).searchParams.get("after"),"t1_old");
+    const child = (name:string,parent_id:string) => ({kind:"t1",data:{name,parent_id,body:"Hello",author_fullname:"t2_user",created_utc:10}});
+    return Response.json({data:{after:"t1_next",children:[child("t1_one","t3_ab"),child("t1_two","t1_one"),child("t1_three","t3_other")]}});
+  });
+  const page = await redditRuleComments("token","t3_ab","t1_old");
+  assert.deepEqual(page.comments.map(item => item.id),["t1_one"]);
+  assert.equal(page.cursor,"t1_next");
+});

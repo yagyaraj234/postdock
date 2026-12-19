@@ -20,36 +20,48 @@ async function destination(input: z.infer<typeof engagementInput>) {
   return { ...account, channel: post.channel, id: post.id };
 }
 
-type Comment = {id: string; text: string; recipientId?: string};
+type Comment = {id: string; text: string; recipientId?: string; createdAt?:string; authorId?:string};
+// Providers can grant metrics and conversation access independently.
+async function readParts<M, C>(metrics: Promise<M>, comments: Promise<C>) {
+  const [m, c] = await Promise.allSettled([metrics, comments]);
+  const warnings: string[] = [];
+  if (m.status === "rejected") warnings.push("Metrics unavailable. Check provider access and quota.");
+  if (c.status === "rejected") warnings.push("Comments unavailable. Check provider access and quota.");
+  return {
+    metrics: m.status === "fulfilled" ? m.value : null,
+    items: c.status === "fulfilled" ? c.value : null,
+    warnings,
+  };
+}
 async function engagement({token,channel,id}: Awaited<ReturnType<typeof destination>>) {
   switch (channel) {
     case "youtube": {
-      const [post, threads] = await Promise.all([youtubeStatus(token,id),youtubeComments(token,id)]);
+      const {metrics: post, items: threads, warnings} = await readParts(youtubeStatus(token,id), youtubeComments(token,id));
       const comments: Comment[] = [];
-      for (const thread of threads.items ?? []) {
+      for (const thread of threads?.items ?? []) {
         const item = thread.snippet?.topLevelComment;
-        if (item?.id) comments.push({id:item.id,text:item.snippet?.textDisplay ?? ""});
+        if (item?.id) comments.push({id:item.id,text:item.snippet?.textDisplay ?? "",createdAt:item.snippet?.publishedAt,authorId:item.snippet?.authorChannelId?.value});
       }
-      return {metrics:post?.statistics ?? {},comments};
+      return {metrics:post?.statistics ?? null,comments,warnings};
     }
     case "reddit": {
-      const [metrics,items] = await Promise.all([redditMetrics(token,id),redditComments(token,id)]);
+      const {metrics,items,warnings} = await readParts(redditMetrics(token,id), redditComments(token,id));
       const comments: Comment[] = [];
-      for (const item of items) if (item.kind === "t1" && item.data?.name) comments.push({id:item.data.name,text:item.data.body ?? ""});
-      return {metrics,comments};
+      for (const item of items ?? []) if (item.kind === "t1" && item.data?.name) comments.push({id:item.data.name,text:item.data.body ?? "",createdAt: Number.isFinite(item.data.created_utc) ? new Date(item.data.created_utc * 1000).toISOString() : undefined,authorId:item.data.author_fullname?.replace(/^t2_/, "")});
+      return {metrics,comments,warnings};
     }
     case "bluesky": {
       const thread = await readBlueskyPost(token,id);
       const comments: Comment[] = [];
-      for (const item of thread.replies ?? []) if(item.post?.uri) comments.push({id:item.post.uri,text:item.post.record?.text ?? "",recipientId:item.post.author?.did});
+      for (const item of thread.replies ?? []) if(item.post?.uri) comments.push({id:item.post.uri,text:item.post.record?.text ?? "",recipientId:item.post.author?.did,authorId:item.post.author?.did,createdAt:item.post.record?.createdAt});
       const {likeCount,repostCount,replyCount,quoteCount} = thread.post;
-      return {metrics:{likeCount,repostCount,replyCount,quoteCount},comments};
+      return {metrics:{likeCount,repostCount,replyCount,quoteCount},comments,warnings:[]};
     }
     case "x": {
-      const [metrics,result] = await Promise.all([xMetrics(token,id),xReplies(token,id)]);
+      const {metrics,items: result,warnings} = await readParts(xMetrics(token,id), xReplies(token,id));
       const comments: Comment[] = [];
-      for(const item of result.data ?? []) if (item.id) comments.push({id:item.id,text:item.text ?? "",recipientId:item.author_id});
-      return {metrics,comments};
+      for(const item of result?.data ?? []) if (item.id) comments.push({id:item.id,text:item.text ?? "",recipientId:item.author_id,authorId:item.author_id,createdAt:item.created_at});
+      return {metrics,comments,warnings};
     }
     default: throw new InputError("This engagement view supports YouTube, Reddit, Bluesky and X.");
   }

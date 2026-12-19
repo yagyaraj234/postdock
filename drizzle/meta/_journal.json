@@ -239,6 +239,13 @@
       "when": 1797662019972,
       "tag": "0033_social_post_options",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797662222016,
+      "tag": "0034_social_reply_rules",
+      "breakpoints": true
     }
   ]
 }

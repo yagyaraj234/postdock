@@ -46,6 +46,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { socialFormats } from "../lib/social/capabilities";
 import { DashboardLoading } from "./dashboard-loading";
 import { AttachmentPicker } from "./attachment-picker";
 import { CommentTriggerFields, readCommentTrigger } from "./comment-trigger";
@@ -563,7 +564,7 @@ export function Dashboard(props: Props) {
             title: value("title"), privacyStatus: value("privacyStatus"), madeForKids: form.has("madeForKids"),
           } : channel === "reddit" ? {
             title: value("title"), subreddit: value("subreddit"), flairId: value("flairId"), linkUrl: value("linkUrl"),
-          } : (channel === "bluesky" || channel === "x") && kind === "image" ? { altText: value("altText") } : undefined,
+          } : (channel === "bluesky" || channel === "x") && kind === "image" ? { altText: value("altText") } : (channel === "bluesky" || channel === "x") && kind === "carousel" ? { altTexts: slides.map((_,i) => value("altText-" + i) ?? "") } : undefined,
           mediaUrl: value("mediaUrl") ?? (editing?.mediaUrl && (kind === "image" || kind === "video") ? null : undefined),
           coverUrl: reel && coverUrl !== undefined ? coverUrl.trim() || null : undefined,
           mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
@@ -905,7 +906,7 @@ export function Dashboard(props: Props) {
                       <Textarea
                         rows={5}
                         name="body"
-                        required
+                        required={!(["youtube", "reddit"].includes(channel) || (["bluesky", "x"].includes(channel) && kind !== "text"))}
                         placeholder="What’s on your mind?"
                         value={body}
                         onChange={(e) => setBody(e.target.value)}
@@ -914,7 +915,8 @@ export function Dashboard(props: Props) {
                     <div className="types">
                       {(["text", "image", "video", "carousel"] as const).map((k) => {
                         const Glyph = { text: Type, image: ImageIcon, video: Video, carousel: Images }[k];
-                        if ((channel === "youtube" && k !== "video") || (channel === "reddit" && k !== "text") || (channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
+                        const formats = socialFormats(channel);
+                        if (formats ? !formats.includes(k) : (channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
                         return (
                           <Button
                             variant="outline"
@@ -966,7 +968,8 @@ export function Dashboard(props: Props) {
                           value={carouselUrls}
                           onChange={(e) => setCarouselUrls(e.target.value)}
                         />
-                        <small id="carousel-help">Add 2–{carouselLimit} publicly accessible JPEG URLs, one per line in slide order. {slides.length} added.</small>
+                        <small id="carousel-help">{channel === "instagram" ? `Add 2–${carouselLimit} publicly accessible JPEG URLs` : "Choose 2–4 library images"}, one per line in slide order. {slides.length} added.</small>
+                        {(channel === "x" || channel === "bluesky") && slides.map((url, i) => <label key={url + i}>Image {i + 1} description<Input name={"altText-" + i} defaultValue={editing?.providerOptions?.altTexts?.[i]} /></label>)}
                         <MediaLibrary kind="carousel" mediaUrls={slides}
                           onChange={(urls) => setCarouselUrls(urls.join("\n"))} onBusy={setUploadingMedia} />
                       </Field>

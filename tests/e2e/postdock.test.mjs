@@ -395,6 +395,15 @@ test("Codex approves a bounded scheduling grant after signing in", async (t) => 
   })).automation, fullAutomation);
 
   await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({ ...request, state: secret() }));
+  await page.getByRole("radio", { name: "Schedule and manage social engagement", exact: true }).check();
+  await click(page, "Approve");
+  await page.waitForURL(redirect_uri + "**");
+  const socialClient = await codexClient(await exchange({ code: new URL(page.url()).searchParams.get("code") }));
+  const socialTools = await toolNames(socialClient);
+  for (const name of ["reply_social","send_social_dm","save_social_rule"]) assert.ok(socialTools.includes(name));
+  assert.equal(socialTools.includes("manage_flow"),false);
+
+  await page.goto(metadata.authorization_endpoint + "?" + new URLSearchParams({ ...request, state: secret() }));
   await page.getByRole("radio", { name: "View only", exact: true }).check();
   await click(page, "Approve");
   await page.waitForURL(redirect_uri + "**");

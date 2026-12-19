@@ -142,6 +142,18 @@
   color: white;
   border-radius: 4px;
 }
+.icon.youtube {
+  color: light-dark(#cc0000, #ff5252);
+}
+.icon.reddit {
+  color: light-dark(#c53c00, #ff784b);
+}
+.icon.bluesky {
+  color: light-dark(#006bc4, #69b5ff);
+}
+.icon.x {
+  color: var(--ink);
+}
 .theme .lucide-sun {
   display: none;
 }

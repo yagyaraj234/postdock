@@ -1,0 +1,32 @@
+import { postLimit, type Channel, type postKinds } from "../channels";
+
+type Kind = typeof postKinds[number];
+const formats: Partial<Record<Channel, readonly Kind[]>> = {
+  youtube: ["video"], reddit: ["text"], bluesky: ["text"], x: ["text"],
+};
+
+export function socialFormats(channel: Channel) {
+  return formats[channel];
+}
+
+export function socialCapabilities(channel: Channel, connected: boolean, expiresAt: Date | string | null) {
+  const formats = socialFormats(channel);
+  if (!formats) return;
+  const expired = expiresAt && +new Date(expiresAt) <= Date.now();
+  const available = (reason: string) => connected && !expired
+    ? { status: "supported" as const, reason }
+    : { status: "access-blocked" as const, reason: "Reconnect this account to use this operation." };
+  const unsupported = (reason: string) => ({ status: "unsupported" as const, reason });
+  return {
+    formats,
+    bodyLimit: postLimit(channel, formats[0]),
+    operations: {
+      publishing: available("Requires posting permission and available provider quota."),
+      metrics: available("Shows metrics returned by the provider for this post."),
+      comments: available("Requires access to read the conversation."),
+      publicReplies: available("Requires write permission and an open conversation."),
+      directMessages: unsupported(channel === "youtube" ? "YouTube has no creator-to-viewer messaging API." : "Postdock does not send direct messages on this channel."),
+      rules: unsupported("Postdock does not run event-triggered rules on this channel."),
+    },
+  };
+}

@@ -1,5 +1,5 @@
 export async function publishX(token: string, text: string, mediaIds: string[] = [], replyTo?: string) {
-  const response = await fetch("https://api.x.com/2/tweets", {
+  const { data } = await request("tweets", {
     method: "POST",
     redirect: "error",
     signal: AbortSignal.timeout(30_000),
@@ -9,9 +9,7 @@ export async function publishX(token: string, text: string, mediaIds: string[] =
       ...(mediaIds.length > 0 && { media: { media_ids: mediaIds } }),
       ...(replyTo && { reply: { in_reply_to_tweet_id: replyTo } }),
     }),
-  });
-  if (!response.ok) throw new Error(`X publishing returned HTTP ${response.status}`);
-  const { data } = await response.json();
+  }, "send");
   if (typeof data?.id !== "string" || !/^\d+$/.test(data.id)) throw new Error("X returned no publication receipt");
   return { id: data.id as string, url: `https://x.com/i/web/status/${data.id}` };
 }
@@ -19,10 +17,39 @@ export async function publishX(token: string, text: string, mediaIds: string[] =
 import { createHash } from "node:crypto";
 import type { Grant, SocialProvider } from "./types";
 
-async function request(path: string, init: RequestInit) {
-  const response = await fetch("https://api.x.com/2/" + path, { ...init, redirect: "error", signal: AbortSignal.timeout(30_000) });
-  if (!response.ok) throw new Error(`X API returned HTTP ${response.status}`);
-  return response.status === 204 ? {} : response.json();
+import { ProviderRejectedError, RetryableError } from "../providers";
+import { InputError } from "../security";
+
+async function request(path: string, init: RequestInit, phase: "prepare" | "send" = "prepare") {
+  let response: Response;
+  const uncertain = () => new InputError("X delivery uncertain. Check the conversation or post before retrying.");
+  try {
+    response = await fetch("https://api.x.com/2/" + path, { ...init, redirect: "error", signal: AbortSignal.timeout(30_000) });
+  } catch {
+    if (phase === "prepare") throw new RetryableError("Could not reach X during preparation.");
+    throw uncertain();
+  }
+  if (response.status === 429) {
+    const now = Date.now();
+    const retryAfter = response.headers.get("retry-after") ?? "";
+    const wait = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - now;
+    const reset = Number(response.headers.get("x-rate-limit-reset")) * 1000 - now;
+    throw new RetryableError("X rate limit reached.", Math.max(0, Number.isFinite(wait) ? wait : 0, Number.isFinite(reset) ? reset : 0));
+  }
+  if (response.status === 408 || response.status >= 500) {
+    if (phase === "prepare") throw new RetryableError("X preparation temporarily unavailable.");
+    throw uncertain();
+  }
+  if (!response.ok) {
+    const reason = response.status === 402 ? "Check X developer project credits." : "Check account permissions and content.";
+    throw new ProviderRejectedError(`X returned HTTP ${response.status}. ${reason}`);
+  }
+  try {
+    return response.status === 204 ? {} : await response.json();
+  } catch {
+    if (phase === "prepare") throw new RetryableError("X preparation response was incomplete.");
+    throw uncertain();
+  }
 }
 
 async function grant(id: string, secret: string, fields: Record<string, string>): Promise<Grant> {
@@ -96,7 +123,7 @@ export function xReply(token: string, id: string, text: string) {
 }
 
 export async function xDm(token: string, recipientId: string, text: string) {
-  const result = await request("dm_conversations/with/" + numericId(recipientId) + "/messages", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+  const result = await request("dm_conversations/with/" + numericId(recipientId) + "/messages", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ text }) }, "send");
   numericId(result.data?.dm_event_id);
   return result;
 }
@@ -123,7 +150,7 @@ async function uploadX(token: string, blob: Blob, alt?: string) {
     while (info && info.state !== "succeeded") {
       const delay = Math.max(1, Number(info.check_after_secs ?? 1)) * 1000;
       if (!["pending", "in_progress"].includes(info.state) || !Number.isFinite(delay) || Date.now() + delay > deadline)
-        throw new Error("X video processing failed or exceeded its time limit");
+        throw info.state === "failed" ? new ProviderRejectedError("X rejected video processing.") : new RetryableError("X video processing timed out.");
       await new Promise(resolve => setTimeout(resolve, delay));
       const result = await request("media/upload?media_id=" + id, { headers });
       info = result.data?.processing_info;

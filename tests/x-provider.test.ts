@@ -54,3 +54,14 @@ test("uploads a library video and waits for processing before publishing", async
   assert.equal((await x.publish(post, {externalId:"1",token:"test"})).id, "8");
   assert.deepEqual(paths, ["/2/media/upload/initialize","/2/media/upload/7/append","/2/media/upload/7/finalize","/2/media/upload","/2/tweets"]);
 });
+
+test("X rejects paid access failures, respects rate limits and holds ambiguous sends", async t => {
+  const { ProviderRejectedError, RetryableError } = await import("../lib/providers");
+  let status = 402;
+  t.mock.method(globalThis, "fetch", async () => new Response(null, {status, headers: {"retry-after":"12"}}));
+  await assert.rejects(publishX("token","hello"), err => err instanceof ProviderRejectedError && /credits/i.test(err.message));
+  status = 429;
+  await assert.rejects(publishX("token","hello"), err => err instanceof RetryableError && err.retryAfterMs === 12000);
+  status = 503;
+  await assert.rejects(publishX("token","hello"), /uncertain/i);
+});

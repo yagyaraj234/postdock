@@ -69,6 +69,19 @@ For OAuth, set `APP_URL` to the exact HTTPS origin without a trailing slash. Reg
 | [Telegram](https://core.telegram.org/bots/api) | None | Add the bot to the chat or channel with posting rights. Enter its bot token and numeric chat ID or public @channel. Text posts allow 4,096 characters. Photo and video captions allow 1,024, including drafts without a URL. |
 | [Threads](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api) | `/api/connect/threads` | Request `threads_basic` and `threads_content_publish`. Text, image or video. |
 
+### Additional channel setup and release checks
+
+Use a dedicated test identity for each channel. Register the exact callback on the configured Postdock origin for OAuth providers. Review the app's permissions and the account selected on the consent screen before scheduling.
+
+| Channel | Connection | Provider access and verification |
+| --- | --- | --- |
+| YouTube | Google web application with the YouTube Data API enabled. Register `/api/connect/youtube`. | Uploads consume project quota. Uploads from certain unaudited API projects are restricted to private viewing. Check the processed video's visibility and title in YouTube Studio. [Upload requirements](https://developers.google.com/youtube/v3/docs/videos/insert) |
+| Reddit | Approved Reddit web application. Register `/api/connect/reddit` and configure a descriptive user agent. | Confirm that approval covers the intended use, especially commercial use. Check API limits, subreddit posting permissions and required flair. A submission receipt can precede moderator approval. [Reddit Data API access](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki) |
+| Bluesky | Connect the hosted account handle and an app password through the signed-in dashboard. | Account writes share service rate limits. Inspect the post under the intended identity and check links, mentions and attachment descriptions on the published record. [Service limits](https://docs.bsky.app/docs/advanced-guides/rate-limits) |
+| X | Configure a user-authorized developer application and register `/api/connect/x`. | X charges per endpoint using credits. Check the developer console's current rates, balance and spending limit before testing reads or writes. [Pricing and credits](https://docs.x.com/x-api/getting-started/pricing) |
+
+For live acceptance, save a private draft, reload it, verify the destination and schedule it with an explicit timezone offset. Record the confirmed provider receipt, permalink and observed visibility. Test each exposed engagement operation separately with the dedicated account. Record unavailable operations, access denials and quota errors separately from successful reads returning zero. Simulated receipts cover regression testing only.
+
 Provider app roles and approvals can limit which profiles authorize. The app has no per-platform account cap. Each delivery targets one profile. Use a publicly fetchable HTTPS media URL that stays valid until publishing completes. Files are fetched by the provider. Switching formats keeps the edited media URL while the composer is open. Saving as text clears it.
 
 ### Instagram login setup

@@ -34,6 +34,7 @@ async function Workspace({ children, sidebarOpen, workspace }: { children: React
       rules={rules.status === "fulfilled" ? rules.value : undefined}
       base={process.env.APP_URL!}
       email={workspace.email ?? process.env.OWNER_EMAIL!}
+      displayName={workspace.displayName}
       sidebarOpen={sidebarOpen}
     >
       {children}

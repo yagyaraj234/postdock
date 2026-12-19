@@ -4,6 +4,7 @@ const routes = {
   Accounts: "/accounts",
   Analytics: "/analytics",
   "MCP server": "/mcp-server",
+  "Profile settings": "/settings",
 } as const;
 
 export type Page = keyof typeof routes;

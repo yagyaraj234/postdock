@@ -1,0 +1,1 @@
+ALTER TABLE "social_reply_rules" ADD COLUMN "cursor" text;

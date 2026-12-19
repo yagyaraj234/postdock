@@ -253,6 +253,13 @@
       "when": 1797662355778,
       "tag": "0035_social_granted_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797662449400,
+      "tag": "0036_social_rule_cursor",
+      "breakpoints": true
     }
   ]
 }

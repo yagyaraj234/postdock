@@ -417,7 +417,7 @@ export function Dashboard(props: Props) {
     setAttach(false);
     setAttachmentChanged(false);
     setFlowVersionId(undefined);
-    setKind(c === "instagram" ? "image" : "text");
+    setKind(c === "instagram" ? "image" : c === "youtube" ? "video" : "text");
   }
   function compose(p?: Post) {
     choose(
@@ -494,6 +494,7 @@ export function Dashboard(props: Props) {
     )) return;
     const saved = await mutate("post", {
       channel: p.channel, kind: p.kind, body: p.body, mediaUrl: p.mediaUrl ?? undefined,
+      providerOptions: p.providerOptions ?? undefined,
       coverUrl: p.coverUrl ?? undefined,
       mediaUrls: p.kind === "carousel" ? p.mediaUrls ?? [] : undefined,
       isAiGenerated: p.channel === "instagram" ? p.isAiGenerated : undefined,
@@ -556,6 +557,11 @@ export function Dashboard(props: Props) {
           channel,
           body,
           kind,
+          providerOptions: channel === "youtube" ? {
+            title: value("title"), privacyStatus: value("privacyStatus"), madeForKids: form.has("madeForKids"),
+          } : channel === "reddit" ? {
+            title: value("title"), subreddit: value("subreddit"), flairId: value("flairId"), linkUrl: value("linkUrl"),
+          } : (channel === "bluesky" || channel === "x") && kind === "image" ? { altText: value("altText") } : undefined,
           mediaUrl: value("mediaUrl") ?? (editing?.mediaUrl && (kind === "image" || kind === "video") ? null : undefined),
           coverUrl: reel && coverUrl !== undefined ? coverUrl.trim() || null : undefined,
           mediaUrls: kind === "carousel" && (slides.length || !editing?.r2Media?.length) ? slides : undefined,
@@ -872,8 +878,27 @@ export function Dashboard(props: Props) {
                         {!held && " You can save a draft now."}
                       </p>
                     )}
+                    {(channel === "youtube" || channel === "reddit") && <div className="grid gap-3" key={channel}>
+                      <label>{channel === "youtube" ? "Video title" : "Submission title"}
+                        <Input name="title" defaultValue={editing?.providerOptions?.title} />
+                      </label>
+                      {channel === "youtube" ? <>
+                        <Field><FieldLabel htmlFor="visibility">Visibility</FieldLabel>
+                          <Select name="privacyStatus" defaultValue={editing?.providerOptions?.privacyStatus ?? "private"}>
+                            <SelectTrigger id="visibility"><SelectValue /></SelectTrigger>
+                            <SelectContent>{["private", "unlisted", "public"].map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent>
+                          </Select>
+                        </Field>
+                        <label><input type="checkbox" name="madeForKids" defaultChecked={editing?.providerOptions?.madeForKids} /> Made for kids</label>
+                      </> : <>
+                        <label>Subreddit<Input name="subreddit" defaultValue={editing?.providerOptions?.subreddit} /></label>
+                        <label>Flair ID (optional)<Input name="flairId" defaultValue={editing?.providerOptions?.flairId} /></label>
+                        <label>Submission link (optional)<Input type="url" name="linkUrl" defaultValue={editing?.providerOptions?.linkUrl} /></label>
+                      </>}
+                    </div>}
+                    {(channel === "bluesky" || channel === "x") && kind === "image" && <label>Image description<Input name="altText" defaultValue={editing?.providerOptions?.altText} /></label>}
                     <label>
-                      Post content
+                      {channel === "youtube" ? "Video description" : "Post content"}
                       <Textarea
                         rows={5}
                         name="body"
@@ -886,7 +911,7 @@ export function Dashboard(props: Props) {
                     <div className="types">
                       {(["text", "image", "video", "carousel"] as const).map((k) => {
                         const Glyph = { text: Type, image: ImageIcon, video: Video, carousel: Images }[k];
-                        if ((channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
+                        if ((channel === "youtube" && k !== "video") || (channel === "reddit" && k !== "text") || (channel === "linkedin" && k !== "text") || (k === "carousel" && channel !== "instagram")) return null;
                         return (
                           <Button
                             variant="outline"

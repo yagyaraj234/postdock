@@ -4388,3 +4388,16 @@ registerA17(flowFixtures);
 registerA26(flowFixtures);
 registerA25(flowFixtures);
 registerA24(flowFixtures);
+
+test("composer switches between YouTube visibility and Reddit community fields", async (t) => {
+  const page = await open(t);
+  await login(page);
+  await click(page, "New post");
+  const dialog = page.getByRole("dialog");
+  await click(dialog, "YouTube");
+  await dialog.getByLabel("Video title").fill("Weekly update");
+  await dialog.getByRole("combobox", {name: "Visibility"}).waitFor();
+  await click(dialog, "Reddit");
+  await dialog.getByLabel("Subreddit").fill("postdock");
+  assert.equal(await dialog.getByLabel("Video title").count(), 0);
+});

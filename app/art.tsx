@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Moon, Sun } from "lucide-react";
-import { siInstagram, siTelegram, siThreads } from "simple-icons";
+import { siInstagram, siTelegram, siThreads, siYoutube, siReddit, siBluesky, siX } from "simple-icons";
 import type { Channel } from "../lib/channels";
 export function Brand() {
   return (
@@ -17,7 +17,7 @@ export function Icon({ channel }: { channel: Channel }) {
   const path =
     channel === "linkedin"
       ? "M5 9h3v10H5zm1.5-5a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6M10 9h3v1.4C14.6 7.8 20 8 20 13v6h-3.2v-5.3c0-3.2-3.6-2.8-3.6 0V19H10Z"
-      : { instagram: siInstagram, telegram: siTelegram, threads: siThreads }[channel].path;
+      : { instagram: siInstagram, telegram: siTelegram, threads: siThreads, youtube: siYoutube, reddit: siReddit, bluesky: siBluesky, x: siX }[channel].path;
   return (
     <span className={"icon " + channel}>
       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>

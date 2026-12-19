@@ -3572,7 +3572,7 @@ test("MCP sends a DM only to the author of a reviewed comment on the selected pu
     assert.equal(result.metrics.like_count,0);
     const page = await open(t);
     await login(page);
-    await click(page, "Published");
+    await page.getByRole("tab",{name:/^Published/}).click();
     await click(page, "View engagement");
     const engagement = page.getByRole("region", {name:"Post engagement"});
     await engagement.getByText("Likes", {exact:true}).waitFor();

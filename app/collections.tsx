@@ -263,6 +263,7 @@ export function Accounts({
                     {capabilities && <details className="mt-1 max-w-80 whitespace-normal text-sm">
                       <summary>Channel capabilities</summary>
                       <p>Formats: {capabilities.formats.join(", ")}</p>
+                      <p>Access and quota depend on provider approval. Check your provider dashboard for costs.</p>
                       <dl>{Object.entries(capabilities.operations).map(([name, operation]) => <div key={name}>
                         <dt className="font-medium capitalize">{name.replace(/([A-Z])/g, " $1").toLowerCase()} · {operation.status}</dt>
                         <dd>{operation.reason}</dd>
